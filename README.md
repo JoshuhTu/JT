@@ -8,10 +8,10 @@ For each song it:
 - puts every stem on its own track, matched by name to the tracks in your template
 - adds AbleSet locators for the song (with its key and tempo), each section and the end
 - adds a click and spoken section cues, with a count-in
-- sets tempo and time signature changes, and transposes everything except drums and percussion
+- sets tempo and time signature changes, and transposes everything except drums, percussion and plain `Loop` stems
 
-> **Not yet tried in Live.** The automated tests use a stand-in template. Try one
-> song, and listen through it, before you rely on this for a service or show.
+> **Not yet opened in Live.** The files have been checked against a real Live 12.4
+> template, but not played. Try one song, and listen through it, before you rely on this for a service or show.
 
 You need Python 3.8 or newer. There is nothing else to install.
 
@@ -22,7 +22,8 @@ You need Python 3.8 or newer. There is nothing else to install.
    output and any devices the way you want them.
 3. In **Arrangement View**, drag any WAV file onto the `Stem` track.
 4. Optional: add tracks you always use, such as `Drums`, `Bass`, `Click` and
-   `Cues +GUIDE`, with their own outputs. Matching stems go to them. AbleSet uses
+   `Cues +GUIDE`, with their own outputs. Matching stems go to them: `Drums` finds
+   `Drums (Live)`, and `AG` finds `AG 1`. AbleSet uses
    `+GUIDE` to mute cues when you jump or loop.
 5. Save it as `template.als` in this folder, then check it:
 

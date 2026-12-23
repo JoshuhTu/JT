@@ -27,17 +27,18 @@ def track(id, name, clip=""):
 
 CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/><Loop><LoopStart Value="0"/>
 <LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="true"/><OutMarker Value="4"/></Loop><Name Value="x"/>
-<Color Value="1"/><SampleRef><FileRef><RelativePathType Value="0"/><RelativePath Value=""/><Path Value="/x.wav"/>
+<Color Value="1"/><SampleRef><FileRef><RelativePathType Value="0"/><RelativePath Value=""/><Path Value="/x.wav"/><Type Value="2"/>
 </FileRef><DefaultDuration Value="1"/><DefaultSampleRate Value="1"/></SampleRef><IsWarped Value="false"/>
 <WarpMode Value="0"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
 <PitchCoarse Value="0"/></AudioClip>"""
 
 TEMPLATE = f"""<Ableton Creator="Test Live"><LiveSet><NextPointeeId Value="900"/><Tracks>
-{track(10, "Drums")}{track(11, "Stem", CLIP)}<ReturnTrack Id="12"/></Tracks>
+{track(10, "Drums")}{track(13, "loop")}{track(14, "Loop")}{track(11, "Stem", CLIP)}<ReturnTrack Id="12"/></Tracks>
 <MainTrack><AutomationEnvelopes><Envelopes><AutomationEnvelope Id="1"><EnvelopeTarget><PointeeId Value="8"/>
 </EnvelopeTarget></AutomationEnvelope></Envelopes></AutomationEnvelopes><DeviceChain><Mixer>
 <Tempo><Manual Value="120"/><AutomationTarget Id="8"/></Tempo>
 <TimeSignature><Manual Value="201"/><AutomationTarget Id="9"/></TimeSignature></Mixer></DeviceChain></MainTrack>
+<Transport><LoopOn Value="true"/><CurrentTime Value="99"/></Transport>
 <Locators><Locators/></Locators></LiveSet></Ableton>"""
 
 
@@ -125,7 +126,7 @@ class BuildTests(Case):
                                            "One-E-120bpm-Click.wav"])
         root = self.build(folder, "One")
         tracks = self.tracks(root)
-        self.assertEqual(set(tracks), {"Drums", "Bass", "Click +CLICK", "Cues +GUIDE"})
+        self.assertEqual(set(tracks), {"Drums", "loop", "Loop", "Bass", "Click +CLICK", "Cues +GUIDE"})
         self.assertEqual(self.locators(root),
                          [(0, "One {D, 120 BPM}"), (4, "> Verse 1"), (20, "> Chorus"), (36, "STOP")])
         bass, drums = tracks["Bass"].find(".//AudioClip"), tracks["Drums"].find(".//AudioClip")
@@ -136,7 +137,8 @@ class BuildTests(Case):
         self.assertEqual([c.get("Time") for c in tracks["Cues +GUIDE"].iter("AudioClip")], ["0", "16"])
         click = self.dir / "Builds/One Project/Samples/Imported/One/Click.wav"
         self.assertAlmostEqual(sb.audio_info(click).seconds, 18, places=3)
-        self.assertNotIn("Note", self.output)
+        self.assertIn("copied 'Stem' for: Bass.", self.output)
+        self.assertEqual(root.find("LiveSet/Transport/LoopOn").get("Value"), "false")
 
     def test_setlist_overrides_tempo_and_meter(self):
         self.song("One", SIMPLE, ["Bass.wav", "Keys.wav"])
@@ -179,6 +181,19 @@ class BuildTests(Case):
         clips = list(self.tracks(self.build(self.dir / "S.txt", "S"))["Bass"].iter("AudioClip"))
         self.assertEqual([c.find("PitchCoarse").get("Value") for c in clips], ["-2", "2"])
 
+    def test_similar_names_share_tracks_but_never_overlap(self):
+        self.song("One", SIMPLE, ["Drums 1.wav", "Drums.wav", "AG.wav"])
+        self.song("Two", SIMPLE, ["Drums.wav", "AG 1.wav"])
+        (self.dir / "S.txt").write_text("One\nTwo\n")
+        tracks = self.tracks(self.build(self.dir / "S.txt", "S"))
+        self.assertEqual(set(tracks), {"Drums", "loop", "Loop", "Drums 1", "Acoustic Guitar", "Click +CLICK", "Cues +GUIDE"})
+        self.assertEqual(len(list(tracks["Acoustic Guitar"].iter("AudioClip"))), 2)
+
+    def test_loop_goes_to_the_capitalised_track(self):
+        tracks = self.tracks(self.build(self.song("One", SIMPLE, ["loops.wav", "Bass.wav"]), "One"))
+        self.assertIsNotNone(tracks["Loop"].find(".//AudioClip"))
+        self.assertIsNone(tracks["loop"].find(".//AudioClip"))
+
     def test_no_count_in(self):
         self.build(self.song("One", "count-in: 0\n" + SIMPLE), "One")
 
@@ -212,6 +227,10 @@ class SmallTests(unittest.TestCase):
         self.assertEqual(sb.words("AG 01"), sb.words("Acoustic Gtr 1"))
         self.assertEqual(sb.words("EG2 +SOMETHING"), sb.words("Electric Guitar 2"))
         self.assertEqual(sb.kind("Custom Synth"), "stem")
+        self.assertEqual(sb.track_key("Drums (Live)"), sb.track_key("Drums"))
+        self.assertTrue(sb.is_unpitched("Loop 2"))
+        self.assertFalse(sb.is_unpitched("Synth Loop"))
+        self.assertNotEqual(sb.track_key("Aux Drums"), sb.track_key("Drums"))
 
 
 if __name__ == "__main__":

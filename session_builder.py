@@ -227,6 +227,14 @@ WHOLE = {"ag": "acoustic guitar", "eg": "electric guitar"}
 UNPITCHED = {"drums", "kick", "snare", "hat", "hats", "hihat", "tom", "toms", "cymbal",
              "cymbals", "overhead", "overheads", "percussion", "shaker", "tambourine",
              "clap", "claps", "click", "clicktrack", "metronome", "guide", "cue", "cues"}
+
+
+def is_unpitched(name):
+    """Drums and the like. A plain 'Loop' is a drum loop; a 'Synth Loop' isn't."""
+    found = set(words(name))
+    return bool(found & UNPITCHED) or {w for w in found if not w.isdigit()} == {"loop"}
+
+
 CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
 
 
@@ -239,6 +247,17 @@ def words(name):
         w = str(int(w)) if w.isdigit() else ALIASES.get(w, w)
         out.extend(WHOLE.get(w, w).split())
     return out
+
+
+def track_key(name):
+    """What two names must share to count as the same track.
+
+    'Drums (Live)' is 'Drums', and 'AG 1' is 'AG'.
+    """
+    if kind(name) != "stem":
+        return (kind(name),)
+    found = words(re.sub(r"\(.*?\)", " ", name)) or words(name)
+    return tuple(found[:-1] if len(found) > 1 and found[-1] == "1" else found)
 
 
 def kind(name):
@@ -428,8 +447,20 @@ class LiveSet:
                                + [int(t.get("Id")) for t in self.tracks]
                                + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
         self.originals = [t for t in audio if t is not self.pattern]
-        self.by_name = {}
+        self.added = []
         self.insert_at = list(self.tracks).index(self.pattern) + 1
+        # The template's own samples: find them by full path, since the new set
+        # is saved in a different folder.
+        for ref in self.root.iter("FileRef"):
+            full = ref.find("Path")
+            if (ref.find("RelativePathType") is not None and full is not None
+                    and ref.find("RelativePathType").get("Value") in ("1", "3")
+                    and re.match(r"/|[A-Za-z]:", full.get("Value"))):
+                val(ref, "RelativePathType", 0)
+                val(ref, "RelativePath", "")
+        # Start at the top with looping off, whatever the template was doing.
+        val(self.live, "Transport/LoopOn", False)
+        val(self.live, "Transport/CurrentTime", 0)
 
     @staticmethod
     def name(track):
@@ -444,32 +475,35 @@ class LiveSet:
                              "Re-save the template from Live 12.")
         return el
 
-    def track(self, label, flag=""):
-        """The template track with this name, or a new copy of 'Stem'."""
-        key = (kind(label),) if kind(label) != "stem" else tuple(words(label))
-        if key in self.by_name:
-            return self.by_name[key]
-        for t in self.originals:
-            name = self.name(t)
-            if (key == (kind(name),)) or (kind(name) == "stem" and tuple(words(name)) == key):
-                break
-        else:
-            t = copy.deepcopy(self.pattern)
-            t.set("Id", str(self.new_id()))
-            moved = {}
-            for el in t.iter():
-                if is_pointee(el):
-                    moved[el.get("Id")] = str(self.new_id())
-                    el.set("Id", moved[el.get("Id")])
-            for el in t.iter("PointeeId"):
-                el.set("Value", moved.get(el.get("Value"), el.get("Value")))
-            name = f"{label} {flag}".strip()
-            val(t, "Name/EffectiveName", name)
-            val(t, "Name/UserName", name)
-            val(t, "Color", color(label))
-            self.tracks.insert(self.insert_at, t)
-            self.insert_at += 1
-        self.by_name[key] = t
+    def track(self, label, flag="", taken=()):
+        """The track for this name, or a new copy of 'Stem'.
+
+        `taken` holds tracks this song already uses, so two stems never overlap.
+        """
+        key = track_key(label)
+        same = [t for t in self.originals + self.added if track_key(self.name(t)) == key]
+        # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
+        # lower-case names tend to be textures, not stems.
+        same.sort(key=lambda t: (words(self.name(t)) != words(label), self.name(t).islower()))
+        for t in same:
+            if not any(t is other for other in taken):
+                return t
+        t = copy.deepcopy(self.pattern)
+        t.set("Id", str(self.new_id()))
+        moved = {}
+        for el in t.iter():
+            if is_pointee(el):
+                moved[el.get("Id")] = str(self.new_id())
+                el.set("Id", moved[el.get("Id")])
+        for el in t.iter("PointeeId"):
+            el.set("Value", moved.get(el.get("Value"), el.get("Value")))
+        name = f"{label} {flag}".strip()
+        val(t, "Name/EffectiveName", name)
+        val(t, "Name/UserName", name)
+        val(t, "Color", color(label))
+        self.tracks.insert(self.insert_at, t)
+        self.insert_at += 1
+        self.added.append(t)
         return t
 
     def new_id(self):
@@ -487,7 +521,7 @@ class LiveSet:
             "Loop/LoopStart": float(start), "Loop/LoopEnd": float(end), "Loop/StartRelative": 0,
             "Loop/LoopOn": False, "Loop/OutMarker": float(end),
             "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
-            "Name": name, "Annotation": "", "Color": color(self.name(track)), "Disabled": False,
+            "Name": name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
             "IsWarped": True, "WarpMode": mode, "PitchCoarse": pitch, "PitchFine": 0,
             "SampleVolume": 1,
         }.items():
@@ -506,7 +540,7 @@ class LiveSet:
             ET.SubElement(warp, "WarpMarker", Id=str(i), SecTime=f"{sec:.12g}", BeatTime=f"{beat:.12g}")
         for file_ref in ref.iter("FileRef"):
             for path, value in {"RelativePathType": 3, "RelativePath": rel_path,
-                                "Path": audio.path.resolve().as_posix(), "Type": 1,
+                                "Path": audio.path.resolve().as_posix(),
                                 "LivePackName": "", "LivePackId": "",
                                 "OriginalFileSize": audio.path.stat().st_size, "OriginalCrc": 0}.items():
                 val(file_ref, path, value)
@@ -673,8 +707,10 @@ def add_song(live, song, begin, project, cues_dir, notes):
         markers.insert(0, (0.0, 0.0))
     total = markers[-1][1]
     clip_start = max(0.0, lead_beats - (start - begin))
-    lengths = []
-    for label, path in song.stems:
+    lengths, taken, added = [], [], len(live.added)
+    # Exact names choose first, so 'Drums 1' can't take the track 'Drums' needs.
+    exact = [words(live.name(t)) for t in live.originals + live.added]
+    for label, path in sorted(song.stems, key=lambda x: (words(x[0]) not in exact, len(words(x[0])))):
         role = kind(label)
         if (role == "click" and song.click != "pack") or (role == "cues" and not use_pack_cues):
             continue
@@ -690,14 +726,19 @@ def add_song(live, song, begin, project, cues_dir, notes):
         if clip_end <= clip_start:
             say(f"'{path.name}' is too short to use, so I left it out.")
             continue
-        pitch = 0 if set(words(label)) & UNPITCHED else song.transpose
-        if pitch or (stretched and not set(words(label)) & UNPITCHED):
+        pitch = 0 if is_unpitched(label) else song.transpose
+        if pitch or (stretched and not is_unpitched(label)):
             mode = COMPLEX_PRO
         else:
             mode = BEATS
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
-        live.add_clip(live.track(name, flag), f"{song.title} - {label}", audio, rel(target),
+        track = live.track(name, flag, taken)
+        taken.append(track)
+        live.add_clip(track, f"{song.title} - {label}", audio, rel(target),
                       start - (lead_beats - clip_start), clip_start, clip_end, markers, mode, pitch)
+    fresh = [live.name(t) for t in live.added[added:]]
+    if fresh:
+        say("no matching track in your template, so I copied 'Stem' for: " + ", ".join(fresh) + ".")
     if lengths:
         bar = bar_beats(song.sections[-1].sig)
         extra = (max(lengths) - total) / bar
