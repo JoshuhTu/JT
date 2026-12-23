@@ -10,8 +10,8 @@ For each song it:
 - adds a click and spoken section cues, with a count-in
 - sets tempo and time signature changes, and transposes everything except drums, percussion and plain `Loop` stems
 
-> **Not yet opened in Live.** The files have been checked against a real Live 12.4
-> template, but not played. Try one song, and listen through it, before you rely on this for a service or show.
+> Built sets open in Live 12.4, but this hasn't been tested with real stems or in
+> AbleSet yet. Listen through a set before you rely on it for a service or show.
 
 You need Python 3.8 or newer. There is nothing else to install.
 
@@ -23,7 +23,8 @@ You need Python 3.8 or newer. There is nothing else to install.
 3. In **Arrangement View**, drag any WAV file onto the `Stem` track.
 4. Optional: add tracks you always use, such as `Drums`, `Bass`, `Click` and
    `Cues +GUIDE`, with their own outputs. Matching stems go to them: `Drums` finds
-   `Drums (Live)`, and `AG` finds `AG 1`. AbleSet uses
+   `Drums (Live)`, and `AG` finds `AG 1`. A stem with no match gets a new
+   track, in the group of a similar one if there is one. AbleSet uses
    `+GUIDE` to mute cues when you jump or loop.
 5. Save it as `template.als` in this folder, then check it:
 
@@ -39,7 +40,11 @@ Put the stems in a folder such as `Songs/Way Maker`, then draft its settings:
 python3 session_builder.py new "Songs/Way Maker"
 ```
 
-Edit the `song.txt` it creates:
+If the pack has its own Ableton set with section markers, as MultiTracks.com packs
+do, this fills in the sections, tempo changes, key and count-off for you, and uses
+the pack's click and guide. Otherwise it puts in placeholder sections to replace.
+
+`song.txt` looks like this:
 
 ```text
 title: Way Maker
@@ -56,10 +61,15 @@ Verse 1 8
 Chorus 1 8
 Bridge 8 @72
 Tag 2 6/8
+
+Tempo changes:
+bar 27 beat 3 @66
 ```
 
 Each section is a name and a number of bars. `@72` changes the tempo and `6/8`
 the time signature, from that section on. BPM counts quarter notes, as Live does.
+`Tempo changes` is optional,
+for changes inside a section. Bar 1 is the first bar of the first section.
 With no stems, you get the markers, click and cues only.
 
 | Setting | Meaning | If left out |

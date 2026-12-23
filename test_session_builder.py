@@ -137,7 +137,7 @@ class BuildTests(Case):
         self.assertEqual([c.get("Time") for c in tracks["Cues +GUIDE"].iter("AudioClip")], ["0", "16"])
         click = self.dir / "Builds/One Project/Samples/Imported/One/Click.wav"
         self.assertAlmostEqual(sb.audio_info(click).seconds, 18, places=3)
-        self.assertIn("copied 'Stem' for: Bass.", self.output)
+        self.assertIn("so I added: Bass.", self.output)
         self.assertEqual(root.find("LiveSet/Transport/LoopOn").get("Value"), "false")
 
     def test_setlist_overrides_tempo_and_meter(self):
@@ -193,6 +193,45 @@ class BuildTests(Case):
         tracks = self.tracks(self.build(self.song("One", SIMPLE, ["loops.wav", "Bass.wav"]), "One"))
         self.assertIsNotNone(tracks["Loop"].find(".//AudioClip"))
         self.assertIsNone(tracks["loop"].find(".//AudioClip"))
+
+    def test_new_reads_the_pack_and_stays_in_time(self):
+        marks = [(0, "Count Off"), (8, "Intro"), (24, "Verse"), (42, "Verse"), (58, " ")]
+        locs = "".join(f'<Locator><Time Value="{t}"/><Name Value="{n}"/></Locator>' for t, n in reversed(marks))
+        events = [(-63072000, 60), (30, 60), (30, 50), (32.5, 50), (32.5, 60), (44, 60), (48, 90), (58, 90)]
+        ev = "".join(f'<FloatEvent Time="{t}" Value="{v}"/>' for t, v in events)
+        folder = self.dir / "Songs/Pack"
+        inner = folder / "Pack-Band-E-60.00bpm"
+        # 0-30 @60, 2.5 beats @50, to 44 @60, a ramp from 60 to 90 over 4 beats, 10 beats @90
+        seconds = 30 + 3 + 11.5 + 4 * 60 * sb.math.log(1.5) / 30 + 10 * 60 / 90
+        for n in ("Bass", "Keys", "Click Track", "Guide", "Drums (Live)"):
+            write_wav(inner / "MultiTracks" / f"{n}.wav", seconds)
+        (inner / "MultiTrack.als").write_bytes(gzip.compress(
+            f"<Ableton><LiveSet><MasterTrack><Tempo><ArrangerAutomation><Events>{ev}</Events></ArrangerAutomation>"
+            f"</Tempo></MasterTrack><Locators><Locators>{locs}</Locators></Locators></LiveSet></Ableton>".encode()))
+        code, output = self.run_cli("new", folder)
+        self.assertEqual(code, 0, output)
+        text = (folder / "song.txt").read_text()
+        for line in ("bpm: 60", "key: E", "count-in: 2", "stem lead-in: 2 bars", "click: pack", "cues: pack",
+                     "Intro 4", "Verse 4", "Verse 1 2/4", "Verse 4 4/4", "bar 6 beat 3 @50", "bar 7 beat 1.5 @60"):
+            self.assertIn(line + "\n", text)
+        root = self.build(folder, "Pack")
+        self.assertNotIn("longer", self.output)
+        self.assertNotIn("shorter", self.output)
+        clip = self.tracks(root)["Drums"].find(".//AudioClip")
+        marks = [(float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iter("WarpMarker")]
+        self.assertAlmostEqual(marks[-1][0], seconds, places=4)
+        self.assertEqual((marks[0], marks[-1][1], clip.get("Time")), ((0, 0), 58, "0"))
+        # Live's tempo map must match the stems, so nothing is stretched.
+        live = self.events(root, "8", "FloatEvent")
+        steps = [(t, v) for i, (t, v) in enumerate(live) if i + 1 == len(live) or live[i + 1][0] != t]
+        self.assertAlmostEqual(sum((b - a) * 60 / v for (a, v), (b, _) in zip(steps, steps[1:] + [(58, 0)])),
+                               seconds, places=4)
+
+    def test_new_track_joins_a_related_group(self):
+        live = sb.LiveSet(self.dir / "template.als")
+        live.originals[0].find("TrackGroupId").set("Value", "77")
+        self.assertEqual(live.track("Snare").find("TrackGroupId").get("Value"), "77")
+        self.assertEqual(live.track("Tenor").find("TrackGroupId").get("Value"), "-1")
 
     def test_no_count_in(self):
         self.build(self.song("One", "count-in: 0\n" + SIMPLE), "One")

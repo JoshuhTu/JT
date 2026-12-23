@@ -22,7 +22,7 @@ import sys
 import tempfile
 import wave
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg"}
@@ -41,7 +41,6 @@ class BuildError(Exception):
 class Section:
     name: str
     bars: int
-    bpm: float
     sig: tuple
 
     @property
@@ -64,11 +63,21 @@ class Song:
     cues: str
     key: str
     sections: list
+    tempos: list                 # [(beats after the first section starts, bpm)]
     stems: list = field(default_factory=list)
 
 
 def bar_beats(sig):
     return sig[0] * 4 / sig[1]
+
+
+def bar_starts(sections):
+    """[(beat, time signature)] for every bar, counting from the first section."""
+    out, at = [], 0.0
+    for s in sections:
+        out += [(at + i * bar_beats(s.sig), s.sig) for i in range(s.bars)]
+        at += s.beats
+    return out
 
 
 NOTES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -115,6 +124,9 @@ SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
 
 
+TEMPO = re.compile(r"(?:bar\s+)?(\d+)(?:\s+beat\s+([\d.]+))?\s+@([\d.]+)", re.I)
+
+
 def clean_lines(path):
     for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip()  # "# note", but not "F#"
@@ -127,11 +139,17 @@ def read_song(folder, overrides=None):
     if not path.is_file():
         raise BuildError(f"No song.txt in '{folder}'. Create one with:\n"
                          f'  python3 session_builder.py new "{folder}"')
-    settings, raw, in_sections = {}, [], False
+    settings, raw, changes, part = {}, [], [], ""
     for n, line in clean_lines(path):
-        if line.lower() == "sections:":
-            in_sections = True
-        elif in_sections:
+        if line.lower() in ("sections:", "tempo changes:"):
+            part = line.lower()
+        elif part == "tempo changes:":
+            m = TEMPO.fullmatch(line)
+            if not m:
+                raise BuildError(f"{path}, line {n}: write tempo changes like "
+                                 f"'bar 12 beat 3 @66', not '{line}'.")
+            changes.append((n, m))
+        elif part:
             m = SECTION.fullmatch(line)
             if not m:
                 raise BuildError(f"{path}, line {n}: write sections like 'Verse 1  8', not '{line}'.")
@@ -165,15 +183,25 @@ def read_song(folder, overrides=None):
             raise BuildError(f"{path}: '{name}' should be {' or '.join(allowed)}.")
 
     # A tempo or time signature on a section lasts until the next one given.
-    sections, now_bpm, now_sig = [], bpm, sig
+    sections, tempos, now_sig, at = [], {0.0: bpm}, sig, 0.0
     for m in raw:
         for extra in m["extra"].split():
             if extra[0] == "@":
-                now_bpm = number(extra[1:], "A section's tempo", 20, 999)
+                tempos[at] = number(extra[1:], "A section's tempo", 20, 999)
             else:
                 now_sig = parse_sig(extra)
         bars = number(m["bars"], "A section's bar count", 1, 999, whole=True)
-        sections.append(Section(m["name"].strip(), bars, now_bpm, now_sig))
+        sections.append(Section(m["name"].strip(), bars, now_sig))
+        at += sections[-1].beats
+    starts = bar_starts(sections)
+    for n, m in changes:
+        bar = int(m[1])
+        beat = number(m[2] or "1", "A beat", 1, 33)
+        if not 1 <= bar <= len(starts):
+            raise BuildError(f"{path}, line {n}: the song has {len(starts)} bars, so there's no bar {bar}.")
+        when = starts[bar - 1][0] + (beat - 1) * 4 / starts[bar - 1][1][1]
+        if when < at:
+            tempos[when] = number(m[3], "A tempo", 20, 999)
 
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
@@ -184,7 +212,7 @@ def read_song(folder, overrides=None):
                 click=get("click", "make").lower(), cues=get("cues", "make").lower(),
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
-                sections=sections, stems=find_stems(folder))
+                sections=sections, tempos=sorted(tempos.items()), stems=find_stems(folder))
 
 
 def read_setlist(path, songs_dir):
@@ -207,7 +235,7 @@ def read_setlist(path, songs_dir):
             overrides["original bpm"] = str(base.original_bpm)
             song = read_song(songs_dir / name, overrides)
             ratio = song.bpm / base.bpm
-            song.sections = [replace(s, bpm=s.bpm * ratio) for s in base.sections]
+            song.tempos = [(at, bpm * ratio) for at, bpm in base.tempos]
         else:
             song = read_song(songs_dir / name, overrides)
         songs.append(song)
@@ -269,7 +297,8 @@ def find_stems(folder):
     """[(track name, file)], minus any 'Song-Key-BPM-' prefix every file shares."""
     files = sorted(p for p in folder.rglob("*")
                    if p.suffix.lower() in AUDIO and not p.name.startswith("."))
-    names = [words(p.stem) for p in files]
+    # Keep '(Live)' out of the name, but show it: 'Drums (Live)' is still drums.
+    names = [words(re.sub(r"\(.*?\)", " ", p.stem)) or words(p.stem) for p in files]
     skip = 0
     if len(files) > 1:
         while all(len(n) > skip + 1 for n in names) and len({n[skip] for n in names}) == 1:
@@ -280,7 +309,8 @@ def find_stems(folder):
         if len(name) > 1 and name[0].isdigit():              # "01 Drums"
             name = name[1:]
         label = " ".join(w.upper() if w == "bgvs" else w.capitalize() for w in name)
-        label, base, n = label, label, 2
+        label += "".join(f" {b}" for b in re.findall(r"\(.*?\)", path.stem))
+        base, n = label, 2
         while label in seen:
             label, n = f"{base} {n}", n + 1
         seen.add(label)
@@ -341,26 +371,21 @@ def audio_info(path):
         raise BuildError(f"Can't read '{path}'. Convert it to WAV or AIFF and try again.")
 
 
-def write_click(path, song):
-    """A click for the count-in and every section, at performance tempo."""
+def write_click(path, song, markers):
+    """A click for the count-in and every section, following the tempo map."""
     def tick(freq, level):
         return array.array("h", (int(32767 * level * math.sin(2 * math.pi * freq * i / RATE)
                                      * math.exp(-i / (RATE * .012))) for i in range(RATE // 20)))
     strong, medium, weak = tick(1600, .8), tick(1200, .6), tick(1000, .45)
-    first = song.sections[0]
-    parts = [Section("", song.count_in, first.bpm, first.sig)] + song.sections
-    total = sum(p.beats * 60 / p.bpm for p in parts)
-    samples, start = array.array("h", bytes(2 * math.ceil(total * RATE))), 0.0
-    for part in parts:
-        step = 4 / part.sig[1] * 60 / part.bpm
-        for i in range(part.bars * part.sig[0]):
-            beat = i % part.sig[0]
-            compound = part.sig[1] == 8 and part.sig[0] % 3 == 0
+    samples = array.array("h", bytes(2 * math.ceil(markers[-1][0] * RATE)))
+    count_in = [Section("", song.count_in, song.sections[0].sig)]
+    for start, sig in bar_starts(count_in + song.sections):
+        for beat in range(sig[0]):
+            compound = sig[1] == 8 and sig[0] % 3 == 0
             sound = strong if beat == 0 else medium if compound and beat % 3 == 0 else weak
-            at = round((start + i * step) * RATE)
+            at = round(seconds_at(markers, start + beat * 4 / sig[1]) * RATE)
             chunk = sound[:max(0, len(samples) - at)]
             samples[at:at + len(chunk)] = chunk
-        start += part.beats * 60 / part.bpm
     if sys.byteorder == "big":
         samples.byteswap()
     with wave.open(str(path), "wb") as w:
@@ -448,7 +473,7 @@ class LiveSet:
                                + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
         self.originals = [t for t in audio if t is not self.pattern]
         self.added = []
-        self.insert_at = list(self.tracks).index(self.pattern) + 1
+        self.last = self.pattern
         # The template's own samples: find them by full path, since the new set
         # is saved in a different folder.
         for ref in self.root.iter("FileRef"):
@@ -501,10 +526,36 @@ class LiveSet:
         val(t, "Name/EffectiveName", name)
         val(t, "Name/UserName", name)
         val(t, "Color", color(label))
-        self.tracks.insert(self.insert_at, t)
-        self.insert_at += 1
+        friend = self.relative(label)
+        if friend is not None:       # join its group and use the same output
+            for path in ("TrackGroupId", "Color"):
+                val(t, path, friend.find(path).get("Value"))
+            chain, old, new = t.find("DeviceChain"), *(x.find("DeviceChain/AudioOutputRouting")
+                                                       for x in (t, friend))
+            if old is not None and new is not None:
+                spot = list(chain).index(old)
+                chain.remove(old)
+                chain.insert(spot, copy.deepcopy(new))
+        after = friend if friend is not None else self.last
+        self.tracks.insert(list(self.tracks).index(after) + 1, t)
+        if friend is None:
+            self.last = t
         self.added.append(t)
         return t
+
+    def relative(self, label):
+        """A grouped template track of the same sort: vocals for 'Tenor', say."""
+        if kind(label) != "stem":
+            return None
+        mine = {w for w in words(label) if not w.isdigit()}
+        family = next((g for g, _ in COLORS if mine & g), set())
+        near = [t for t in self.originals if kind(self.name(t)) == "stem" and not self.name(t).islower()
+                and t.find("TrackGroupId") is not None and t.find("TrackGroupId").get("Value") != "-1"]
+        for wanted in (mine, family):
+            for t in near:
+                if set(words(self.name(t))) & wanted:
+                    return t
+        return None
 
     def new_id(self):
         self.next_id += 1
@@ -605,7 +656,7 @@ class LiveSet:
 
 COLORS = [({"click", "cues", "cue", "guide"}, 13), ({"drums", "kick", "snare", "percussion", "loop"}, 0),
           ({"bass"}, 1), ({"guitar"}, 3), ({"keys", "piano", "organ", "synth", "pad", "strings"}, 9),
-          ({"vocals", "bgvs", "choir"}, 11)]
+          ({"vocals", "bgvs", "choir", "soprano", "alto", "tenor", "baritone"}, 11)]
 
 
 def color(name):
@@ -615,21 +666,31 @@ def color(name):
 
 # ------------------------------------------------------------ building
 
-def tempo_markers(sections, scale=1.0, sec=0.0, beat=0.0):
-    """Warp markers for audio that follows the sections' tempos times `scale`."""
-    markers, last = [(sec, beat)], None
-    for s in sections:
-        if last is not None and s.bpm != last:
-            markers.append((sec, beat))
-        sec, beat, last = sec + s.beats * 60 / (s.bpm * scale), beat + s.beats, s.bpm
-    return markers + [(sec, beat)]
+def tempo_markers(tempos, length, scale=1.0, sec=0.0, beat=0.0):
+    """Warp markers [(seconds, beat)] for audio `length` beats long.
+
+    `tempos` is [(beat, bpm)] from beat 0; the audio runs at those times `scale`.
+    """
+    markers = [(sec, beat)]
+    for i, (at, bpm) in enumerate(tempos):
+        until = tempos[i + 1][0] if i + 1 < len(tempos) else length
+        sec += (until - at) * 60 / (bpm * scale)
+        markers.append((sec, beat + until))
+    return markers
+
+
+def interpolate(points, x):
+    (x0, y0), (x1, y1) = next((p for p in zip(points, points[1:]) if x <= p[1][0]), points[-2:])
+    return y0 + (x - x0) * (y1 - y0) / (x1 - x0)
 
 
 def content_beat(markers, sec):
     """The beat Live would play at `sec` in the file."""
-    pairs = list(zip(markers, markers[1:]))
-    (s0, b0), (s1, b1) = next((p for p in pairs if sec <= p[1][0]), pairs[-1])
-    return b0 + (sec - s0) * (b1 - b0) / (s1 - s0)
+    return interpolate(markers, sec)
+
+
+def seconds_at(markers, beat):
+    return interpolate([(b, s) for s, b in markers], beat)
 
 
 def lead_in(song, scale):
@@ -638,7 +699,7 @@ def lead_in(song, scale):
     if not m:
         raise BuildError(f"{song.title}: 'stem lead-in' should look like '1 bar' or '2.5 s'.")
     first, amount = song.sections[0], number(m[1], "stem lead-in", 0, 600)
-    spb = 60 / (first.bpm * scale)
+    spb = 60 / (song.tempos[0][1] * scale)
     if m[2].lower().startswith("b"):
         beats = amount * bar_beats(first.sig)
         return beats * spb, beats
@@ -650,11 +711,12 @@ def add_song(live, song, begin, project, cues_dir, notes):
     say = lambda text: notes.append(f"{song.title}: {text}")
     first = song.sections[0]
     start = begin + song.count_in * bar_beats(first.sig)
-    end = start + sum(s.beats for s in song.sections)
+    length = sum(s.beats for s in song.sections)
+    end = start + length
     limit = end + song.gap * bar_beats(song.sections[-1].sig)
 
     about = ", ".join(filter(None, [song.key, f"{song.bpm:g} BPM"]))   # shown in AbleSet's setlist
-    locators, tempos, sigs = [(begin, f"{song.title} {{{about}}}")], [(begin, first.bpm)], [(begin, first.sig)]
+    locators, tempos, sigs = [(begin, f"{song.title} {{{about}}}")], [], [(begin, first.sig)]
     at, starts = start, []
     for s in song.sections:
         starts.append(at)
@@ -662,11 +724,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
             locators.append((at, f"> {s.name}"))
         else:
             say(f"no count-in, so '{s.name}' shares the song's locator and has none of its own.")
-        if s.bpm != tempos[-1][1]:
-            tempos.append((at, s.bpm))
         if s.sig != sigs[-1][1]:
             sigs.append((at, s.sig))
         at += s.beats
+    # The count-in runs at the opening tempo.
+    tempos = [(begin, song.tempos[0][1])] + [(start + at, bpm) for at, bpm in song.tempos[1:]]
     locators.append((end, "STOP" if song.after == "stop" else "SONG END"))
 
     safe = re.sub(r'[<>:"/\\|?*]', "_", song.title).strip(" .") or "Song"
@@ -702,7 +764,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
     scale = song.original_bpm / song.bpm
     stretched = abs(scale - 1) > 1e-9
     lead_sec, lead_beats = lead_in(song, scale)
-    markers = tempo_markers(song.sections, scale, lead_sec, lead_beats)
+    markers = tempo_markers(song.tempos, length, scale, lead_sec, lead_beats)
     if lead_beats > 0 and lead_sec > 0:
         markers.insert(0, (0.0, 0.0))
     total = markers[-1][1]
@@ -719,10 +781,10 @@ def add_song(live, song, begin, project, cues_dir, notes):
             target = folder / f"{label}{path.suffix}"
         shutil.copy2(path, target)
         audio = audio_info(target)
-        length = content_beat(markers, audio.seconds)
-        clip_end = min(length, total)
+        reach = content_beat(markers, audio.seconds)
+        clip_end = min(reach, total)
         if role == "stem":
-            lengths.append(length)
+            lengths.append(reach)
         if clip_end <= clip_start:
             say(f"'{path.name}' is too short to use, so I left it out.")
             continue
@@ -738,7 +800,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
                       start - (lead_beats - clip_start), clip_start, clip_end, markers, mode, pitch)
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
-        say("no matching track in your template, so I copied 'Stem' for: " + ", ".join(fresh) + ".")
+        say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
     if lengths:
         bar = bar_beats(song.sections[-1].sig)
         extra = (max(lengths) - total) / bar
@@ -751,11 +813,10 @@ def add_song(live, song, begin, project, cues_dir, notes):
 
     if song.click == "make":
         path = folder / "Click.wav"
-        write_click(path, song)
-        count = Section("", song.count_in, first.bpm, first.sig)
-        parts = ([count] if song.count_in else []) + song.sections
+        clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
+        write_click(path, song, clicks)
         live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", audio_info(path),
-                      rel(path), begin, 0.0, end - begin, tempo_markers(parts), BEATS)
+                      rel(path), begin, 0.0, end - begin, clicks, BEATS)
     elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
         say("'click: pack' is set but I found no click among the stems.")
 
@@ -765,10 +826,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
             before = song.sections[i - 1] if i else first
             when = at - bar_beats(before.sig)
             if s.name in cue_files and when >= begin:
-                times.append((when, before.bpm, cue_files[s.name], s.name))
+                bpm = [b for t, b in tempos if t <= when][-1]
+                times.append((when, bpm, cue_files[s.name], s.name))
         for (when, bpm, audio, name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
-            length = min(audio.seconds * bpm / 60, after - when)
-            live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, length,
+            beats = min(audio.seconds * bpm / 60, after - when)
+            live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, beats,
                           [(0.0, 0.0), (32 * 60 / bpm, 32.0)], BEATS)
     return limit, locators, tempos, sigs
 
@@ -807,33 +869,135 @@ def build(songs, name, template, cues_dir, out_dir):
     return final / f"{label}.als", notes
 
 
+def read_pack(path):
+    """The arrangement in a multitrack pack's own Live set, as song.txt text."""
+    try:
+        root = ET.fromstring(gzip.decompress(path.read_bytes()))
+    except (OSError, EOFError, ET.ParseError):
+        return None
+    marks = sorted((float(x.find("Time").get("Value")), x.find("Name").get("Value").strip())
+                   for x in root.iter("Locator"))
+    main = root.find("LiveSet/MasterTrack")
+    main = root.find("LiveSet/MainTrack") if main is None else main
+    if len(marks) < 3 or main is None:
+        return None
+
+    def points(param, tag):
+        for el in main.iter(param):
+            events = list(el.iter(tag))                                   # Live 8
+            target = el.find("AutomationTarget")
+            for env in main.iter("AutomationEnvelope"):                   # Live 9 and later
+                ref = env.find("EnvelopeTarget/PointeeId")
+                if target is not None and ref is not None and ref.get("Value") == target.get("Id"):
+                    events = list(env.iter(tag))
+            if events:
+                return [(max(0.0, float(e.get("Time"))), float(e.get("Value"))) for e in events]
+        return []
+
+    tempo, sigs = points("Tempo", "FloatEvent"), points("TimeSignature", "EnumEvent")
+    if not tempo:
+        return None
+    sigs = [(t, (int(v) % 99 + 1, 2 ** (int(v) // 99))) for t, v in sigs] or [(0.0, (4, 4))]
+
+    lead = 0.0
+    if re.search(r"count|click", marks[0][1], re.I):
+        lead = marks[1][0]
+        marks = marks[1:]
+    else:
+        lead = marks[0][0]
+    end = marks[-1][0]
+    names = [m for m in marks[:-1]]
+    if marks[-1][1] and not re.fullmatch(r"end|stop|song end", marks[-1][1], re.I):
+        return None                                  # no marker says where the song ends
+    sig_at = lambda t: [s for at, s in sigs if at <= t][-1]
+    cuts = sorted({t for t, _ in names} | {t for t, _ in sigs if lead < t < end}) + [end]
+    first_sig = now = sig_at(lead)
+    sections, lines = [], []
+    for start, stop in zip(cuts, cuts[1:]):
+        name = [n for t, n in names if t <= start][-1] or "Section"
+        sig, beats = sig_at(start), stop - start
+        whole = int(beats / bar_beats(sig) + 1e-6)
+        left = beats - whole * bar_beats(sig)
+        if abs(left - round(left)) > 1e-6:
+            return None                              # a marker sits between beats
+        for bars, s in ((whole, sig), (1, (round(left), 4))):
+            if bars and s[0]:
+                sections.append(Section(name, bars, s))
+                lines.append(f"{name} {bars}" + (f" {s[0]}/{s[1]}" if s != now else ""))
+                now = s
+
+    # Steps stay as they are. A ramp becomes one step per beat, timed to match.
+    steps = {}
+    for (t0, v0), (t1, v1) in zip(tempo, tempo[1:] + [(math.inf, tempo[-1][1])]):
+        if t1 <= t0:
+            continue
+        if v0 == v1:
+            steps[t0] = v0
+            continue
+        at = t0
+        while at < t1 - 1e-9:
+            to = min(t1, at + 1)
+            a, b = (v0 + (v1 - v0) * (x - t0) / (t1 - t0) for x in (at, to))
+            steps[at] = (b - a) / math.log(b / a)
+            at = to
+    bpm = [v for t, v in sorted(steps.items()) if t <= lead][-1]
+    starts, changes, last = bar_starts(sections), [], bpm
+    for t, v in sorted(steps.items()):
+        if lead < t < end and v != last:
+            n = max(i for i, (at, _) in enumerate(starts) if at <= t - lead + 1e-9)
+            beat = (t - lead - starts[n][0]) * starts[n][1][1] / 4 + 1
+            changes.append(f"bar {n + 1}" + (f" beat {beat:.6g}" if beat > 1 + 1e-6 else "") + f" @{v:.8g}")
+            last = v
+    bars = lead / bar_beats(first_sig)
+    return {"bpm": f"{bpm:.8g}", "time": f"{first_sig[0]}/{first_sig[1]}", "sections": lines, "changes": changes,
+            "lead": f"{bars:g} bars" if bars == int(bars) else f"{seconds_before(steps, lead):.6f} s",
+            "count": math.ceil(bars)}
+
+
+def seconds_before(steps, beat):
+    times = sorted(t for t in steps if t < beat)
+    return sum((b - a) * 60 / steps[a] for a, b in zip(times, times[1:] + [beat]))
+
+
 def new_song(folder):
     path = folder / "song.txt"
     if path.exists():
-        raise BuildError(f"'{path}' already exists, so I left it alone.")
+        raise BuildError(f"'{path}' already exists, so I left it alone. "
+                         "To start it again, delete or rename it first.")
     folder.mkdir(parents=True, exist_ok=True)
     stems = find_stems(folder)
-    found = {m[1] for _, p in stems if (m := re.search(r"(\d{2,3}(?:\.\d+)?)\s*bpm", p.stem, re.I))}
-    path.write_text(f"""title: {folder.name}
-bpm: {found.pop() if len(found) == 1 else ''}
-time: 4/4
-key:
-play in:
-count-in: 1
-after: stop
-
-Sections:
-# Name and number of bars. Change these to match the song.
-Intro 4
-Verse 1 8
-Chorus 1 8
-Verse 2 8
-Chorus 2 8
-Outro 4
-""", encoding="utf-8")
+    # Packs put these in file or folder names: 'Song-Artist-E-68.00bpm'.
+    text = " ".join(str(p.relative_to(folder)) for _, p in stems)
+    text += " " + " ".join(p.name for p in folder.iterdir())
+    found = {float(x) for x in re.findall(r"(\d{2,3}(?:\.\d+)?)\s*bpm", text, re.I)}
+    keys = set(re.findall(r"-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm", text))
+    sets = [p for p in sorted(folder.rglob("*.als")) if "Backup" not in p.parts]
+    pack = next(filter(None, map(read_pack, sets)), None)
+    has = {kind(name) for name, _ in stems}
+    bpm = pack["bpm"] if pack else f"{found.pop():g}" if len(found) == 1 else ""
+    lines = [f"title: {folder.name}", f"bpm: {bpm}", f"time: {pack['time'] if pack else '4/4'}",
+             f"key: {keys.pop() if len(keys) == 1 else ''}", "play in:",
+             f"count-in: {max(1, pack['count']) if pack else 1}", "after: stop"]
+    if pack:
+        lines.append(f"stem lead-in: {pack['lead']}")
+        lines += [f"{name}: pack" for name in ("click", "cues") if name in has]
+    lines += ["", "Sections:"]
+    if pack:
+        lines += pack["sections"]
+        if pack["changes"]:
+            lines += ["", "Tempo changes:"] + pack["changes"]
+    else:
+        lines += ["# Name and number of bars. Change these to match the song.",
+                  "Intro 4", "Verse 1 8", "Chorus 1 8", "Verse 2 8", "Chorus 2 8", "Outro 4"]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Created {path}")
     print("Stems found: " + (", ".join(n for n, _ in stems) or "none yet"))
-    print("Fill in the bpm, key and sections, then build it.")
+    if pack:
+        print(f"Read {len(pack['sections'])} sections and {len(pack['changes'])} tempo changes "
+              "from the pack's own Ableton set.")
+        print("Set 'play in' if you want another key, then build it.")
+    else:
+        print("Fill in the bpm, key and sections, then build it.")
 
 
 def main(argv=None):
