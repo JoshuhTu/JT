@@ -32,8 +32,20 @@ CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value=
 <WarpMode Value="0"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
 <PitchCoarse Value="0"/></AudioClip>"""
 
+def midi_track(id, name, session="", clip=""):
+    return f"""<MidiTrack Id="{id}"><Name><EffectiveName Value="{name}"/></Name><Color Value="56"/><DeviceChain>
+    <MainSequencer>{session}<ClipTimeable><ArrangerAutomation><Events>{clip}</Events></ArrangerAutomation>
+    </ClipTimeable></MainSequencer></DeviceChain></MidiTrack>"""
+
+
+MIDI_CLIP = """<MidiClip Id="4" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="3"/><Loop><LoopStart Value="0"/>
+<LoopEnd Value="3"/><LoopOn Value="true"/></Loop><Name Value="old"/><Color Value="1"/><TimeSignature><TimeSignatures>
+<RemoteableTimeSignature Id="0"><Numerator Value="3"/><Denominator Value="4"/></RemoteableTimeSignature>
+</TimeSignatures></TimeSignature><Notes><KeyTracks><KeyTrack Id="0"/></KeyTracks><NoteIdGenerator>
+<NextId Value="21"/></NoteIdGenerator></Notes></MidiClip>"""
+
 TEMPLATE = f"""<Ableton Creator="Test Live"><LiveSet><NextPointeeId Value="900"/><Tracks>
-{track(10, "Drums")}{track(13, "loop")}{track(14, "Loop")}{track(11, "Stem", CLIP)}<ReturnTrack Id="12"/></Tracks>
+{track(10, "Drums")}{track(13, "loop")}{track(14, "Loop")}{track(11, "Stem", CLIP)}{midi_track(20, "SECTIONS", clip=MIDI_CLIP)}{midi_track(21, "Pads", f"<Slot>{MIDI_CLIP}</Slot>")}<ReturnTrack Id="12"/></Tracks>
 <MainTrack><AutomationEnvelopes><Envelopes><AutomationEnvelope Id="1"><EnvelopeTarget><PointeeId Value="8"/>
 </EnvelopeTarget></AutomationEnvelope></Envelopes></AutomationEnvelopes><DeviceChain><Mixer>
 <Tempo><Manual Value="120"/><AutomationTarget Id="8"/></Tempo>
@@ -232,6 +244,22 @@ class BuildTests(Case):
         live.originals[0].find("TrackGroupId").set("Value", "77")
         self.assertEqual(live.track("Snare").find("TrackGroupId").get("Value"), "77")
         self.assertEqual(live.track("Tenor").find("TrackGroupId").get("Value"), "-1")
+
+    def test_sections_track_mirrors_the_markers(self):
+        self.song("One", SIMPLE)
+        self.song("Two", "bpm: 90\ntime: 6/8\nSections:\nIntro 2\nEnd 2 4/4\n")
+        (self.dir / "S.txt").write_text("One\nTwo\n")
+        root = self.build(self.dir / "S.txt", "S")
+        track = next(t for t in root.iter("MidiTrack") if sb.LiveSet.name(t) == "SECTIONS")
+        clips = list(track.iter("MidiClip"))
+        get = lambda c, p: c.find(p).get("Value")
+        self.assertEqual([(float(c.get("Time")), "> " + get(c, "Name")) for c in clips],
+                         [x for x in self.locators(root) if x[1].startswith(">")])
+        self.assertEqual([(get(c, "CurrentStart"), get(c, "CurrentEnd"), get(c, "Loop/LoopEnd")) for c in clips],
+                         [("4", "20", "16"), ("20", "36", "16"), ("47", "53", "6"), ("53", "61", "8")])
+        self.assertEqual(get(clips[2], ".//Numerator") + get(clips[2], ".//Denominator"), "68")
+        self.assertEqual(len(list(track.iter("KeyTrack"))), 0)
+        self.assertEqual(len(list(root.iter("KeyTrack"))), 1)      # other clips keep their notes
 
     def test_no_count_in(self):
         self.build(self.song("One", "count-in: 0\n" + SIMPLE), "One")

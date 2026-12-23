@@ -10,8 +10,7 @@ For each song it:
 - adds a click and spoken section cues, with a count-in
 - sets tempo and time signature changes, and transposes everything except drums, percussion and plain `Loop` stems
 
-> Built sets open in Live 12.4, but this hasn't been tested with real stems or in
-> AbleSet yet. Listen through a set before you rely on it for a service or show.
+> Built sets open in Live 12.4 with real stems, but haven't been tested in AbleSet yet. Listen through a set before you rely on it for a service or show.
 
 You need Python 3.8 or newer. There is nothing else to install.
 
@@ -26,7 +25,9 @@ You need Python 3.8 or newer. There is nothing else to install.
    `Drums (Live)`, and `AG` finds `AG 1`. A stem with no match gets a new
    track, in the group of a similar one if there is one. AbleSet uses
    `+GUIDE` to mute cues when you jump or loop.
-5. Save it as `template.als` in this folder, then check it:
+5. Optional: add an empty MIDI track named `Sections` to get AbleSet section clips
+   as well as markers. The template needs one MIDI clip on any track to copy.
+6. Save it as `template.als` in this folder, then check it:
 
 ```bash
 python3 session_builder.py check

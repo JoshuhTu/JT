@@ -472,6 +472,16 @@ class LiveSet:
                                + [int(t.get("Id")) for t in self.tracks]
                                + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
         self.originals = [t for t in audio if t is not self.pattern]
+        # AbleSet's Sections track, if the template has one, and any MIDI clip to copy.
+        self.sections = next((t for t in self.tracks.findall("MidiTrack")
+                              if re.fullmatch(r"\s*sections\s*", self.name(t), re.I)
+                              or "+SECTIONS" in self.name(t)), None)
+        midi = next(self.tracks.iter("MidiClip"), None)
+        self.midi_pattern = None if midi is None else self.emptied(midi)
+        if self.sections is not None:
+            box = self.section_events()
+            for old in list(box):
+                box.remove(old)
         self.added = []
         self.last = self.pattern
         # The template's own samples: find them by full path, since the new set
@@ -603,6 +613,44 @@ class LiveSet:
                 el.remove(child)
         events.append(c)
 
+    @staticmethod
+    def emptied(clip):
+        clip = copy.deepcopy(clip)
+        for path in ("Notes/KeyTracks", "Notes/PerNoteEventStore/EventLists",
+                     "Notes/NoteProbabilityGroups", "Envelopes/Envelopes"):
+            for el in clip.findall(path):
+                for child in list(el):
+                    el.remove(child)
+        val(clip, "Notes/NoteIdGenerator/NextId", 1)
+        val(clip, "Notes/ProbabilityGroupIdGenerator/NextId", 1)
+        return clip
+
+    def section_events(self):
+        el = self.sections.find("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+        if el is None:
+            raise BuildError("The template's Sections track isn't laid out the way I expect. "
+                             "Re-save the template from Live 12.")
+        return el
+
+    def add_section(self, name, at, beats, sig):
+        """An empty clip on the Sections track, as long as the section."""
+        events = self.section_events()
+        c = copy.deepcopy(self.midi_pattern)
+        c.set("Id", str(len(events)))
+        c.set("Time", f"{at:.10g}")
+        for path, value in {
+            "CurrentStart": float(at), "CurrentEnd": float(at + beats),
+            "Loop/LoopStart": 0, "Loop/LoopEnd": float(beats), "Loop/StartRelative": 0,
+            "Loop/LoopOn": False, "Loop/OutMarker": float(beats),
+            "Loop/HiddenLoopStart": 0, "Loop/HiddenLoopEnd": float(beats),
+            "ScrollerTimePreserver/LeftTime": 0, "ScrollerTimePreserver/RightTime": float(beats),
+            "Name": name, "Annotation": "", "Color": self.sections.find("Color").get("Value"),
+            "Disabled": False, "TimeSignature/TimeSignatures/RemoteableTimeSignature/Numerator": sig[0],
+            "TimeSignature/TimeSignatures/RemoteableTimeSignature/Denominator": sig[1],
+        }.items():
+            val(c, path, value)
+        events.append(c)
+
     def set_locators(self, locators):
         box = self.live.find("Locators/Locators")
         if box is None:
@@ -726,6 +774,8 @@ def add_song(live, song, begin, project, cues_dir, notes):
             say(f"no count-in, so '{s.name}' shares the song's locator and has none of its own.")
         if s.sig != sigs[-1][1]:
             sigs.append((at, s.sig))
+        if live.sections is not None and live.midi_pattern is not None:
+            live.add_section(s.name, at, s.beats, s.sig)
         at += s.beats
     # The count-in runs at the opening tempo.
     tempos = [(begin, song.tempos[0][1])] + [(start + at, bpm) for at, bpm in song.tempos[1:]]
@@ -843,6 +893,9 @@ def build(songs, name, template, cues_dir, out_dir):
         label, n = f"{safe} {n}", n + 1
     out_dir.mkdir(parents=True, exist_ok=True)
     notes = []
+    if live.sections is not None and live.midi_pattern is None:
+        notes.append("your Sections track is empty, because the template has no MIDI clip for me to copy. "
+                     "Add one to any MIDI track and re-save it.")
     # Build aside and move into place, so a failed build leaves nothing behind.
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-") as tmp:
         project = Path(tmp) / f"{label} Project"
