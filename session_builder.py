@@ -62,6 +62,7 @@ class Song:
     lead_in: str
     click: str
     cues: str
+    key: str
     sections: list
     stems: list = field(default_factory=list)
 
@@ -181,6 +182,8 @@ def read_song(folder, overrides=None):
                 gap=number(get("gap", "2"), "gap", 1, 64, whole=True),
                 after=get("after", "stop").lower(), lead_in=get("stem lead-in", "0 bars"),
                 click=get("click", "make").lower(), cues=get("cues", "make").lower(),
+                # The key it will be played in, when we know it.
+                key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, stems=find_stems(folder))
 
 
@@ -616,7 +619,8 @@ def add_song(live, song, begin, project, cues_dir, notes):
     end = start + sum(s.beats for s in song.sections)
     limit = end + song.gap * bar_beats(song.sections[-1].sig)
 
-    locators, tempos, sigs = [(begin, song.title)], [(begin, first.bpm)], [(begin, first.sig)]
+    about = ", ".join(filter(None, [song.key, f"{song.bpm:g} BPM"]))   # shown in AbleSet's setlist
+    locators, tempos, sigs = [(begin, f"{song.title} {{{about}}}")], [(begin, first.bpm)], [(begin, first.sig)]
     at, starts = start, []
     for s in song.sections:
         starts.append(at)

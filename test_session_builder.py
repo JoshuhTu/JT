@@ -127,7 +127,7 @@ class BuildTests(Case):
         tracks = self.tracks(root)
         self.assertEqual(set(tracks), {"Drums", "Bass", "Click +CLICK", "Cues +GUIDE"})
         self.assertEqual(self.locators(root),
-                         [(0, "One"), (4, "> Verse 1"), (20, "> Chorus"), (36, "STOP")])
+                         [(0, "One {D, 120 BPM}"), (4, "> Verse 1"), (20, "> Chorus"), (36, "STOP")])
         bass, drums = tracks["Bass"].find(".//AudioClip"), tracks["Drums"].find(".//AudioClip")
         self.assertEqual(bass.get("Time"), "4")
         self.assertEqual(bass.find("CurrentEnd").get("Value"), "36")
@@ -145,7 +145,7 @@ class BuildTests(Case):
         root = self.build(self.dir / "Sunday.txt", "Sunday")
         # One: 4 in + 32 + 8 gap = 44. Two: 3 in, 6 of 6/8, then 8 of 4/4.
         self.assertEqual(self.locators(root)[4:],
-                         [(44, "Two"), (47, "> Intro"), (53, "> End"), (61, "SONG END")])
+                         [(44, "Two {90 BPM}"), (47, "> Intro"), (53, "> End"), (61, "SONG END")])
         self.assertEqual(self.events(root, "8", "FloatEvent"),
                          [(0, 60), (44, 60), (44, 90), (53, 90), (53, 80)])
         self.assertEqual(self.events(root, "9", "EnumEvent"), [(0, 201), (44, 302), (53, 201)])

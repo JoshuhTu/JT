@@ -6,7 +6,7 @@ marked up for AbleSet. It can also combine several songs into one setlist.
 For each song it:
 
 - puts every stem on its own track, matched by name to the tracks in your template
-- adds AbleSet locators for the song, each section and the end
+- adds AbleSet locators for the song (with its key and tempo), each section and the end
 - adds a click and spoken section cues, with a count-in
 - sets tempo and time signature changes, and transposes everything except drums and percussion
 
@@ -22,7 +22,8 @@ You need Python 3.8 or newer. There is nothing else to install.
    output and any devices the way you want them.
 3. In **Arrangement View**, drag any WAV file onto the `Stem` track.
 4. Optional: add tracks you always use, such as `Drums`, `Bass`, `Click` and
-   `Cues`, with their own outputs. Matching stems go to them.
+   `Cues +GUIDE`, with their own outputs. Matching stems go to them. AbleSet uses
+   `+GUIDE` to mute cues when you jump or loop.
 5. Save it as `template.als` in this folder, then check it:
 
 ```bash
@@ -98,6 +99,9 @@ python3 session_builder.py build "Setlists/Sunday.txt"
 
 Cues use your computer's built-in voice. To use your own recordings, put them in
 `Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.
+
+If you use the AbleSet Cues plugin to announce sections, set `cues: none` so you
+don't hear both.
 
 ## Tests
 
