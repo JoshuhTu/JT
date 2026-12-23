@@ -1,0 +1,12 @@
+__pycache__/
+# Your music stays on your computer
+Builds/
+Cues/
+template.als
+*.wav
+*.aif
+*.aiff
+*.flac
+*.mp3
+*.m4a
+*.ogg

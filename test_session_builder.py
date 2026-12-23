@@ -1,0 +1,218 @@
+"""Run with: python3 -m unittest
+
+The template here is a small stand-in for a Live set, written by hand. These
+tests check the builder's own logic, not that Live opens the result.
+"""
+import contextlib
+import gzip
+import io
+import tempfile
+import unittest
+import wave
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
+import session_builder as sb
+
+
+def track(id, name, clip=""):
+    return f"""<AudioTrack Id="{id}"><Name><EffectiveName Value="{name}"/><UserName Value="{name}"/></Name>
+    <Color Value="5"/><TrackGroupId Value="-1"/><DeviceChain><Mixer><Volume><AutomationTarget Id="{id}1"/>
+    <ModulationTarget Id="{id}2"/></Volume></Mixer><MainSequencer><Sample><ArrangerAutomation>
+    <Events>{clip}</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain>
+    <AutomationEnvelopes><Envelopes><AutomationEnvelope Id="0"><EnvelopeTarget><PointeeId Value="{id}1"/>
+    </EnvelopeTarget></AutomationEnvelope></Envelopes></AutomationEnvelopes></AudioTrack>"""
+
+
+CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/><Loop><LoopStart Value="0"/>
+<LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="true"/><OutMarker Value="4"/></Loop><Name Value="x"/>
+<Color Value="1"/><SampleRef><FileRef><RelativePathType Value="0"/><RelativePath Value=""/><Path Value="/x.wav"/>
+</FileRef><DefaultDuration Value="1"/><DefaultSampleRate Value="1"/></SampleRef><IsWarped Value="false"/>
+<WarpMode Value="0"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
+<PitchCoarse Value="0"/></AudioClip>"""
+
+TEMPLATE = f"""<Ableton Creator="Test Live"><LiveSet><NextPointeeId Value="900"/><Tracks>
+{track(10, "Drums")}{track(11, "Stem", CLIP)}<ReturnTrack Id="12"/></Tracks>
+<MainTrack><AutomationEnvelopes><Envelopes><AutomationEnvelope Id="1"><EnvelopeTarget><PointeeId Value="8"/>
+</EnvelopeTarget></AutomationEnvelope></Envelopes></AutomationEnvelopes><DeviceChain><Mixer>
+<Tempo><Manual Value="120"/><AutomationTarget Id="8"/></Tempo>
+<TimeSignature><Manual Value="201"/><AutomationTarget Id="9"/></TimeSignature></Mixer></DeviceChain></MainTrack>
+<Locators><Locators/></Locators></LiveSet></Ableton>"""
+
+
+def write_wav(path, seconds, rate=8000):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, rate, 0, "NONE", ""))
+        w.writeframes(bytes(int(seconds * rate) * 2))
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+
+        def speak(text, path):
+            write_wav(path, 0.5)
+            return True
+        patch = mock.patch.object(sb, "speak", speak)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def song(self, name, text, stems=(), seconds=16):
+        folder = self.dir / "Songs" / name
+        folder.mkdir(parents=True)
+        (folder / "song.txt").write_text(text)
+        for s in stems:
+            write_wav(folder / s, seconds)
+        return folder
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        d = self.dir
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sb.main(["--template", str(d / "template.als"), "--songs", str(d / "Songs"),
+                            "--cues", str(d / "Cues"), "--out", str(d / "Builds"), *map(str, args)])
+        return code, out.getvalue() + err.getvalue()
+
+    def build(self, path, name):
+        code, self.output = self.run_cli("build", path)
+        self.assertEqual(code, 0, self.output)
+        als = self.dir / "Builds" / f"{name} Project" / f"{name}.als"
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        self.check_valid(root, als.parent)
+        return root
+
+    def check_valid(self, root, project):
+        ids = [e.get("Id") for e in root.iter() if sb.is_pointee(e)]
+        ids += [t.get("Id") for t in root.find("LiveSet/Tracks")]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreater(int(root.find("LiveSet/NextPointeeId").get("Value")), max(map(int, ids)))
+        for ref in root.iter("FileRef"):
+            self.assertTrue((project / ref.find("RelativePath").get("Value")).is_file())
+            self.assertTrue(Path(ref.find("Path").get("Value")).is_file())
+        for t in root.iter("AudioTrack"):
+            spans = sorted((float(c.find("CurrentStart").get("Value")), float(c.find("CurrentEnd").get("Value")))
+                           for c in t.iter("AudioClip"))
+            for a, b in zip(spans, spans[1:]):
+                self.assertLessEqual(a[1], b[0])
+            for a, b in spans:
+                self.assertLess(a, b)
+        times = [x.find("Time").get("Value") for x in root.iter("Locator")]
+        self.assertEqual(len(times), len(set(times)))
+
+    def tracks(self, root):
+        return {sb.LiveSet.name(t): t for t in root.iter("AudioTrack")}
+
+    def locators(self, root):
+        return [(float(x.find("Time").get("Value")), x.find("Name").get("Value")) for x in root.iter("Locator")]
+
+    def events(self, root, target, tag):
+        for env in root.find("LiveSet/MainTrack").iter("AutomationEnvelope"):
+            if env.find("EnvelopeTarget/PointeeId").get("Value") == target:
+                return [(float(e.get("Time")), float(e.get("Value"))) for e in env.iter(tag)][1:]
+
+
+SIMPLE = "bpm: 120\nkey: E\nplay in: D\nSections:\nVerse 1  4\nChorus 4 bars\n"
+
+
+class BuildTests(Case):
+    def test_single_song(self):
+        folder = self.song("One", SIMPLE, ["One-E-120bpm-Drums.wav", "One-E-120bpm-Bass.wav",
+                                           "One-E-120bpm-Click.wav"])
+        root = self.build(folder, "One")
+        tracks = self.tracks(root)
+        self.assertEqual(set(tracks), {"Drums", "Bass", "Click +CLICK", "Cues +GUIDE"})
+        self.assertEqual(self.locators(root),
+                         [(0, "One"), (4, "> Verse 1"), (20, "> Chorus"), (36, "STOP")])
+        bass, drums = tracks["Bass"].find(".//AudioClip"), tracks["Drums"].find(".//AudioClip")
+        self.assertEqual(bass.get("Time"), "4")
+        self.assertEqual(bass.find("CurrentEnd").get("Value"), "36")
+        self.assertEqual((bass.find("PitchCoarse").get("Value"), bass.find("WarpMode").get("Value")), ("-2", "6"))
+        self.assertEqual((drums.find("PitchCoarse").get("Value"), drums.find("WarpMode").get("Value")), ("0", "0"))
+        self.assertEqual([c.get("Time") for c in tracks["Cues +GUIDE"].iter("AudioClip")], ["0", "16"])
+        click = self.dir / "Builds/One Project/Samples/Imported/One/Click.wav"
+        self.assertAlmostEqual(sb.audio_info(click).seconds, 18, places=3)
+        self.assertNotIn("Note", self.output)
+
+    def test_setlist_overrides_tempo_and_meter(self):
+        self.song("One", SIMPLE, ["Bass.wav", "Keys.wav"])
+        self.song("Two", "bpm: 90\ntime: 6/8\nafter: continue\nSections:\nIntro 2\nEnd 2 @80 4/4\n")
+        (self.dir / "Sunday.txt").write_text("One | bpm: 60\nTwo\n")
+        root = self.build(self.dir / "Sunday.txt", "Sunday")
+        # One: 4 in + 32 + 8 gap = 44. Two: 3 in, 6 of 6/8, then 8 of 4/4.
+        self.assertEqual(self.locators(root)[4:],
+                         [(44, "Two"), (47, "> Intro"), (53, "> End"), (61, "SONG END")])
+        self.assertEqual(self.events(root, "8", "FloatEvent"),
+                         [(0, 60), (44, 60), (44, 90), (53, 90), (53, 80)])
+        self.assertEqual(self.events(root, "9", "EnumEvent"), [(0, 201), (44, 302), (53, 201)])
+        markers = [(float(m.get("SecTime")), float(m.get("BeatTime")))
+                   for m in self.tracks(root)["Bass"].find(".//AudioClip").iter("WarpMarker")]
+        self.assertEqual(markers, [(0, 0), (16, 32)])  # still warped as a 120 bpm file
+
+    def test_lead_in_plays_under_count_in(self):
+        folder = self.song("One", SIMPLE + "", ["Bass.wav", "Keys.wav"], seconds=20)
+        text = (folder / "song.txt").read_text()
+        (folder / "song.txt").write_text("stem lead-in: 2 bars\n" + text)
+        clip = self.tracks(self.build(folder, "One"))["Bass"].find(".//AudioClip")
+        # Two bars of lead-in but one of count-in: start one bar into the file.
+        self.assertEqual((clip.get("Time"), clip.find("Loop/LoopStart").get("Value"),
+                          clip.find("Loop/LoopEnd").get("Value")), ("0", "4", "40"))
+
+    def test_rebuild_keeps_the_old_set(self):
+        folder = self.song("One", SIMPLE)
+        self.build(folder, "One")
+        self.run_cli("build", folder)
+        self.assertEqual(sorted(p.name for p in (self.dir / "Builds").iterdir()), ["One 2 Project", "One Project"])
+
+    def test_length_mismatch_is_reported(self):
+        folder = self.song("One", SIMPLE, ["Bass.wav", "Keys.wav"], seconds=24)
+        self.build(folder, "One")
+        self.assertIn("4 bar(s) longer", self.output)
+
+    def test_same_song_twice(self):
+        self.song("One", SIMPLE, ["Bass.wav", "Keys.wav"])
+        (self.dir / "S.txt").write_text("One\nOne | play in: F#\n")
+        clips = list(self.tracks(self.build(self.dir / "S.txt", "S"))["Bass"].iter("AudioClip"))
+        self.assertEqual([c.find("PitchCoarse").get("Value") for c in clips], ["-2", "2"])
+
+    def test_no_count_in(self):
+        self.build(self.song("One", "count-in: 0\n" + SIMPLE), "One")
+
+    def test_errors_are_plain_and_leave_nothing(self):
+        for text, expected in (("bpm:\nSections:\nA 4", "fill in the bpm"), ("bpm: 120\nSections:\nA", "line 3"),
+                               ("tempo: 3", "tempo"), ("bpm: 120\nplay in: D\nSections:\nA 4", "needs 'key'")):
+            folder = self.song(f"Bad {expected[:4]}", text)
+            code, output = self.run_cli("build", folder)
+            self.assertEqual(code, 1)
+            self.assertIn(expected, output)
+        self.assertFalse((self.dir / "Builds").exists())
+
+    def test_new_drafts_and_never_overwrites(self):
+        write_wav(self.dir / "Songs/New/New 74bpm Bass.wav", 1)
+        write_wav(self.dir / "Songs/New/New 74bpm Keys.wav", 1)
+        code, output = self.run_cli("new", self.dir / "Songs/New")
+        self.assertEqual(code, 0)
+        self.assertIn("Bass, Keys", output)
+        self.assertEqual(sb.read_song(self.dir / "Songs/New").bpm, 74)
+        self.assertEqual(self.run_cli("new", self.dir / "Songs/New")[0], 1)
+
+
+class SmallTests(unittest.TestCase):
+    def test_keys(self):
+        self.assertEqual([sb.key_shift(*k) for k in (("E", "D"), ("C", "F#"), ("C", "G"), ("Bb", "A#"), ("Am", "Bm"))],
+                         [-2, 6, -5, 0, 2])
+        with self.assertRaises(sb.BuildError):
+            sb.key_shift("Am", "C")
+
+    def test_names(self):
+        self.assertEqual(sb.words("AG 01"), sb.words("Acoustic Gtr 1"))
+        self.assertEqual(sb.words("EG2 +SOMETHING"), sb.words("Electric Guitar 2"))
+        self.assertEqual(sb.kind("Custom Synth"), "stem")
+
+
+if __name__ == "__main__":
+    unittest.main()

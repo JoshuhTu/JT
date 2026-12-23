@@ -1,1 +1,106 @@
-# JT
+# JT: Ableton session builder
+
+Turns a folder of stems and a short text file into an Ableton Live set that is
+marked up for AbleSet. It can also combine several songs into one setlist.
+
+For each song it:
+
+- puts every stem on its own track, matched by name to the tracks in your template
+- adds AbleSet locators for the song, each section and the end
+- adds a click and spoken section cues, with a count-in
+- sets tempo and time signature changes, and transposes everything except drums and percussion
+
+> **Not yet tried in Live.** The automated tests use a stand-in template. Try one
+> song, and listen through it, before you rely on this for a service or show.
+
+You need Python 3.8 or newer. There is nothing else to install.
+
+## 1. Make your template (once)
+
+1. In Live 12, open a new set.
+2. Add an audio track named `Stem`. New tracks are copied from it, so set its
+   output and any devices the way you want them.
+3. In **Arrangement View**, drag any WAV file onto the `Stem` track.
+4. Optional: add tracks you always use, such as `Drums`, `Bass`, `Click` and
+   `Cues`, with their own outputs. Matching stems go to them.
+5. Save it as `template.als` in this folder, then check it:
+
+```bash
+python3 session_builder.py check
+```
+
+## 2. Add a song
+
+Put the stems in a folder such as `Songs/Way Maker`, then draft its settings:
+
+```bash
+python3 session_builder.py new "Songs/Way Maker"
+```
+
+Edit the `song.txt` it creates:
+
+```text
+title: Way Maker
+bpm: 68
+time: 4/4
+key: E
+play in: D
+count-in: 1
+after: stop
+
+Sections:
+Intro 4
+Verse 1 8
+Chorus 1 8
+Bridge 8 @72
+Tag 2 6/8
+```
+
+Each section is a name and a number of bars. `@72` changes the tempo and `6/8`
+the time signature, from that section on. BPM counts quarter notes, as Live does.
+With no stems, you get the markers, click and cues only.
+
+| Setting | Meaning | If left out |
+| --- | --- | --- |
+| `key`, `play in` | Key of the stems, and the key you want | No transposing |
+| `transpose` | Semitones, instead of `play in` | |
+| `original bpm` | Tempo the stems were recorded at, if not `bpm` | Same as `bpm` |
+| `stem lead-in` | Time in the stems before the first section: `2 bars` or `1.5 s` | `0 bars` |
+| `count-in` | Bars of click before the first section | `1` |
+| `gap` | Empty bars after the song | `2` |
+| `after` | `stop`, or `continue` to the next song | `stop` |
+| `click`, `cues` | `make` new ones, use the ones in the `pack`, or `none` | `make` |
+
+## 3. Build it
+
+```bash
+python3 session_builder.py build "Songs/Way Maker"
+```
+
+The set appears in `Builds`, with its audio copied in. Building again makes a new
+numbered copy, so it never overwrites a set you have edited.
+
+## Setlists
+
+List song folders in a text file such as `Setlists/Sunday.txt`. You can change
+settings for that set only:
+
+```text
+Way Maker | play in: D | bpm: 70
+Goodness of God | after: continue
+```
+
+```bash
+python3 session_builder.py build "Setlists/Sunday.txt"
+```
+
+## Voice cues
+
+Cues use your computer's built-in voice. To use your own recordings, put them in
+`Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.
+
+## Tests
+
+```bash
+python3 -m unittest
+```

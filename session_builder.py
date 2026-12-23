@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""Build Ableton Live sets, marked up for AbleSet, from song folders.
+
+    python3 session_builder.py new "Songs/Way Maker"      draft a song.txt
+    python3 session_builder.py build "Songs/Way Maker"    build one song
+    python3 session_builder.py build "Setlists/Sunday.txt"  build a setlist
+    python3 session_builder.py check                      check template.als
+
+Needs Python 3.8+ and nothing else. See README.md.
+"""
+import argparse
+import array
+import copy
+import gzip
+import math
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg"}
+RATE = 48000
+BEFORE_START = "-63072000"  # Live's time for "value before the first event"
+BEATS, COMPLEX_PRO = 0, 6   # Live warp modes
+
+
+class BuildError(Exception):
+    """A problem the user can fix; shown without a traceback."""
+
+
+# ------------------------------------------------------------ song files
+
+@dataclass
+class Section:
+    name: str
+    bars: int
+    bpm: float
+    sig: tuple
+
+    @property
+    def beats(self):  # Live counts in quarter notes
+        return self.bars * bar_beats(self.sig)
+
+
+@dataclass
+class Song:
+    folder: Path
+    title: str
+    bpm: float
+    original_bpm: float
+    transpose: int
+    count_in: int
+    gap: int
+    after: str
+    lead_in: str
+    click: str
+    cues: str
+    sections: list
+    stems: list = field(default_factory=list)
+
+
+def bar_beats(sig):
+    return sig[0] * 4 / sig[1]
+
+
+NOTES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def key_number(text):
+    m = re.fullmatch(r"\s*([A-Ga-g])([#b♯♭]?)\s*(m|min|minor|maj|major)?\s*", text)
+    if not m:
+        raise BuildError(f"I don't recognise the key '{text}'. Use e.g. E, Bb or F#m.")
+    shift = {"#": 1, "♯": 1, "b": -1, "♭": -1}.get(m[2], 0)
+    return (NOTES[m[1].upper()] + shift) % 12, (m[3] or "") in ("m", "min", "minor")
+
+
+def key_shift(original, target):
+    """Smallest move between two keys: -5 to +6 semitones."""
+    (a, minor_a), (b, minor_b) = key_number(original), key_number(target)
+    if minor_a != minor_b:
+        raise BuildError(f"Can't transpose from {original} to {target}: one is minor, one is major.")
+    up = (b - a) % 12
+    return up - 12 if up > 6 else up
+
+
+def number(text, what, low, high, whole=False):
+    try:
+        value = int(text) if whole else float(text)
+    except ValueError:
+        value = math.nan
+    if not low <= value <= high:
+        raise BuildError(f"{what} should be a {'whole ' if whole else ''}number "
+                         f"from {low} to {high}, not '{text}'.")
+    return value
+
+
+def parse_sig(text):
+    m = re.fullmatch(r"(\d+)/(1|2|4|8|16)", text.strip())
+    if not m or not 1 <= int(m[1]) <= 32:
+        raise BuildError(f"'{text}' isn't a time signature I can use. Try 4/4 or 6/8.")
+    return int(m[1]), int(m[2])
+
+
+SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
+            "count-in", "gap", "after", "stem lead-in", "click", "cues"}
+SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
+                     r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
+
+
+def clean_lines(path):
+    for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        line = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip()  # "# note", but not "F#"
+        if line:
+            yield n, line
+
+
+def read_song(folder, overrides=None):
+    path = folder / "song.txt"
+    if not path.is_file():
+        raise BuildError(f"No song.txt in '{folder}'. Create one with:\n"
+                         f'  python3 session_builder.py new "{folder}"')
+    settings, raw, in_sections = {}, [], False
+    for n, line in clean_lines(path):
+        if line.lower() == "sections:":
+            in_sections = True
+        elif in_sections:
+            m = SECTION.fullmatch(line)
+            if not m:
+                raise BuildError(f"{path}, line {n}: write sections like 'Verse 1  8', not '{line}'.")
+            raw.append(m)
+        else:
+            name, colon, value = line.partition(":")
+            name = name.strip().lower()
+            if not colon or name not in SETTINGS:
+                raise BuildError(f"{path}, line {n}: I don't know the setting '{line}'.")
+            settings[name] = value.strip()
+    settings.update(overrides or {})
+    get = lambda name, default="": settings.get(name) or default
+
+    if not get("bpm"):
+        raise BuildError(f"{path}: fill in the bpm.")
+    if not raw:
+        raise BuildError(f"{path}: add at least one section under 'Sections:'.")
+    bpm = number(get("bpm"), "bpm", 20, 999)
+    sig = parse_sig(get("time", "4/4"))
+    if get("transpose"):
+        transpose = number(get("transpose"), "transpose", -24, 24, whole=True)
+    elif get("play in"):
+        if not get("key"):
+            raise BuildError(f"{path}: 'play in' needs 'key' (the key the stems are in).")
+        transpose = key_shift(get("key"), get("play in"))
+    else:
+        transpose = 0
+    for name, allowed in (("after", ("stop", "continue")), ("click", ("make", "pack", "none")),
+                          ("cues", ("make", "pack", "none"))):
+        if get(name, allowed[0]).lower() not in allowed:
+            raise BuildError(f"{path}: '{name}' should be {' or '.join(allowed)}.")
+
+    # A tempo or time signature on a section lasts until the next one given.
+    sections, now_bpm, now_sig = [], bpm, sig
+    for m in raw:
+        for extra in m["extra"].split():
+            if extra[0] == "@":
+                now_bpm = number(extra[1:], "A section's tempo", 20, 999)
+            else:
+                now_sig = parse_sig(extra)
+        bars = number(m["bars"], "A section's bar count", 1, 999, whole=True)
+        sections.append(Section(m["name"].strip(), bars, now_bpm, now_sig))
+
+    return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
+                original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
+                transpose=transpose,
+                count_in=number(get("count-in", "1"), "count-in", 0, 16, whole=True),
+                gap=number(get("gap", "2"), "gap", 1, 64, whole=True),
+                after=get("after", "stop").lower(), lead_in=get("stem lead-in", "0 bars"),
+                click=get("click", "make").lower(), cues=get("cues", "make").lower(),
+                sections=sections, stems=find_stems(folder))
+
+
+def read_setlist(path, songs_dir):
+    songs = []
+    for n, line in clean_lines(path):
+        name, *changes = [part.strip() for part in line.split("|")]
+        overrides = {}
+        for change in changes:
+            key, colon, value = change.partition(":")
+            key = key.strip().lower()
+            if not colon or key not in SETTINGS:
+                raise BuildError(f"{path}, line {n}: I don't know the change '{change}'. "
+                                 f"Try 'play in: D' or 'bpm: 70'.")
+            overrides[key] = value.strip()
+        if not (songs_dir / name).is_dir():
+            raise BuildError(f"{path}, line {n}: there's no song folder '{songs_dir / name}'.")
+        # A new bpm in a setlist must stretch the stems, not relabel them.
+        if "bpm" in overrides and "original bpm" not in overrides:
+            base = read_song(songs_dir / name)
+            overrides["original bpm"] = str(base.original_bpm)
+            song = read_song(songs_dir / name, overrides)
+            ratio = song.bpm / base.bpm
+            song.sections = [replace(s, bpm=s.bpm * ratio) for s in base.sections]
+        else:
+            song = read_song(songs_dir / name, overrides)
+        songs.append(song)
+    if not songs:
+        raise BuildError(f"{path} has no songs in it. Write one song folder name per line.")
+    return songs
+
+
+# ------------------------------------------------------------ stem names
+
+ALIASES = {"gtr": "guitar", "gtrs": "guitar", "guitars": "guitar", "ac": "acoustic",
+           "aco": "acoustic", "acous": "acoustic", "elec": "electric", "el": "electric",
+           "kit": "drums", "drum": "drums", "perc": "percussion", "keyboard": "keys",
+           "synths": "synth", "pads": "pad", "loops": "loop", "vox": "vocals",
+           "vocal": "vocals", "bgv": "bgvs", "bv": "bgvs", "bvs": "bgvs", "strings": "strings"}
+WHOLE = {"ag": "acoustic guitar", "eg": "electric guitar"}
+UNPITCHED = {"drums", "kick", "snare", "hat", "hats", "hihat", "tom", "toms", "cymbal",
+             "cymbals", "overhead", "overheads", "percussion", "shaker", "tambourine",
+             "clap", "claps", "click", "clicktrack", "metronome", "guide", "cue", "cues"}
+CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
+
+
+def words(name):
+    name = re.sub(r"\+[A-Za-z:]+", "", name)                 # AbleSet flags
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+    name = re.sub(r"([A-Za-z])(\d)", r"\1 \2", name).lower()
+    out = []
+    for w in re.findall(r"[a-z]+|\d+", name):
+        w = str(int(w)) if w.isdigit() else ALIASES.get(w, w)
+        out.extend(WHOLE.get(w, w).split())
+    return out
+
+
+def kind(name):
+    found = set(words(name))
+    return "click" if found & CLICK_WORDS else "cues" if found & CUE_WORDS else "stem"
+
+
+def find_stems(folder):
+    """[(track name, file)], minus any 'Song-Key-BPM-' prefix every file shares."""
+    files = sorted(p for p in folder.rglob("*")
+                   if p.suffix.lower() in AUDIO and not p.name.startswith("."))
+    names = [words(p.stem) for p in files]
+    skip = 0
+    if len(files) > 1:
+        while all(len(n) > skip + 1 for n in names) and len({n[skip] for n in names}) == 1:
+            skip += 1
+    stems, seen = [], set()
+    for path, name in zip(files, names):
+        name = name[skip:] or [path.stem]
+        if len(name) > 1 and name[0].isdigit():              # "01 Drums"
+            name = name[1:]
+        label = " ".join(w.upper() if w == "bgvs" else w.capitalize() for w in name)
+        label, base, n = label, label, 2
+        while label in seen:
+            label, n = f"{base} {n}", n + 1
+        seen.add(label)
+        stems.append((label, path))
+    return stems
+
+
+# ------------------------------------------------------------ audio files
+
+@dataclass
+class Audio:
+    path: Path
+    frames: int
+    rate: int
+
+    @property
+    def seconds(self):
+        return self.frames / self.rate
+
+
+def audio_info(path):
+    """Length and sample rate, read from the file header."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if head[:4] in (b"RIFF", b"RF64") and head[8:] == b"WAVE":
+                rate = align = big = None
+                while len(h := f.read(8)) == 8:
+                    size = struct.unpack("<I", h[4:])[0]
+                    if h[:4] == b"data":
+                        return Audio(path, (big if size == 0xFFFFFFFF and big else size) // align, rate)
+                    body = f.read(size + size % 2)
+                    if h[:4] == b"fmt ":
+                        rate, align = struct.unpack("<I", body[4:8])[0], struct.unpack("<H", body[12:14])[0]
+                    elif h[:4] == b"ds64":
+                        big = struct.unpack("<Q", body[8:16])[0]
+            elif head[:4] == b"FORM":
+                while len(h := f.read(8)) == 8:
+                    size = struct.unpack(">I", h[4:])[0]
+                    if h[:4] == b"COMM":
+                        _, frames, _, exp, mantissa = struct.unpack(">hIhHQ", f.read(18))
+                        return Audio(path, frames, round(mantissa * 2.0 ** (exp - 16383 - 63)))
+                    f.seek(size + size % 2, 1)
+            elif head[:4] == b"fLaC":
+                f.seek(18)
+                bits = int.from_bytes(f.read(8), "big")
+                return Audio(path, bits & (1 << 36) - 1, bits >> 44)
+    except (struct.error, TypeError, ZeroDivisionError):
+        pass
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                              "stream=sample_rate:format=duration", "-of", "default=nw=1", str(path)],
+                             capture_output=True, text=True, check=True).stdout
+        info = dict(line.split("=", 1) for line in out.split())
+        rate = int(info["sample_rate"])
+        return Audio(path, round(float(info["duration"]) * rate), rate)
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
+        raise BuildError(f"Can't read '{path}'. Convert it to WAV or AIFF and try again.")
+
+
+def write_click(path, song):
+    """A click for the count-in and every section, at performance tempo."""
+    def tick(freq, level):
+        return array.array("h", (int(32767 * level * math.sin(2 * math.pi * freq * i / RATE)
+                                     * math.exp(-i / (RATE * .012))) for i in range(RATE // 20)))
+    strong, medium, weak = tick(1600, .8), tick(1200, .6), tick(1000, .45)
+    first = song.sections[0]
+    parts = [Section("", song.count_in, first.bpm, first.sig)] + song.sections
+    total = sum(p.beats * 60 / p.bpm for p in parts)
+    samples, start = array.array("h", bytes(2 * math.ceil(total * RATE))), 0.0
+    for part in parts:
+        step = 4 / part.sig[1] * 60 / part.bpm
+        for i in range(part.bars * part.sig[0]):
+            beat = i % part.sig[0]
+            compound = part.sig[1] == 8 and part.sig[0] % 3 == 0
+            sound = strong if beat == 0 else medium if compound and beat % 3 == 0 else weak
+            at = round((start + i * step) * RATE)
+            chunk = sound[:max(0, len(samples) - at)]
+            samples[at:at + len(chunk)] = chunk
+        start += part.beats * 60 / part.bpm
+    if sys.byteorder == "big":
+        samples.byteswap()
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(samples.tobytes())
+
+
+def speak(text, path):
+    """Say text into a WAV with the computer's own voice. False if it has none."""
+    system = platform.system()
+    if system == "Darwin":
+        cmd = ["say", "-o", str(path), "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "--", text]
+    elif system == "Windows":
+        quote = lambda s: "'" + str(s).replace("'", "''") + "'"
+        cmd = ["powershell", "-NoProfile", "-Command",
+               "Add-Type -AssemblyName System.Speech; "
+               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+               f"$s.SetOutputToWaveFile({quote(path)}); $s.Speak({quote(text)}); $s.Dispose()"]
+    else:
+        cmd = ["espeak-ng", "-w", str(path), "--", text]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return path.is_file() and path.stat().st_size > 1000
+
+
+def find_cue(name, cues_dir):
+    """Your own recording: 'Verse 1.wav', else 'Verse.wav'."""
+    if not cues_dir.is_dir():
+        return None
+    recordings = {p.stem.lower(): p for p in cues_dir.iterdir() if p.suffix.lower() in AUDIO}
+    return recordings.get(name.lower()) or recordings.get(re.sub(r"\s*\d+$", "", name.lower()))
+
+
+# ------------------------------------------------------------ the Live set
+
+def val(parent, path, value):
+    """Set Value on an element, if this Live version has it."""
+    for el in parent.findall(path):
+        el.set("Value", str(value).lower() if isinstance(value, bool) else
+               f"{value:.10g}" if isinstance(value, float) else str(value))
+
+
+def is_pointee(el):
+    return "Id" in el.attrib and (el.tag == "Pointee" or el.tag.endswith("Target")
+                                  or el.tag.startswith("ControllerTargets."))
+
+
+class LiveSet:
+    """Edits a set saved by Live, copying its own track and clip as patterns."""
+
+    def __init__(self, path):
+        if not path.is_file():
+            raise BuildError(f"There's no template at '{path}'. The README shows how to make one "
+                             "in Live (about 2 minutes).")
+        try:
+            self.root = ET.fromstring(gzip.decompress(path.read_bytes()))
+        except (OSError, EOFError, ET.ParseError):
+            raise BuildError(f"'{path}' isn't a Live set I can read.")
+        self.version = self.root.get("Creator", "an unknown version of Live")
+        self.live = self.root.find("LiveSet")
+        self.tracks = self.live.find("Tracks") if self.live is not None else None
+        if self.tracks is None:
+            raise BuildError(f"'{path}' has no tracks in it.")
+        self.main = self.live.find("MainTrack")
+        if self.main is None:
+            self.main = self.live.find("MasterTrack")   # Live 11
+        if self.main is None:
+            raise BuildError(f"'{path}' has no Main track.")
+        audio = self.tracks.findall("AudioTrack")
+        self.pattern = next((t for t in audio if words(self.name(t)) == ["stem"]), None)
+        clip = None
+        if self.pattern is not None:
+            clip = self.events(self.pattern).find("AudioClip")
+        if clip is None:
+            raise BuildError("The template needs an audio track named 'Stem' with one audio clip on "
+                             "it in Arrangement View. See 'Make your template' in the README.")
+        self.clip_pattern = copy.deepcopy(clip)
+        events = self.events(self.pattern)
+        for old in list(events):
+            events.remove(old)
+        self.next_id = 1 + max([int(e.get("Id")) for e in self.root.iter() if is_pointee(e)]
+                               + [int(t.get("Id")) for t in self.tracks]
+                               + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
+        self.originals = [t for t in audio if t is not self.pattern]
+        self.by_name = {}
+        self.insert_at = list(self.tracks).index(self.pattern) + 1
+
+    @staticmethod
+    def name(track):
+        el = track.find("Name/EffectiveName")
+        return el.get("Value") if el is not None else ""
+
+    @staticmethod
+    def events(track):
+        el = track.find("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
+        if el is None:
+            raise BuildError("An audio track in the template isn't laid out the way I expect. "
+                             "Re-save the template from Live 12.")
+        return el
+
+    def track(self, label, flag=""):
+        """The template track with this name, or a new copy of 'Stem'."""
+        key = (kind(label),) if kind(label) != "stem" else tuple(words(label))
+        if key in self.by_name:
+            return self.by_name[key]
+        for t in self.originals:
+            name = self.name(t)
+            if (key == (kind(name),)) or (kind(name) == "stem" and tuple(words(name)) == key):
+                break
+        else:
+            t = copy.deepcopy(self.pattern)
+            t.set("Id", str(self.new_id()))
+            moved = {}
+            for el in t.iter():
+                if is_pointee(el):
+                    moved[el.get("Id")] = str(self.new_id())
+                    el.set("Id", moved[el.get("Id")])
+            for el in t.iter("PointeeId"):
+                el.set("Value", moved.get(el.get("Value"), el.get("Value")))
+            name = f"{label} {flag}".strip()
+            val(t, "Name/EffectiveName", name)
+            val(t, "Name/UserName", name)
+            val(t, "Color", color(label))
+            self.tracks.insert(self.insert_at, t)
+            self.insert_at += 1
+        self.by_name[key] = t
+        return t
+
+    def new_id(self):
+        self.next_id += 1
+        return self.next_id - 1
+
+    def add_clip(self, track, name, audio, rel_path, at, start, end, markers, mode, pitch=0):
+        """Place content beats start..end of a warped file at arrangement beat `at`."""
+        events = self.events(track)
+        c = copy.deepcopy(self.clip_pattern)
+        c.set("Id", str(len(events)))
+        c.set("Time", f"{at:.10g}")
+        for path, value in {
+            "CurrentStart": float(at), "CurrentEnd": float(at + end - start),
+            "Loop/LoopStart": float(start), "Loop/LoopEnd": float(end), "Loop/StartRelative": 0,
+            "Loop/LoopOn": False, "Loop/OutMarker": float(end),
+            "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
+            "Name": name, "Annotation": "", "Color": color(self.name(track)), "Disabled": False,
+            "IsWarped": True, "WarpMode": mode, "PitchCoarse": pitch, "PitchFine": 0,
+            "SampleVolume": 1,
+        }.items():
+            val(c, path, value)
+        for path in ("Envelopes/Envelopes", "SavedWarpMarkersForStretched", "Onsets/UserOnsets",
+                     "WarpMarkers"):
+            for el in c.findall(path):
+                for child in list(el):
+                    el.remove(child)
+        warp = c.find("WarpMarkers")
+        ref = c.find("SampleRef")
+        if warp is None or ref is None or ref.find("FileRef") is None:
+            raise BuildError("The clip on the 'Stem' track isn't an ordinary audio clip. "
+                             "Drag in a normal WAV file and re-save the template.")
+        for i, (sec, beat) in enumerate(markers):
+            ET.SubElement(warp, "WarpMarker", Id=str(i), SecTime=f"{sec:.12g}", BeatTime=f"{beat:.12g}")
+        for file_ref in ref.iter("FileRef"):
+            for path, value in {"RelativePathType": 3, "RelativePath": rel_path,
+                                "Path": audio.path.resolve().as_posix(), "Type": 1,
+                                "LivePackName": "", "LivePackId": "",
+                                "OriginalFileSize": audio.path.stat().st_size, "OriginalCrc": 0}.items():
+                val(file_ref, path, value)
+        val(ref, "DefaultDuration", audio.frames)
+        val(ref, "DefaultSampleRate", audio.rate)
+        val(ref, "LastModDate", int(audio.path.stat().st_mtime))
+        for el in ref.findall("SourceContext"):
+            for child in list(el):
+                el.remove(child)
+        events.append(c)
+
+    def set_locators(self, locators):
+        box = self.live.find("Locators/Locators")
+        if box is None:
+            raise BuildError("The template has nowhere to put locators. Re-save it from Live 12.")
+        for old in list(box):
+            box.remove(old)
+        for i, (time, name) in enumerate(locators):
+            loc = ET.SubElement(box, "Locator", Id=str(i))
+            for tag, value in (("LomId", "0"), ("Time", f"{time:.10g}"), ("Name", name),
+                               ("Annotation", ""), ("IsSongStart", "false")):
+                ET.SubElement(loc, tag, Value=value)
+
+    def set_automation(self, param, tag, points):
+        """points: [(beat, value)], each held until the next."""
+        target = next((e for e in self.main.iter(param) if e.find("AutomationTarget") is not None), None)
+        if target is None:
+            raise BuildError(f"The template's Main track has no {param} control.")
+        val(target, "Manual", points[0][1])
+        target_id = target.find("AutomationTarget").get("Id")
+        box = self.main.find("AutomationEnvelopes/Envelopes")
+        if box is None:
+            raise BuildError("The template's Main track can't hold automation. Re-save it from Live 12.")
+        for env in list(box):
+            pointee = env.find("EnvelopeTarget/PointeeId")
+            if pointee is not None and pointee.get("Value") == target_id:
+                box.remove(env)
+        new_id = 1 + max([int(e.get("Id")) for e in box], default=-1)
+        env = ET.SubElement(box, "AutomationEnvelope", Id=str(new_id))
+        ET.SubElement(ET.SubElement(env, "EnvelopeTarget"), "PointeeId", Value=target_id)
+        automation = ET.SubElement(env, "Automation")
+        events = ET.SubElement(automation, "Events")
+        steps = [(BEFORE_START, points[0][1])]
+        for (_, before), (time, value) in zip([points[0]] + points, points):
+            if tag == "FloatEvent" and value != before:   # hold, then jump
+                steps.append((f"{time:.10g}", before))
+            steps.append((f"{time:.10g}", value))
+        for i, (time, value) in enumerate(steps):
+            ET.SubElement(events, tag, Id=str(i), Time=time,
+                          Value=f"{value:.10g}" if isinstance(value, float) else str(value))
+        view = ET.SubElement(automation, "AutomationTransformViewState")
+        ET.SubElement(view, "IsTransformPending", Value="false")
+        ET.SubElement(view, "TimeAndValueTransforms")
+
+    def save(self, path):
+        self.tracks.remove(self.pattern)
+        val(self.live, "NextPointeeId", self.next_id)
+        body = ET.tostring(self.root, encoding="unicode")
+        data = '<?xml version="1.0" encoding="UTF-8"?>\n' + body + "\n"
+        path.write_bytes(gzip.compress(data.encode("utf-8")))
+
+
+COLORS = [({"click", "cues", "cue", "guide"}, 13), ({"drums", "kick", "snare", "percussion", "loop"}, 0),
+          ({"bass"}, 1), ({"guitar"}, 3), ({"keys", "piano", "organ", "synth", "pad", "strings"}, 9),
+          ({"vocals", "bgvs", "choir"}, 11)]
+
+
+def color(name):
+    found = set(words(name))
+    return next((c for group, c in COLORS if found & group), 12)
+
+
+# ------------------------------------------------------------ building
+
+def tempo_markers(sections, scale=1.0, sec=0.0, beat=0.0):
+    """Warp markers for audio that follows the sections' tempos times `scale`."""
+    markers, last = [(sec, beat)], None
+    for s in sections:
+        if last is not None and s.bpm != last:
+            markers.append((sec, beat))
+        sec, beat, last = sec + s.beats * 60 / (s.bpm * scale), beat + s.beats, s.bpm
+    return markers + [(sec, beat)]
+
+
+def content_beat(markers, sec):
+    """The beat Live would play at `sec` in the file."""
+    pairs = list(zip(markers, markers[1:]))
+    (s0, b0), (s1, b1) = next((p for p in pairs if sec <= p[1][0]), pairs[-1])
+    return b0 + (sec - s0) * (b1 - b0) / (s1 - s0)
+
+
+def lead_in(song, scale):
+    """(seconds, beats) in the stems before the first section starts."""
+    m = re.fullmatch(r"([\d.]+)\s*(bars?|s|sec|seconds?)", song.lead_in, re.I)
+    if not m:
+        raise BuildError(f"{song.title}: 'stem lead-in' should look like '1 bar' or '2.5 s'.")
+    first, amount = song.sections[0], number(m[1], "stem lead-in", 0, 600)
+    spb = 60 / (first.bpm * scale)
+    if m[2].lower().startswith("b"):
+        beats = amount * bar_beats(first.sig)
+        return beats * spb, beats
+    return amount, amount / spb
+
+
+def add_song(live, song, begin, project, cues_dir, notes):
+    """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs)."""
+    say = lambda text: notes.append(f"{song.title}: {text}")
+    first = song.sections[0]
+    start = begin + song.count_in * bar_beats(first.sig)
+    end = start + sum(s.beats for s in song.sections)
+    limit = end + song.gap * bar_beats(song.sections[-1].sig)
+
+    locators, tempos, sigs = [(begin, song.title)], [(begin, first.bpm)], [(begin, first.sig)]
+    at, starts = start, []
+    for s in song.sections:
+        starts.append(at)
+        if at > begin:
+            locators.append((at, f"> {s.name}"))
+        else:
+            say(f"no count-in, so '{s.name}' shares the song's locator and has none of its own.")
+        if s.bpm != tempos[-1][1]:
+            tempos.append((at, s.bpm))
+        if s.sig != sigs[-1][1]:
+            sigs.append((at, s.sig))
+        at += s.beats
+    locators.append((end, "STOP" if song.after == "stop" else "SONG END"))
+
+    safe = re.sub(r'[<>:"/\\|?*]', "_", song.title).strip(" .") or "Song"
+    folder, n = project / "Samples" / "Imported" / safe, 2
+    while folder.exists():                       # the same song twice in a set
+        folder, n = folder.with_name(f"{safe} {n}"), n + 1
+    folder.mkdir(parents=True)
+    rel = lambda p: p.relative_to(project).as_posix()
+
+    # Spoken cues: one per section, on the bar before it.
+    cue_files, missing = {}, []
+    if song.cues == "make":
+        for s in song.sections:
+            if s.name in cue_files or s.name in missing:
+                continue
+            target = folder / f"Cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', s.name)}.wav"
+            mine = find_cue(s.name, cues_dir)
+            if mine:
+                target = target.with_suffix(mine.suffix.lower())
+                shutil.copy2(mine, target)
+            elif not speak(s.name, target):
+                missing.append(s.name)
+                continue
+            cue_files[s.name] = audio_info(target)
+        if missing:
+            say("no voice or recording for these cues: " + ", ".join(missing) + ".")
+    use_pack_cues = song.cues == "pack"
+    if song.cues == "make" and not cue_files and any(kind(n) == "cues" for n, _ in song.stems):
+        use_pack_cues = True
+        say("using the guide track that came with the stems instead.")
+
+    # Stems, following the tempo they were recorded at.
+    scale = song.original_bpm / song.bpm
+    stretched = abs(scale - 1) > 1e-9
+    lead_sec, lead_beats = lead_in(song, scale)
+    markers = tempo_markers(song.sections, scale, lead_sec, lead_beats)
+    if lead_beats > 0 and lead_sec > 0:
+        markers.insert(0, (0.0, 0.0))
+    total = markers[-1][1]
+    clip_start = max(0.0, lead_beats - (start - begin))
+    lengths = []
+    for label, path in song.stems:
+        role = kind(label)
+        if (role == "click" and song.click != "pack") or (role == "cues" and not use_pack_cues):
+            continue
+        target = folder / path.name
+        if target.exists():
+            target = folder / f"{label}{path.suffix}"
+        shutil.copy2(path, target)
+        audio = audio_info(target)
+        length = content_beat(markers, audio.seconds)
+        clip_end = min(length, total)
+        if role == "stem":
+            lengths.append(length)
+        if clip_end <= clip_start:
+            say(f"'{path.name}' is too short to use, so I left it out.")
+            continue
+        pitch = 0 if set(words(label)) & UNPITCHED else song.transpose
+        if pitch or (stretched and not set(words(label)) & UNPITCHED):
+            mode = COMPLEX_PRO
+        else:
+            mode = BEATS
+        name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
+        live.add_clip(live.track(name, flag), f"{song.title} - {label}", audio, rel(target),
+                      start - (lead_beats - clip_start), clip_start, clip_end, markers, mode, pitch)
+    if lengths:
+        bar = bar_beats(song.sections[-1].sig)
+        extra = (max(lengths) - total) / bar
+        if abs(extra) >= 1:
+            say(f"the stems run about {abs(extra):.0f} bar(s) "
+                f"{'longer' if extra > 0 else 'shorter'} than your sections. "
+                "Check the bpm, bar counts and stem lead-in.")
+    else:
+        say("no stems found, so this is markers, click and cues only.")
+
+    if song.click == "make":
+        path = folder / "Click.wav"
+        write_click(path, song)
+        count = Section("", song.count_in, first.bpm, first.sig)
+        parts = ([count] if song.count_in else []) + song.sections
+        live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", audio_info(path),
+                      rel(path), begin, 0.0, end - begin, tempo_markers(parts), BEATS)
+    elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
+        say("'click: pack' is set but I found no click among the stems.")
+
+    if cue_files:
+        times = []
+        for i, (s, at) in enumerate(zip(song.sections, starts)):
+            before = song.sections[i - 1] if i else first
+            when = at - bar_beats(before.sig)
+            if s.name in cue_files and when >= begin:
+                times.append((when, before.bpm, cue_files[s.name], s.name))
+        for (when, bpm, audio, name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
+            length = min(audio.seconds * bpm / 60, after - when)
+            live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, length,
+                          [(0.0, 0.0), (32 * 60 / bpm, 32.0)], BEATS)
+    return limit, locators, tempos, sigs
+
+
+def build(songs, name, template, cues_dir, out_dir):
+    live = LiveSet(template)
+    safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
+    label, n = safe, 2
+    while (out_dir / f"{label} Project").exists():   # never overwrite a set you may have edited
+        label, n = f"{safe} {n}", n + 1
+    out_dir.mkdir(parents=True, exist_ok=True)
+    notes = []
+    # Build aside and move into place, so a failed build leaves nothing behind.
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-") as tmp:
+        project = Path(tmp) / f"{label} Project"
+        (project / "Ableton Project Info").mkdir(parents=True)
+        at, locators, tempos, sigs = 0.0, [], [], []
+        for song in songs:
+            at, a, b, c = add_song(live, song, at, project, cues_dir, notes)
+            locators += a
+            tempos += b
+            sigs += c
+        live.set_locators(locators)
+        dedupe = lambda pts: [p for i, p in enumerate(pts) if i == 0 or p[1] != pts[i - 1][1]]
+        live.set_automation("Tempo", "FloatEvent", dedupe(tempos))
+        # Live stores a time signature as one number.
+        live.set_automation("TimeSignature", "EnumEvent",
+                            [(t, s[0] - 1 + 99 * int(math.log2(s[1]))) for t, s in dedupe(sigs)])
+        final = out_dir / project.name
+        for path in live.root.iter("Path"):
+            here = project.resolve().as_posix()
+            if path.get("Value", "").startswith(here):
+                path.set("Value", final.resolve().as_posix() + path.get("Value")[len(here):])
+        live.save(project / f"{label}.als")
+        project.rename(final)
+    return final / f"{label}.als", notes
+
+
+def new_song(folder):
+    path = folder / "song.txt"
+    if path.exists():
+        raise BuildError(f"'{path}' already exists, so I left it alone.")
+    folder.mkdir(parents=True, exist_ok=True)
+    stems = find_stems(folder)
+    found = {m[1] for _, p in stems if (m := re.search(r"(\d{2,3}(?:\.\d+)?)\s*bpm", p.stem, re.I))}
+    path.write_text(f"""title: {folder.name}
+bpm: {found.pop() if len(found) == 1 else ''}
+time: 4/4
+key:
+play in:
+count-in: 1
+after: stop
+
+Sections:
+# Name and number of bars. Change these to match the song.
+Intro 4
+Verse 1 8
+Chorus 1 8
+Verse 2 8
+Chorus 2 8
+Outro 4
+""", encoding="utf-8")
+    print(f"Created {path}")
+    print("Stems found: " + (", ".join(n for n, _ in stems) or "none yet"))
+    print("Fill in the bpm, key and sections, then build it.")
+
+
+def main(argv=None):
+    here = Path(__file__).resolve().parent
+    p = argparse.ArgumentParser(description="Build Ableton sets for AbleSet.")
+    p.add_argument("--template", type=Path, default=here / "template.als")
+    p.add_argument("--songs", type=Path, default=here / "Songs")
+    p.add_argument("--cues", type=Path, default=here / "Cues")
+    p.add_argument("--out", type=Path, default=here / "Builds")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("new", help="draft a song.txt for a folder of stems").add_argument("path", type=Path)
+    sub.add_parser("build", help="build a song folder or a setlist file").add_argument("path", type=Path)
+    sub.add_parser("check", help="check your template")
+    args = p.parse_args(argv)
+    try:
+        if args.command == "new":
+            new_song(args.path)
+        elif args.command == "check":
+            live = LiveSet(args.template)
+            names = ", ".join(live.name(t) for t in live.originals) or "none"
+            print(f"The template looks good. Saved by {live.version}.\nTracks stems can match: {names}")
+        else:
+            if args.path.is_dir():
+                songs, name = [read_song(args.path)], args.path.resolve().name
+            elif args.path.is_file():
+                songs, name = read_setlist(args.path, args.songs), args.path.stem
+            else:
+                raise BuildError(f"There's nothing at '{args.path}'.")
+            als, notes = build(songs, name, args.template, args.cues, args.out)
+            for note in notes:
+                print(f"Note: {note}")
+            print(f"Built {als}")
+    except BuildError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
