@@ -11,8 +11,11 @@ Needs Python 3.8+ and nothing else. See README.md.
 import argparse
 import array
 import copy
+import filecmp
 import gzip
+import itertools
 import math
+import os
 import platform
 import re
 import shutil
@@ -67,6 +70,8 @@ class Song:
     tempos: list                 # [(beats after the first section starts, bpm)]
     stems: list = field(default_factory=list)
     order: list = field(default_factory=list)   # [(section number, fade in, fade out)], if rearranged
+    recorded_key: str = ""       # the key the stems are in
+    left_out: str = ""           # stems that 'leave out' names
 
 
 def bar_beats(sig):
@@ -122,6 +127,7 @@ def parse_sig(text):
 
 SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
             "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues"}
+SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
 
@@ -198,8 +204,9 @@ def rearrange(song):
     return replace(song, sections=[song.sections[i] for i, _, _ in order], tempos=tempos), pieces
 
 
-def clean_lines(path):
-    for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+def clean_lines(path, text=None):
+    text = path.read_text(encoding="utf-8-sig") if text is None else text
+    for n, line in enumerate(text.splitlines(), 1):
         line = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip()  # "# note", but not "F#"
         if line:
             yield n, line
@@ -276,6 +283,8 @@ def read_song(folder, overrides=None):
         if when < at:
             tempos[when] = number(m[3], "A tempo", 20, 999)
 
+    if get("arrangement"):
+        order = [("arrangement", x.strip()) for x in get("arrangement").split(";") if x.strip()]
     order = read_order(path, order, sections)
     if get("start at"):
         i = find_section(get("start at"), sections, f"{path}, 'start at'")
@@ -296,18 +305,18 @@ def read_song(folder, overrides=None):
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
                 stems=leave_out(find_stems(folder), get("leave out"), path),
-                order=order)
+                order=order, recorded_key=get("key"), left_out=get("leave out"))
 
 
-def read_setlist(path, songs_dir):
+def read_setlist(path, songs_dir, text=None):
     songs = []
-    for n, line in clean_lines(path):
+    for n, line in clean_lines(path, text):
         name, *changes = [part.strip() for part in line.split("|")]
         overrides = {}
         for change in changes:
             key, colon, value = change.partition(":")
             key = key.strip().lower()
-            if not colon or key not in SETTINGS:
+            if not colon or key not in SETTINGS | SET_ONLY:
                 raise BuildError(f"{path}, line {n}: I don't know the change '{change}'. "
                                  f"Try 'play in: D' or 'bpm: 70'.")
             overrides[key] = value.strip()
@@ -538,10 +547,39 @@ def is_pointee(el):
                                   or el.tag.startswith("ControllerTargets."))
 
 
-class LiveSet:
-    """Edits a set saved by Live, copying its own track and clip as patterns."""
+@dataclass
+class Clip:
+    """One audio clip on the timeline, in beats."""
+    label: str                  # what its track was asked for
+    name: str
+    rel: str                    # its file, inside the project
+    at: float
+    start: float                # the part of the file it plays
+    end: float
+    markers: list
+    pitch: int = 0
+    leader: bool = False
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+    track: object = None
+    audio: object = None
 
-    def __init__(self, path):
+    @property
+    def until(self):
+        return self.at + self.end - self.start
+
+
+class LiveSet:
+    """Edits a set saved by Live, copying its own track and clip as patterns.
+
+    With a `template`, `path` is a set that was built from it before, and
+    everything in it stays where it is.
+    """
+
+    def __init__(self, path, template=None):
+        self.clips, self.section_clips = [], []     # everything placed, in order
+        self.sketch = False                         # note the clips, but leave the set alone
+        self.homes = {}                             # {label: track} that beat matching by name
         if not path.is_file():
             raise BuildError(f"There's no template at '{path}'. The README shows how to make one "
                              "in Live (about 2 minutes).")
@@ -560,6 +598,8 @@ class LiveSet:
         if self.main is None:
             raise BuildError(f"'{path}' has no Main track.")
         audio = self.tracks.findall("AudioTrack")
+        if template is not None:
+            return self.reopen(audio, LiveSet(template))
         self.pattern = next((t for t in audio if words(self.name(t)) == ["stem"]), None)
         clip = None
         if self.pattern is not None:
@@ -571,9 +611,7 @@ class LiveSet:
         events = self.events(self.pattern)
         for old in list(events):
             events.remove(old)
-        self.next_id = 1 + max([int(e.get("Id")) for e in self.root.iter() if is_pointee(e)]
-                               + [int(t.get("Id")) for t in self.tracks]
-                               + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
+        self.next_id = self.first_free_id()
         # A silent track for the clip that leads the tempo, if the template has one.
         self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
         if self.tempo is not None:
@@ -584,9 +622,7 @@ class LiveSet:
                 val(send, "Manual", SEND_OFF)
         self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo]
         # AbleSet's Sections track, if the template has one, and any MIDI clip to copy.
-        self.sections = next((t for t in self.tracks.findall("MidiTrack")
-                              if re.fullmatch(r"\s*sections\s*", self.name(t), re.I)
-                              or "+SECTIONS" in self.name(t)), None)
+        self.sections = self.find_sections()
         midi = next(self.tracks.iter("MidiClip"), None)
         self.midi_pattern = None if midi is None else self.emptied(midi)
         if self.sections is not None:
@@ -608,6 +644,42 @@ class LiveSet:
         val(self.live, "Transport/LoopOn", False)
         val(self.live, "Transport/CurrentTime", 0)
 
+    def first_free_id(self):
+        return 1 + max([int(e.get("Id")) for e in self.root.iter() if is_pointee(e)]
+                       + [int(t.get("Id")) for t in self.tracks]
+                       + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
+
+    def find_sections(self):
+        return next((t for t in self.tracks.findall("MidiTrack")
+                     if re.fullmatch(r"\s*sections\s*", self.name(t), re.I) or "+SECTIONS" in self.name(t)), None)
+
+    def reopen(self, audio, source):
+        """Take only the patterns from the template."""
+        self.clip_pattern, self.midi_pattern = source.clip_pattern, source.midi_pattern
+        self.pattern = copy.deepcopy(source.pattern)
+        self.next_id = self.first_free_id()
+        self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
+        self.originals = [t for t in audio if t is not self.tempo]
+        self.sections = self.find_sections()
+        self.added = []
+        self.last = [t for t in self.tracks if t.tag != "ReturnTrack"][-1]
+        group = self.pattern.find("TrackGroupId")
+        if group is not None and group.get("Value") not in {t.get("Id") for t in self.tracks.findall("GroupTrack")}:
+            group.set("Value", "-1")
+        # A new track needs one send for each return track there is now.
+        sends = self.pattern.find("DeviceChain/Mixer/Sends")
+        if sends is not None:
+            wanted = len(self.tracks.findall("ReturnTrack"))
+            spare = next((h for t in [self.pattern] + audio for h in t.findall("DeviceChain/Mixer/Sends/TrackSendHolder")),
+                         None)
+            for extra in list(sends)[wanted:]:
+                sends.remove(extra)
+            while spare is not None and len(sends) < wanted:
+                more = copy.deepcopy(spare)
+                more.set("Id", str(len(sends)))
+                val(more, "Send/Manual", SEND_OFF)
+                sends.append(more)
+
     @staticmethod
     def name(track):
         el = track.find("Name/EffectiveName")
@@ -626,6 +698,9 @@ class LiveSet:
 
         `taken` holds tracks this song already uses, so two stems never overlap.
         """
+        home = self.homes.get(label)
+        if home is not None and not any(home is other for other in taken):
+            return home
         key = track_key(label)
         same = [t for t in self.originals + self.added if track_key(self.name(t)) == key]
         # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
@@ -683,27 +758,35 @@ class LiveSet:
         return self.next_id - 1
 
     def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
-                 leader=False, fades=(0.0, 0.0)):
+                 leader=False, fades=(0.0, 0.0), label=""):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
-        events = self.events(track)
+        # Fades can't cross, so long ones share a short clip.
+        fit = min(1.0, (end - start) / (sum(fades) or 1.0))
+        clip = Clip(label, name, rel_path, float(at), float(start), float(end), markers, pitch, leader,
+                    fades[0] * fit, fades[1] * fit, track, audio)
+        self.clips.append(clip)
+        if not self.sketch:
+            self.events(track).append(self.element(clip))
+
+    def element(self, clip):
+        """The clip as Live writes it."""
+        track, audio, at, start, end = clip.track, clip.audio, clip.at, clip.start, clip.end
         c = copy.deepcopy(self.clip_pattern)
-        c.set("Id", str(len(events)))
+        c.set("Id", str(len(self.events(track))))
         c.set("Time", f"{at:.10g}")
         for path, value in {
             "CurrentStart": float(at), "CurrentEnd": float(at + end - start),
             "Loop/LoopStart": float(start), "Loop/LoopEnd": float(end), "Loop/StartRelative": 0,
             "Loop/LoopOn": False, "Loop/OutMarker": float(end),
             "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
-            "Name": name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
-            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": leader,
-            "PitchCoarse": pitch, "PitchFine": 0,
+            "Name": clip.name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
+            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": clip.leader,
+            "PitchCoarse": clip.pitch, "PitchFine": 0,
             "SampleVolume": 1,
         }.items():
             val(c, path, value)
-        # Fades can't cross, so long ones share a short clip.
-        fit = min(1.0, (end - start) / (sum(fades) or 1.0))
-        for side, beats in zip(("In", "Out"), fades):
-            val(c, f"Fades/Fade{side}Length", beats * fit)
+        for side, beats in (("In", clip.fade_in), ("Out", clip.fade_out)):
+            val(c, f"Fades/Fade{side}Length", beats)
             val(c, f"Fades/IsDefaultFade{side}", not beats)
         val(c, "Fades/CrossfadeInState", 0)
         val(c, "Fade", True)
@@ -717,10 +800,10 @@ class LiveSet:
         if warp is None or ref is None or ref.find("FileRef") is None:
             raise BuildError("The clip on the 'Stem' track isn't an ordinary audio clip. "
                              "Drag in a normal WAV file and re-save the template.")
-        for i, (sec, beat) in enumerate(markers):
+        for i, (sec, beat) in enumerate(clip.markers):
             ET.SubElement(warp, "WarpMarker", Id=str(i), SecTime=f"{sec:.12g}", BeatTime=f"{beat:.12g}")
         for file_ref in ref.iter("FileRef"):
-            for path, value in {"RelativePathType": 3, "RelativePath": rel_path,
+            for path, value in {"RelativePathType": 3, "RelativePath": clip.rel,
                                 "Path": audio.path.resolve().as_posix(),
                                 "LivePackName": "", "LivePackId": "",
                                 "OriginalFileSize": audio.path.stat().st_size, "OriginalCrc": 0}.items():
@@ -731,7 +814,7 @@ class LiveSet:
         for el in ref.findall("SourceContext"):
             for child in list(el):
                 el.remove(child)
-        events.append(c)
+        return c
 
     @staticmethod
     def emptied(clip):
@@ -758,6 +841,11 @@ class LiveSet:
 
     def add_section(self, name, at, beats, sig):
         """An empty clip on the Sections track, as long as the section."""
+        self.section_clips.append((name, at, beats, sig))
+        if not self.sketch:
+            self.section_events().append(self.section_element(name, at, beats, sig))
+
+    def section_element(self, name, at, beats, sig):
         events = self.section_events()
         c = copy.deepcopy(self.midi_pattern)
         c.set("Id", str(len(events)))
@@ -773,7 +861,7 @@ class LiveSet:
             "TimeSignature/TimeSignatures/RemoteableTimeSignature/Denominator": sig[1],
         }.items():
             val(c, path, value)
-        events.append(c)
+        return c
 
     def set_locators(self, locators):
         box = self.live.find("Locators/Locators")
@@ -819,7 +907,8 @@ class LiveSet:
         ET.SubElement(view, "TimeAndValueTransforms")
 
     def save(self, path):
-        self.tracks.remove(self.pattern)
+        if any(t is self.pattern for t in self.tracks):
+            self.tracks.remove(self.pattern)
         val(self.live, "NextPointeeId", self.next_id)
         body = ET.tostring(self.root, encoding="unicode")
         data = '<?xml version="1.0" encoding="UTF-8"?>\n' + body + "\n"
@@ -902,7 +991,89 @@ def cuts(pieces, role, lead, first, last, start, begin):
             for at, a, b, f in spans if min(b, last) > a + 1e-9]
 
 
-def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=False):
+class Shelf:
+    """A set's own copies of its audio, in Samples/Imported/<song>. It never replaces a file.
+
+    `trial` works out the same names without adding anything to the project.
+    """
+
+    def __init__(self, project, base, state=None, trial=None):
+        self.project, self.base, self.trial = project, base, trial
+        self.folders = dict((state or {}).get("folders", {}))    # {song folder: its folder here}
+        self.sources = dict((state or {}).get("sources", {}))    # {original file: [copy, size, modified]}
+        self.made, self.claimed = [], set()
+
+    def key(self, path):
+        try:
+            return Path(os.path.relpath(path, self.base)).as_posix()
+        except ValueError:                           # another drive, on Windows
+            return str(path)
+
+    def open(self, song):
+        key = self.key(song.folder)
+        if key not in self.folders:
+            safe = re.sub(r'[<>:"/\\|?*]', "_", song.title).strip(" .") or "Song"
+            name, n = safe, 2
+            while name in self.folders.values() or (self.project / "Samples" / "Imported" / name).exists():
+                name, n = f"{safe} {n}", n + 1
+            self.folders[key] = name
+        self.here = f"Samples/Imported/{self.folders[key]}"
+
+    def spot(self, name):
+        """(where a file goes, its name in the project, whether it's there already)"""
+        rel = f"{self.here}/{name}"
+        return self.project / rel, rel, rel in self.claimed or (self.project / rel).exists()
+
+    def add(self, path, *names):
+        """(audio, its name in the project) for a copy of this file, under the first free name."""
+        key, stat = self.key(path), path.stat()
+        rel, size, modified = self.sources.get(key, ("", 0, 0))
+        if rel.startswith(self.here + "/") and (size, modified) == (stat.st_size, int(stat.st_mtime)) \
+                and (rel in self.claimed or (self.project / rel).exists()):
+            there = self.project / rel
+            return audio_info(there if there.exists() else path), rel
+        spares = (f"{Path(names[-1]).stem} {n}{path.suffix.lower()}" for n in itertools.count(2))
+        target, rel = next((t, r) for t, r, there in map(self.spot, itertools.chain(names, spares)) if not there)
+        self.sources[key] = [rel, stat.st_size, int(stat.st_mtime)]
+        self.claimed.add(rel)
+        if self.trial:
+            return audio_info(path), rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.made.append(target)
+        shutil.copy2(path, target)
+        return audio_info(target), rel
+
+    def make(self, name, write):
+        """The same for a file that `write` makes, reusing one that came out identical."""
+        with tempfile.TemporaryDirectory(dir=self.trial) as tmp:
+            fresh = Path(tmp) / name
+            if write(fresh) is False:
+                return None
+            for n in itertools.count(1):
+                target, rel, there = self.spot(name if n == 1 else f"{fresh.stem} {n}{fresh.suffix}")
+                if target.exists() and filecmp.cmp(fresh, target, shallow=False):
+                    return audio_info(target), rel
+                if there:
+                    continue
+                if self.trial:
+                    return audio_info(fresh), rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                self.made.append(target)
+                shutil.move(str(fresh), str(target))
+                return audio_info(target), rel
+
+    def cue(self, name, cues_dir):
+        safe = f"Cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', name)}"
+        mine = find_cue(name, cues_dir)
+        if mine:
+            return self.add(mine, safe + mine.suffix.lower())
+        target, rel, there = self.spot(safe + ".wav")
+        if target.exists():                          # spoken last time
+            return audio_info(target), rel
+        return self.make(safe + ".wav", lambda path: speak(name, path))
+
+
+def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=False):
     """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs).
 
     The next song's count-in plays over the last `overlap` beats of this one, and
@@ -947,28 +1118,18 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
     if not overlap:
         locators.append((end, "SONG END" if song.after == "continue" else "STOP"))
 
-    safe = re.sub(r'[<>:"/\\|?*]', "_", song.title).strip(" .") or "Song"
-    folder, n = project / "Samples" / "Imported" / safe, 2
-    while folder.exists():                       # the same song twice in a set
-        folder, n = folder.with_name(f"{safe} {n}"), n + 1
-    folder.mkdir(parents=True)
-    rel = lambda p: p.relative_to(project).as_posix()
-
+    shelf.open(song)
     # Spoken cues: one per section, on the bar before it.
     cue_files, missing = {}, []
     if song.cues == "make":
         for s in song.sections:
             if s.name in cue_files or s.name in missing:
                 continue
-            target = folder / f"Cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', s.name)}.wav"
-            mine = find_cue(s.name, cues_dir)
-            if mine:
-                target = target.with_suffix(mine.suffix.lower())
-                shutil.copy2(mine, target)
-            elif not speak(s.name, target):
+            got = shelf.cue(s.name, cues_dir)
+            if got:
+                cue_files[s.name] = got
+            else:
                 missing.append(s.name)
-                continue
-            cue_files[s.name] = audio_info(target)
         if missing:
             say("no voice or recording for these cues: " + ", ".join(missing) + ".")
     use_pack_cues = song.cues == "pack"
@@ -993,11 +1154,7 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
         role = kind(label)
         if (role == "click" and song.click != "pack") or (role == "cues" and not use_pack_cues):
             continue
-        target = folder / path.name
-        if target.exists():
-            target = folder / f"{label}{path.suffix}"
-        shutil.copy2(path, target)
-        audio = audio_info(target)
+        audio, rel = shelf.add(path, path.name, f"{label}{path.suffix}")
         reach = content_beat(markers, audio.seconds)
         if role == "stem":
             lengths.append(reach)
@@ -1018,10 +1175,10 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken)
         taken.append(track)
-        clips = [(audio, rel(target), at, a, b, markers) for at, a, b, _ in spans]
+        clips = [(audio, rel, at, a, b, markers) for at, a, b, _ in spans]
         for clip, (*_, fades) in zip(clips, spans):
             live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None,
-                          fades)
+                          fades, name)
         if leads:
             leader = clips
     fresh = [live.name(t) for t in live.added[added:]]
@@ -1038,15 +1195,14 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
         say("no stems found, so this is markers, click and cues only.")
 
     def made_click(name):
-        path = folder / name
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
-        write_click(path, song, clicks)
-        return [(audio_info(path), rel(path), begin, 0.0, handover - begin, clicks)]
+        audio, rel = shelf.make(name, lambda path: write_click(path, song, clicks))
+        return [(audio, rel, begin, 0.0, handover - begin, clicks)]
 
     if song.click == "make":
         leader = made_click("Click.wav")
         live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader[0],
-                      leader=live.tempo is None)
+                      leader=live.tempo is None, label="Click")
     elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
         say("'click: pack' is set but I found no click among the stems.")
 
@@ -1058,14 +1214,14 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
             if s.name in cue_files and begin <= when < handover:
                 bpm = [b for t, b in tempos if t <= when][-1]
                 times.append((when, bpm, cue_files[s.name], s.name))
-        for (when, bpm, audio, name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
+        for (when, bpm, (audio, rel), name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
             beats = min(audio.seconds * bpm / 60, after - when)
-            live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, beats,
-                          [(0.0, 0.0), (32 * 60 / bpm, 32.0)])
+            live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel, when, 0.0, beats,
+                          [(0.0, 0.0), (32 * 60 / bpm, 32.0)], label="Cues")
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
         for clip in leader:
-            live.add_clip(live.tempo, f"{song.title} - Tempo", *clip, leader=True)
+            live.add_clip(live.tempo, f"{song.title} - Tempo", *clip, leader=True, label="Tempo")
     if leader:
         tempos = tempos[:1]      # the leading clip makes every change after this
     elif len(tempos) > 1:
@@ -1073,7 +1229,34 @@ def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=Fa
     return limit, locators, tempos, [x for x in sigs if x[0] < handover]
 
 
-def build(songs, name, template, cues_dir, out_dir):
+def joins(songs, notes):
+    """[(beats the next song's count-in overlaps this one, whether the last song did that to this one)]"""
+    out, joined = [], False
+    for song, after in zip(songs, songs[1:] + [None]):
+        overlap = 0.0
+        if song.after == "crossover" and after:
+            opening = rearrange(after)[0]
+            overlap = opening.count_in * bar_beats(opening.sections[0].sig)
+            if not overlap:
+                notes.append(f"{song.title}: {after.title} has no count-in, so it starts right after "
+                             "instead of crossing over.")
+            elif opening.tempos[0][1] != rearrange(song)[0].tempos[-1][1]:
+                notes.append(f"{song.title}: the crossover plays at {after.title}'s "
+                             f"{opening.tempos[0][1]:g} BPM, so the count-in is right.")
+        elif song.after == "crossover":
+            notes.append(f"{song.title}: no song comes after it to cross over to, so it ends with STOP.")
+        out.append((overlap, joined))
+        joined = bool(overlap)
+    return out
+
+
+def sig_number(sig):
+    """A time signature the way Live stores it."""
+    return sig[0] - 1 + 99 * int(math.log2(sig[1]))
+
+
+def build(songs, name, template, cues_dir, out_dir, log=None):
+    """(the new set, notes). `log`, a dict, is filled with what went where."""
     live = LiveSet(template)
     safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
     label, n = safe, 2
@@ -1092,31 +1275,23 @@ def build(songs, name, template, cues_dir, out_dir):
         project = Path(tmp) / f"{label} Project"
         (project / "Ableton Project Info").mkdir(parents=True)
         at, locators, tempos, sigs = 0.0, [], [], []
-        joined = False
-        for song, after in zip(songs, songs[1:] + [None]):
-            overlap = 0.0
-            if song.after == "crossover" and after:
-                opening = rearrange(after)[0]
-                overlap = opening.count_in * bar_beats(opening.sections[0].sig)
-                if not overlap:
-                    notes.append(f"{song.title}: {after.title} has no count-in, so it starts right after "
-                                 "instead of crossing over.")
-                elif opening.tempos[0][1] != rearrange(song)[0].tempos[-1][1]:
-                    notes.append(f"{song.title}: the crossover plays at {after.title}'s "
-                                 f"{opening.tempos[0][1]:g} BPM, so the count-in is right.")
-            elif song.after == "crossover":
-                notes.append(f"{song.title}: no song comes after it to cross over to, so it ends with STOP.")
-            at, a, b, c = add_song(live, song, at, project, cues_dir, notes, overlap, joined)
-            joined = bool(overlap)
+        shelf = Shelf(project, songs[0].folder.parent)
+        for song, (overlap, joined) in zip(songs, joins(songs, notes)):
+            seen, begin = (len(live.clips), len(live.section_clips)), at
+            at, a, b, c = add_song(live, song, begin, shelf, cues_dir, notes, overlap, joined)
+            if log is not None:
+                log.setdefault("songs", []).append(
+                    {"begin": begin, "next": at, "overlap": overlap, "joined": joined, "locators": a,
+                     "clips": live.clips[seen[0]:], "section clips": live.section_clips[seen[1]:]})
             locators += a
             tempos += b
             sigs += c
         live.set_locators(locators)
         dedupe = lambda pts: [p for i, p in enumerate(pts) if i == 0 or p[1] != pts[i - 1][1]]
         live.set_automation("Tempo", "FloatEvent", dedupe(tempos))
-        # Live stores a time signature as one number.
-        live.set_automation("TimeSignature", "EnumEvent",
-                            [(t, s[0] - 1 + 99 * int(math.log2(s[1]))) for t, s in dedupe(sigs)])
+        live.set_automation("TimeSignature", "EnumEvent", [(t, sig_number(s)) for t, s in dedupe(sigs)])
+        if log is not None:
+            log.update(folders=shelf.folders, sources=shelf.sources)
         final = out_dir / project.name
         for path in live.root.iter("Path"):
             here = project.resolve().as_posix()

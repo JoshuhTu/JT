@@ -1,0 +1,373 @@
+"""Run with: python3 -m unittest
+
+The sets here are changed the way Live would save them, but Live itself isn't
+involved. The main check: syncing an untouched set must give what building the
+new setlist from scratch gives.
+"""
+import gzip
+import random
+import unittest
+import unittest.mock
+import xml.etree.ElementTree as ET
+
+import session_builder as sb
+import session_sync as sync
+from test_session_builder import CLIP, TEMPLATE, Case, track
+
+SONGS = {
+    "Ant": ("bpm: 120\nkey: C\nSections:\nIntro 2\nVerse 4\nChorus 4\nOutro 2\n", ("Bass.wav", "Keys.wav", "Drums.wav")),
+    "Bee": ("bpm: 90\nkey: E\nclick: pack\nSections:\nVerse 4\nChorus 4 @96\nVerse 4\nEnd 2\n",
+            ("Bass.wav", "Drums.wav", "Click.wav")),
+    "Cat": ("bpm: 70\ntime: 6/8\nkey: Am\ncount-in: 2\ntranspose: 1\nSections:\nVerse 4\nBridge 2 4/4\nChorus 4\n",
+            ("Bass.wav", "Loop.wav", "Guide.wav")),
+}
+
+
+class Base(Case):
+    tempo = True
+
+    def setUp(self):
+        super().setUp()
+        self.template = self.dir / "template.als"
+        if self.tempo:
+            extra = track(30, "TEMPO") + "<ReturnTrack"
+            self.template.write_bytes(gzip.compress(TEMPLATE.replace("<ReturnTrack", extra, 1).encode()))
+        for name, (text, stems) in SONGS.items():
+            self.song(name, text, stems, seconds=40)
+        self.count = 0
+
+    def make(self, text, name="Set"):
+        self.count += 1
+        log, songs = {}, sb.read_setlist(None, self.dir / "Songs", text)
+        als, _ = sb.build(songs, name, self.template, self.dir / "Cues", self.dir / f"Out{self.count}", log)
+        sync.remember(als, name, text, songs, log)
+        return als
+
+    def sync(self, als, text, **more):
+        got = sync.sync(als, text, "Set", self.dir / "Songs", self.template, self.dir / "Cues", **more)
+        if "notes" in got:
+            self.check_valid(ET.fromstring(gzip.decompress((more.get("to") or als).read_bytes())), als.parent)
+        return got
+
+    def edit(self, als, change):
+        """Change the set the way Live would, then save it."""
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        change(root)
+        als.write_bytes(gzip.compress(ET.tostring(root)))
+
+    def read(self, als):
+        return sync.read(als, self.template)
+
+    def clips(self, als):
+        """{track: what plays when}"""
+        out, live = {}, sb.LiveSet(als, self.template)
+        for p in sync.pieces_in(live):
+            file = p.rel.rsplit("/", 1)[-1]
+            data = (als.parent / p.rel).read_bytes() if p.rel and p.name.endswith((" - Click", " - Tempo")) else file
+            out.setdefault(live.name(p.track), []).append(
+                (round(p.at, 4), round(p.until, 4), round(p.start, 4), p.name, hash(data), p.pitch, p.leader,
+                 *(round(f, 4) for f in p.fades), len(p.markers)))
+        return {k: sorted(v) for k, v in out.items()}
+
+    def marks(self, als):
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        return sorted((round(float(m.find("Time").get("Value")), 4), m.find("Name").get("Value")) for m in root.iter("Locator"))
+
+    def curve(self, als, param, beats):
+        live = sb.LiveSet(als, self.template)
+        points = sync.points_of(sync.envelope(live, param))
+        return [round(sync.value_at(points, b, True, param != "Tempo"), 3) for b in beats]
+
+    def assert_same_set(self, a, b):
+        self.assertEqual(self.marks(a), self.marks(b))
+        self.assertEqual(self.clips(a), self.clips(b))
+        beats = [t + d for t, _ in self.marks(b) for d in (0, 1.5)]
+        for param in ("Tempo", "TimeSignature"):
+            self.assertEqual(self.curve(a, param, beats), self.curve(b, param, beats), param)
+
+
+def random_line(rng):
+    name = rng.choice(list(SONGS))
+    parts = [name]
+    if rng.random() < .3:
+        parts.append("bpm: " + rng.choice(["80", "100", "132"]))
+    if rng.random() < .3:
+        parts.append("play in: " + ("Bm" if name == "Cat" else rng.choice(["D", "G"])))
+    if name == "Cat" and "play in" in parts[-1]:
+        parts.append("transpose: 2")
+    if rng.random() < .3:
+        parts.append("start at: Chorus")
+    elif rng.random() < .4:
+        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"]))
+    if rng.random() < .3:
+        parts.append("count-in: " + rng.choice(["0", "1", "2"]))
+    if rng.random() < .2:
+        parts.append("leave out: Bass")
+    parts.append("after: " + rng.choice(["stop", "continue", "crossover"]))
+    return " | ".join(parts)
+
+
+class Untouched(Base):
+    def test_sync_equals_a_fresh_build(self, rounds=12, seed=1):
+        rng = random.Random(seed)
+        lines = [random_line(rng) for _ in range(3)]
+        als = self.make("\n".join(lines))
+        for _ in range(rounds):
+            for _ in range(rng.randint(1, 3)):       # move, add, remove or change a song
+                what = rng.random()
+                if what < .35 and len(lines) > 1:
+                    lines.insert(rng.randrange(len(lines)), lines.pop(rng.randrange(len(lines))))
+                elif what < .55 and len(lines) < 5:
+                    lines.insert(rng.randint(0, len(lines)), random_line(rng))
+                elif what < .7 and len(lines) > 1:
+                    lines.pop(rng.randrange(len(lines)))
+                else:
+                    lines[rng.randrange(len(lines))] = random_line(rng)
+            text = "\n".join(lines)
+            with self.subTest(text=text):
+                try:
+                    fresh = self.make(text)
+                except sb.BuildError:
+                    with self.assertRaises(sb.BuildError):
+                        self.sync(als, text)
+                    continue
+                self.assertIn("notes", self.sync(als, text))
+                self.assert_same_set(als, fresh)
+                self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+
+
+class UntouchedWithoutTempoTrack(Untouched):
+    tempo = False
+    test_sync_equals_a_fresh_build = lambda self: Untouched.test_sync_equals_a_fresh_build(self, seed=2)
+
+
+def named(root, name):
+    return next(t for t in root.iter("AudioTrack") if t.find("Name/EffectiveName").get("Value") == name)
+
+
+def shift(root, edges, moves):
+    """Rearrange time like Live's Cut Time and Paste Time. Each block i of `edges` goes to moves[i]."""
+    def new(t):
+        i = max(i for i, e in enumerate(edges) if e <= t + 1e-6)
+        return None if moves[i] is None else t - edges[i] + moves[i]
+    for box in root.iter("Events"):
+        for el in list(box):
+            if el.find("CurrentStart") is None:
+                continue
+            at, until = (float(el.find(x).get("Value")) for x in ("CurrentStart", "CurrentEnd"))
+            box.remove(el)
+            cuts = [at] + [e for e in edges if at + 1e-6 < e < until - 1e-6] + [until]
+            for a, b in zip(cuts, cuts[1:]):         # Live splits clips at the edges
+                if new(a) is None:
+                    continue
+                part = ET.fromstring(ET.tostring(el))
+                start = float(el.find("Loop/LoopStart").get("Value")) + a - at
+                for path, value in (("CurrentStart", new(a)), ("CurrentEnd", new(a) + b - a),
+                                    ("Loop/LoopStart", start), ("Loop/LoopEnd", start + b - a)):
+                    sb.val(part, path, float(value))
+                part.set("Time", str(new(a)))
+                box.append(part)
+        steps = sorted((el for el in box if el.tag.endswith("Event")), key=lambda e: float(e.get("Time")))
+        if steps:                                    # automation, held at the edges
+            ends = edges[1:] + [float("inf")]
+            parts = sorted((m, m + b - a, a, None) for a, b, m in zip(edges, ends, moves) if m is not None)
+            sync.retime(box, parts)
+    marks = root.find("LiveSet/Locators/Locators")
+    for m in list(marks):
+        t = new(float(m.find("Time").get("Value")))
+        if t is None:
+            marks.remove(m)
+        else:
+            m.find("Time").set("Value", str(t))
+
+
+class Edited(Base):
+    two = "Ant | after: stop\nBee | after: stop\n"
+
+    def begins(self, als):
+        return {n.split(" {")[0]: t for t, n in self.marks(als) if "{" in n}
+
+    def test_my_own_things_move_with_their_song(self):
+        als = self.make(self.two)
+        bee = self.begins(als)["Bee"]
+
+        def change(root):
+            events = ET.SubElement(ET.SubElement(named(root, "Drums").find(".//AutomationEnvelope"), "Automation"), "Events")
+            for i, (t, v) in enumerate([(sb.BEFORE_START, 1), (bee + 8, 1), (bee + 12, .5), (bee + 16, 1)]):
+                ET.SubElement(events, "FloatEvent", Id=str(i), Time=str(t), Value=str(v))
+            named(root, "Bass").find(".//Volume/AutomationTarget").set("Mine", "yes")
+            tracks = root.find("LiveSet/Tracks")
+            mine = CLIP.replace('Value="0"/><CurrentEnd Value="4"', f'Value="{bee + 5}"/><CurrentEnd Value="{bee + 9}"')
+            mine = mine.replace('RelativePath Value=""', 'RelativePath Value="mine.wav"')
+            tracks.insert(0, ET.fromstring(track(700, "My FX", mine.replace('Name Value="x"', 'Name Value="Riser"'))))
+            locator = ET.SubElement(root.find("LiveSet/Locators/Locators"), "Locator", Id="99")
+            for tag, value in (("Time", bee + 6), ("Name", "lights"), ("Annotation", "blue")):
+                ET.SubElement(locator, tag, Value=str(value))
+        (als.parent / "mine.wav").write_bytes(b"x")
+        self.edit(als, change)
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        sb.val(named(root, "My FX"), ".//Path", str(als.parent / "mine.wav"))
+        als.write_bytes(gzip.compress(ET.tostring(root)))
+        self.assertEqual(sync.compare(self.read(als), self.two, self.dir / "Songs")[0], "same")
+
+        self.assertIn("notes", self.sync(als, "Bee | after: stop\nCat | after: stop\nAnt | after: stop\n"))
+        self.assertEqual([x[:4] for x in self.clips(als)["My FX"]], [(5, 9, 0, "Riser")])
+        self.assertIn((6, "lights"), self.marks(als))
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        self.assertEqual(next(m for m in root.iter("Locator") if m.find("Name").get("Value") == "lights")
+                         .find("Annotation").get("Value"), "blue")
+        self.assertEqual(named(root, "Bass").find(".//Volume/AutomationTarget").get("Mine"), "yes")
+        points = sync.points_of(named(root, "Drums").find(".//AutomationEnvelope/Automation/Events"))
+        self.assertEqual([round(sync.value_at(points, b, True), 3) for b in (0, 8, 10, 12, 16, 40, 60, 100)],
+                         [1, 1, .75, .5, 1, 1, 1, 1])
+        self.assertEqual(len(list((als.parent / "Backup").glob("Set [[]*].als"))), 1)
+
+    def test_edits_to_the_apps_clips_stay(self):
+        als = self.make(self.two)
+
+        def change(root):
+            clip = named(root, "Bass").findall(".//Events/AudioClip")[1]         # Bee's bass, split in two
+            at, until, start = (float(clip.find(x).get("Value")) for x in ("CurrentStart", "CurrentEnd", "Loop/LoopStart"))
+            half = ET.fromstring(ET.tostring(clip))
+            sb.val(clip, "CurrentEnd", at + 10)
+            sb.val(clip, "Loop/LoopEnd", start + 10)
+            sb.val(clip, "PitchCoarse", 12)
+            for path, value in (("CurrentStart", at + 14), ("Loop/LoopStart", start + 14)):
+                sb.val(half, path, value)
+            half.set("Time", str(at + 14))
+            named(root, "Bass").find(".//Events").append(half)
+            sb.val(named(root, "Drums"), "Name/EffectiveName", "Kit from the desk")
+        self.edit(als, change)
+        self.sync(als, "Bee | after: crossover\nAnt | after: stop\n")
+        bass, start = [c for c in self.clips(als)["Bass"] if "Bee" in c[3]], 4
+        self.assertEqual([(c[0], c[1], c[2], c[5]) for c in bass], [(start, start + 10, 0, 12), (start + 14, start + 56, 14, 0)])
+        self.assertEqual(bass[1][8], 4)              # and the crossover still fades it
+        self.assertEqual(len(self.clips(als)["Kit from the desk"]), 2)
+
+    def test_a_new_key_keeps_the_edit_and_tells_what_it_drops(self):
+        als = self.make(self.two)
+
+        def change(root):
+            for clip in named(root, "Bass").findall(".//Events/AudioClip"):
+                ET.SubElement(clip, "SampleVolume", Value="0.5")
+        self.edit(als, change)
+        self.sync(als, "Ant | play in: D | after: stop\nBee | after: stop\n")
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        self.assertEqual([(c.find("PitchCoarse").get("Value"), c.find("SampleVolume").get("Value"))
+                          for c in named(root, "Bass").findall(".//Events/AudioClip")], [("2", "0.5"), ("0", "0.5")])
+        before = als.read_bytes()
+        text = "Ant | play in: D | after: stop\nBee | leave out: Bass | after: stop\n"
+        self.assertIn("Bass", self.sync(als, text)["losses"][0])
+        self.assertEqual(als.read_bytes(), before)   # nothing happens until you say so
+        self.assertIn("notes", self.sync(als, text, sure=True))
+
+    def test_songs_moved_in_live(self):
+        als = self.make(self.two)
+        bee, end = self.begins(als)["Bee"], 200
+        self.edit(als, lambda root: shift(root, [0, bee, end], [80, 0, 300]))
+        who, text, _, _ = sync.compare(self.read(als), self.two, self.dir / "Songs")
+        self.assertEqual((who, text), ("theirs", "Bee | after: stop\nAnt | after: stop\n"))
+        self.assertIn("notes", self.sync(als, text.replace("Ant", "Ant | play in: D")))
+        self.assertEqual(self.begins(als), {"Bee": 0, "Ant": 80})
+        self.assertEqual({c[5] for c in self.clips(als)["Bass"] if "Ant" in c[3]}, {2})
+
+    def test_a_section_cut_in_live(self):
+        als = self.make(self.two)                    # Ant: count-in 0-4, Intro 4, Verse 12, Chorus 28, Outro 44
+        self.edit(als, lambda root: shift(root, [0, 12, 28], [0, None, 12]))
+        text = sync.compare(self.read(als), self.two, self.dir / "Songs")[1]
+        self.assertEqual(text, "Ant | after: stop | arrangement: Intro; Chorus; Outro\nBee | after: stop\n")
+        self.assertIn("notes", self.sync(als, "\n".join(reversed(text.splitlines()))))
+        self.assertEqual([n for _, n in self.marks(als)][-5:], ["Ant {C, 120 BPM}", "> Intro", "> Chorus", "> Outro", "STOP"])
+
+    def test_a_song_i_cannot_write_down_stays_whole(self):
+        als = self.make(self.two)
+        self.edit(als, lambda root: shift(root, [0, 14, 28], [0, None, 14]))       # two beats of the verse left
+        now = self.read(als)
+        self.assertTrue(now.songs[0].frozen)
+        self.assertEqual(now.text(), self.two)
+        was = [(c[1] - c[0], c[2]) for c in self.clips(als)["Bass"] if "Ant" in c[3]]
+        self.assertIn("notes", self.sync(als, "Bee | after: stop\nAnt | after: continue\n"))
+        self.assertEqual([(c[1] - c[0], c[2]) for c in self.clips(als)["Bass"] if "Ant" in c[3]], was)
+        self.assertEqual(self.marks(als)[-1][1], "SONG END")
+        self.assertIn("notes", self.sync(als, "Ant | after: continue\nBee | after: stop\n"))
+        self.assertTrue(self.read(als).songs[0].frozen)
+        text = "Ant | after: crossover\nBee | after: stop\n"
+        self.assertIn("normal sections", self.sync(als, text)["losses"][0])
+        self.assertIn("notes", self.sync(als, text, sure=True))
+        self.assert_same_set(als, self.make(text))
+
+    def test_key_tempo_stop_and_missing_tracks_are_read_back(self):
+        als = self.make("Ant | after: stop\nCat | after: stop\n")
+
+        def change(root):
+            for name in ("Bass", "Keys"):
+                for clip in named(root, name).findall(".//Events/AudioClip"):
+                    if "Ant" in clip.find("Name").get("Value"):
+                        sb.val(clip, "PitchCoarse", 3)
+            lead = named(root, "TEMPO").find(".//Events/AudioClip")
+            for m in lead.iter("WarpMarker"):
+                m.set("SecTime", str(float(m.get("SecTime")) * 120 / 100))
+            marks = root.find("LiveSet/Locators/Locators")
+            marks.remove(next(m for m in marks if m.find("Name").get("Value") == "STOP"))
+            box = named(root, "Loop").find(".//Events")
+            for clip in list(box):
+                box.remove(clip)
+        self.edit(als, change)
+        self.assertEqual(self.read(als).text(), "Ant | after: continue | bpm: 100 | play in: Eb\n"
+                                                "Cat | after: stop | leave out: Loop\n")
+        self.sync(als, self.read(als).text())
+        self.assertEqual(self.marks(als)[0][1], "Ant {Eb, 100 BPM}")
+
+    def test_a_song_added_in_live_is_kept(self):
+        als = self.make(self.two)
+        bee = self.begins(als)["Bee"]
+
+        def change(root):
+            shift(root, [0, bee], [0, bee + 40])
+            for t, n in ((bee, "Offering"), (bee + 4, "> Pad"), (bee + 36, "STOP")):
+                m = ET.SubElement(root.find("LiveSet/Locators/Locators"), "Locator", Id=n)
+                ET.SubElement(m, "Time", Value=str(t))
+                ET.SubElement(m, "Name", Value=n)
+        self.edit(als, change)
+        now = self.read(als)
+        self.assertEqual([(s["name"], s["guest"]) for s in now.summary()], [("Ant", False), ("Offering", True), ("Bee", False)])
+        self.assertIn("notes", self.sync(als, "Bee | after: stop\nAnt | after: stop\n"))
+        self.assertEqual([n for _, n in self.marks(als) if ">" not in n and n != "STOP"],
+                         ["Bee {E, 90 BPM}", "Ant {C, 120 BPM}", "Offering"])
+
+    def test_both_changed(self):
+        als = self.make(self.two)
+        mine = "Ant | after: crossover\nBee | after: stop\n"
+        songs = self.dir / "Songs"
+        self.assertEqual(sync.compare(self.read(als), mine, songs)[0], "mine")
+        bee = self.begins(als)["Bee"]
+        old = als.read_bytes()
+        self.edit(als, lambda root: shift(root, [0, bee, 200], [80, 0, 300]))
+        self.assertEqual(sync.compare(self.read(als), mine, songs)[0], "both")
+        als.write_bytes(old)
+        self.sync(als, mine)
+        als.write_bytes(old)                         # Live saved its old version over the sync
+        self.assertEqual(sync.compare(self.read(als), mine, songs)[::3], ("both", True))
+
+    def test_song_edited_since(self):
+        als = self.make(self.two)
+        path = self.dir / "Songs/Ant/song.txt"
+        path.write_text(path.read_text() + "Arrangement:\nChorus\nOutro\n")
+        self.assertEqual(sync.compare(self.read(als), self.two, self.dir / "Songs")[::2], ("mine", ["Ant"]))
+        self.sync(als, self.two)
+        self.assert_same_set(als, self.make(self.two))
+
+    def test_save_as_new_shares_the_audio(self):
+        als = self.make(self.two)
+        before, files = als.read_bytes(), sorted(als.parent.rglob("*.wav"))
+        new = als.with_name("Easter.als")
+        self.sync(als, "Bee | after: stop\n", to=new)
+        self.assertEqual((als.read_bytes(), sorted(als.parent.rglob("*.wav"))), (before, files))
+        self.assertEqual(self.read(new).text(), "Bee | after: stop\n")
+
+    def test_trouble_leaves_everything_alone(self):
+        als = self.make(self.two)
+        before = {p: p.read_bytes() for p in als.parent.rglob("*") if p.is_file()}
+        with unittest.mock.patch.object(sync.Ableton, "text", return_value="Cat\n"), self.assertRaises(sb.BuildError):
+            self.sync(als, "Cat | bpm: 99\nAnt\n", sure=True)
+        self.assertEqual({p: p.read_bytes() for p in als.parent.rglob("*") if p.is_file()}, before)
