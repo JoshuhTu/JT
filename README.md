@@ -187,7 +187,15 @@ A scene has one tempo, so a section that slows down plays at an even one. Fades
 and joined clips are written to new audio files. Automation you drew stays in the
 arrangement. AbleSet keeps using the arrangement set, which isn't changed.
 
-The button is on the Songs tab too, for the song's own set. **Show** in both tabs switches between the tracks as they play in the
+The button is on the Songs tab too, for the song's own set.
+
+With **Show** on **Both**, the button makes one set with both views, called
+`<name> - Both`. Its arrangement and markers are the same as in the first set, so
+AbleSet can use it. When you start a scene, Live plays that instead of the
+arrangement until you press Back to Arrangement. It's a separate copy: changes in
+it don't sync back to the setlist, so make it again after you change things.
+
+**Show** in both tabs switches between the tracks as they play in the
 Arrangement, in Session, or both.
 
 ## Leaving out tracks

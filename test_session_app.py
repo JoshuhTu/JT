@@ -191,7 +191,7 @@ class Server(unittest.TestCase):
         self.assertIsNone(desk.newest(song))
         code, got = self.ask("/api/session", {"folder": str(song)})
         self.assertIn("Build this song first", json.loads(got)["error"])
-        for n, name in enumerate(("One", "One 2", "My edit", "My edit - Session", "One - Session 2")):
+        for n, name in enumerate(("One", "One 2", "My edit", "My edit - Session", "One - Session 2", "My edit - Both")):
             path = song / "Edits/One Project" / f"{name}.als"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"")

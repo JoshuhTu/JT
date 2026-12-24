@@ -332,7 +332,8 @@ class Session:
 
     # ---- the set
 
-    def work(self):
+    def work(self, both=False):
+        """Add the scenes. With `both`, the arrangement stays in the same set, ready for AbleSet."""
         box = self.live_set.find("Scenes")
         if box is None or not len(box):
             raise sb.BuildError("That Ableton set has no scenes to copy. Save it once from Live 12, then try again.")
@@ -388,10 +389,10 @@ class Session:
                 sb.val(el, path, v)
             box.insert(k, el)
 
-        # The arrangement stays in its own set, so nothing plays twice here.
-        for p in list(sync.pieces_in(self.live)):
-            p.box.remove(p.el)
-        self.live.set_locators([])
+        if not both:                                 # the arrangement stays in its own set
+            for p in list(sync.pieces_in(self.live)):
+                p.box.remove(p.el)
+            self.live.set_locators([])
         lost = set()
         for owner in list(self.live.tracks) + [self.live.main]:
             for events in owner.iterfind("AutomationEnvelopes/Envelopes/AutomationEnvelope/Automation/Events"):
@@ -399,8 +400,9 @@ class Session:
                 if points and events[0].tag != "EnumEvent" and any(v != points[0][1] for _, v, _ in points) \
                         and owner is not self.live.main:
                     lost.add(self.live.name(owner))
-                sync.retime(events, [(0.0, sync.FOREVER, None, sync.HOLD)])
-        for param, v in (("Tempo", float(f"{tempos[0]:.6g}")), ("TimeSignature", meters[0])):
+                if not both:
+                    sync.retime(events, [(0.0, sync.FOREVER, None, sync.HOLD)])
+        for param, v in () if both else (("Tempo", float(f"{tempos[0]:.6g}")), ("TimeSignature", meters[0])):
             self.live.set_automation(param, "FloatEvent" if param == "Tempo" else "EnumEvent", [(0.0, v)])
         for path, v in (("ShouldSceneTempoAndTimeSignatureBeVisible", True), ("Transport/CurrentTime", 0), ("Transport/LoopOn", False)):
             if self.live_set.find(path) is not None:
@@ -411,7 +413,7 @@ class Session:
         if self.unmixed:
             self.notes.append("I couldn't join the clips on these, so only the longest one is there: " + ", ".join(sorted(self.unmixed)) + ".")
         if lost:
-            self.notes.append("automation you drew stays in the arrangement: " + ", ".join(sorted(lost)) + ".")
+            self.notes.append("automation you drew only plays in the arrangement: " + ", ".join(sorted(lost)) + ".")
 
     def finish(self, el, meter):
         el.set("Id", "0")
@@ -431,14 +433,15 @@ class Session:
         return el
 
 
-def build(als, template):
-    """(the Session View set, notes). It goes next to the arrangement set and shares its audio."""
+def build(als, template, both=False):
+    """(the Session View set, or one with both views, notes). It goes next to the arrangement set and shares its audio."""
     job = Session(als, template)
     try:
-        job.work()
-        name, n = f"{als.stem} - Session", 2
+        job.work(both)
+        base = f"{als.stem} - {'Both' if both else 'Session'}"
+        name, n = base, 2
         while (als.parent / f"{name}.als").exists():
-            name, n = f"{als.stem} - Session {n}", n + 1
+            name, n = f"{base} {n}", n + 1
         job.live.save(als.parent / f"{name}.als")
     except BaseException:
         for path in job.shelf.made:

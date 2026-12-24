@@ -421,7 +421,7 @@ class Desk:
         out, found = self.place("songs", folder), []
         for als in out.glob("*/*.als"):
             shared = out != folder / sb.EDITS and not re.fullmatch(re.escape(folder.name) + r"( \d+)? Project", als.parent.name)
-            if not shared and not als.name.startswith(".") and not re.search(r" - Session( \d+)?$", als.stem):
+            if not shared and not als.name.startswith(".") and not re.search(r" - (Session|Both)( \d+)?$", als.stem):
                 found.append((als.stat().st_mtime, als))
         return max(found)[1] if found else None
 
@@ -496,7 +496,7 @@ class Desk:
         return {"path": str(to or als), "name": (to or als).stem, "notes": got["notes"], "where": self.where(als.parent)}
 
     def session(self, ask):
-        """A Session View version of a setlist's or a song's Ableton set, as it was last saved."""
+        """A setlist's or a song's Ableton set, as it was last saved, in Session View or with `both` views."""
         with self.lock:
             self.busy += 1
             try:
@@ -504,8 +504,8 @@ class Desk:
                 als = self.newest(folder) if folder else self.linked(plain(ask["name"], "name", 80))
                 if als is None:
                     raise Refused(f"Build this {'song' if folder else 'setlist'} first. "
-                                  "The Session View version is made from that set.")
-                path, notes = scenes.build(als, self.base / "template.als")
+                                  "The version with scenes is made from that set.")
+                path, notes = scenes.build(als, self.base / "template.als", both=bool(ask.get("both")))
                 if folder:
                     notes = [f"It's made from {als.stem}, as you last saved it in Ableton.", *notes]
                 self.finished(path)

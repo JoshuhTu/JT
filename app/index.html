@@ -59,7 +59,7 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <label style="display: flex; align-items: center; gap: 6px">Volume<input id="volume" type="range" min="0" max="1" step="0.01" value="{{ volume }}" onChange="{{ setVolume }}" style="width: 100px; accent-color: #0b57c2"></label>
 <sc-if value="{{ picksView }}" hint-placeholder-val="{{ false }}"><div role="group" aria-label="Import audio from" style="display: flex; align-items: center">Import audio from<span style="width: 6px"></span><sc-for list="{{ sources }}" as="k" hint-placeholder-count="2"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ k.off }}" title="{{ k.tip }}" style="min-height: 28px; padding: 0 10px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ k.bg }}">{{ k.label }}</button></sc-for></div></sc-if>
 <div role="group" aria-label="Show tracks from" style="display: flex; align-items: center">Show<span style="width: 6px"></span><sc-for list="{{ looks }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" style="min-height: 28px; padding: 0 10px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ k.bg }}">{{ k.label }}</button></sc-for></div>
-<sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><sc-if value="{{ songScenes }}" hint-placeholder-val="{{ false }}"><button onClick="{{ songSession }}" disabled="{{ build.running }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Make Session View set</button></sc-if></sc-if>
+<sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><sc-if value="{{ songScenes }}" hint-placeholder-val="{{ false }}"><button onClick="{{ songSession }}" disabled="{{ build.running }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ makeLabel }}</button></sc-if></sc-if>
 <span role="status" style="flex: 1 1 220px; color: #2e2e2e">{{ playNote }}</span>
 </section>
 <sc-if value="{{ showArr }}" hint-placeholder-val="{{ true }}"><section aria-label="Arrangement" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 auto; overflow-x: auto">
@@ -966,11 +966,14 @@ class Component extends DCLogic {
     } catch (e) { this.setState({ step: -1, failed: e.message }); }
     this.making = false; this.check();
   }
+  // Show decides which views the set gets.
+  makeLabel() { return this.state.look === 'both' ? 'Make set with both views' : 'Make Session View set'; }
   async session() {
     if (this.making) return;
+    const both = this.state.look === 'both';
     if (!APP) { this.setState({ look: 'ses' }); return; }
     this.making = true; this.halt(); this.setState({ step: 0, sent: false, failed: '', job: 'session' });
-    try { this.result = await api('session', this.state.view === 'set' ? { name: this.saved.name } : { folder: this.state.song.dir }); this.setState({ step: STEPS.length, look: this.state.look === 'arr' ? 'ses' : this.state.look }); await this.openLive('The Session View set is ready, but Ableton Live didn’t open it: '); } catch (e) { this.setState({ step: -1, failed: e.message }); }
+    try { this.result = await api('session', this.state.view === 'set' ? { name: this.saved.name, both } : { folder: this.state.song.dir, both }); this.setState({ step: STEPS.length, look: this.state.look === 'arr' ? 'ses' : this.state.look }); await this.openLive('The set is ready, but Ableton Live didn’t open it: '); } catch (e) { this.setState({ step: -1, failed: e.message }); }
     this.making = false;
   }
   async openLive(sorry) { try { await api('open', { path: this.result.path, how: 'live' }); this.setState({ sent: true }); } catch (e) { this.setState({ failed: sorry + e.message }); } }
@@ -978,7 +981,7 @@ class Component extends DCLogic {
   linkVals(running) {
     const st = this.state, link = st.link, off = running, songsDirty = APP && st.list.some((x) => this.dirty(x.song.id));
     if (!link || !link.status) return { on: false, buttons: [], losses: [] };
-    const btn = (label, go) => ({ label, go, off }), again = btn('Save as new…', () => this.saveNew()), ses = btn('Make Session View set', () => this.session());
+    const btn = (label, go) => ({ label, go, off }), again = btn('Save as new…', () => this.saveNew()), ses = btn(this.makeLabel(), () => this.session());
     if (st.losses) return { on: true, bg: '#ffd9a8', title: 'Syncing would drop some of your work in Ableton.', note: '', losses: st.losses.list.map((text) => ({ text })), buttons: [btn('Sync anyway', () => this.sync({ ...st.losses.how, sure: true })), btn('Cancel', () => this.setState({ losses: null }))] };
     if (link.status === 'both') return { on: true, bg: '#ffd9a8', losses: [], title: link.undone ? 'Ableton saved an older version over your last sync.' : 'This setlist changed here and in Ableton.', note: 'Which one do you want to keep? If you keep this one, Ableton’s goes to the project’s Backup folder.',
       buttons: [btn('Keep this one', () => this.sync({ mine: true })), btn('Use Ableton’s', async () => { try { await this.take(link); } catch (e) { this.setState({ failed: e.message }); } }), again] };
@@ -1207,7 +1210,7 @@ class Component extends DCLogic {
     const early = g.parts[0].from <= g.song.sections[0][1] * g.bb ? g.begin : g.start, looped = g.flow ? [{ from: g.end, to: g.end + g.flow }] : [];
     const cols = g.song.tracks.filter(([name]) => name !== 'TEMPO' && (name !== 'Click Track' || st.click !== 'none')).map(([name, color, kids]) => ({ name, color, clips: [{ from: kids ? early : g.begin, to: g.end }, ...(name === 'Click Track' ? looped : [])] }));
     const { rows, wide } = this.sceneVals(set, cols, (_, at, z) => () => { if (z) sections[z.k].pick(); else this.seek(at); }, (_, z) => z && z.k === st.pick ? '#ffffff' : 'transparent', () => '#b9d9ee');
-    return { songRows: rows, songCols: cols.map((z) => ({ name: z.name })), songW: wide, songScenes: st.look !== 'arr', songSession: () => this.session(),
+    return { songRows: rows, songCols: cols.map((z) => ({ name: z.name })), songW: wide, songScenes: st.look !== 'arr', songSession: () => this.session(), makeLabel: this.makeLabel(),
       picksView: APP ? !!song.views && song.views.scenes > 0 : !!song.sample, sources: [['arrangement', 'Arrangement', 'The long stems in Arrangement View, with the sections from its locators'], ['session', 'Session', 'The clips in Session View. Each scene is a section']].map(([v, label, tip]) => ({ label, tip, on: (song.source || 'arrangement') === v, bg: (song.source || 'arrangement') === v ? '#ffad56' : '#e9e9e9', off: st.loading || (APP && v === 'arrangement' && !song.views.arrangement), go: () => APP ? this.takeFrom(v) : this.setState({ look: v === 'session' ? 'ses' : 'arr' }) })) };
   }
   setVals(set, now, put, pcs) {
@@ -1350,7 +1353,7 @@ class Component extends DCLogic {
           act: () => renamed ? this.sync({ new: st.setTitle.trim(), mine: true }) : mine ? this.sync() : api('open', { path: link.path, how: 'live' }).catch(fails) });
         if (!st.failed && !running && !done) build.title = mine ? 'Changes to sync' : link.status === 'both' ? 'Choose which version to keep' : 'Up to date';
       }
-      if (running && st.job !== 'build' && !st.failed) Object.assign(build, { title: st.job === 'sync' ? 'Syncing with Ableton' : 'Making the Session View set', note: st.job === 'sync' ? 'Only new songs need their audio copied' : 'Turning each section into a scene', label: st.job === 'sync' ? 'Syncing' : 'Building' });
+      if (running && st.job !== 'build' && !st.failed) Object.assign(build, { title: st.job === 'sync' ? 'Syncing with Ableton' : (st.look === 'both' ? 'Making the set with both views' : 'Making the Session View set'), note: st.job === 'sync' ? 'Only new songs need their audio copied' : 'Turning each section into a scene', label: st.job === 'sync' ? 'Syncing' : 'Building' });
       if (done && result && !st.failed && setView && st.job === 'sync') Object.assign(build, { title: 'Synced', note: 'If Ableton asks to save the set it has open, choose Don’t Save, so it loads this version. ' + build.note.replace(/^Saved in /, 'It’s in ') });
     }
     build.again = setView ? 'Done' : 'Build again';

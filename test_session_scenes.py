@@ -37,8 +37,8 @@ class SessionView(Base):
             for path in (self.dir / "Songs" / name).glob("*.wav"):
                 tone(path, 60)
 
-    def scenes(self, als):
-        got, self.notes = scenes.build(als, self.template)
+    def scenes(self, als, both=False):
+        got, self.notes = scenes.build(als, self.template, both)
         self.root = ET.fromstring(gzip.decompress(got.read_bytes()))
         for ref in self.root.iter("FileRef"):
             self.assertTrue((als.parent / value(ref, "RelativePath")).is_file())
@@ -75,6 +75,24 @@ class SessionView(Base):
         self.assertFalse([c for t in self.root.iter("ArrangerAutomation") for c in t.iter("AudioClip")])
         self.assertFalse(list(self.root.iter("Locator")))
         self.assertEqual(self.scenes(als)[0].name, "Set - Session 2.als")
+
+    def test_both_views_in_one_set(self):
+        als = self.make("Ant | after: stop\nCat | after: continue\n")
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        arranged = lambda root: [[ET.tostring(x) for x in box] for box in root.iter("ArrangerAutomation")]
+        marks = lambda root: [(value(x, "Time"), value(x, "Name")) for x in root.iter("Locator")]
+        main = lambda root: ET.tostring(root.find("LiveSet/MainTrack/AutomationEnvelopes"))
+        alone = self.scenes(als)[1]
+        clips = [{k: v[:3] for k, v in self.row(i).items()} for i in range(10)]
+        got, rows = self.scenes(als, both=True)
+        self.assertEqual((got.name, rows), ("Set - Both.als", alone))
+        self.assertEqual([{k: v[:3] for k, v in self.row(i).items()} for i in range(10)], clips)
+        for part in (arranged, marks, main):         # and the arrangement is as it was
+            self.assertEqual(part(self.root), part(root))
+        self.assertTrue(marks(root))
+        tempo = [t for t in self.root.iter("AudioTrack") if sb.LiveSet.name(t) == "TEMPO"]
+        for t in tempo:                              # a scene takes the tempo over from the arrangement
+            self.assertEqual(value(t.find("DeviceChain/MainSequencer/ClipSlotList")[0], "HasStop"), "true")
 
     def test_a_cue_waits_for_its_bar(self):
         self.scenes(self.make("Ant\n"))
