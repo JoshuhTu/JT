@@ -28,7 +28,7 @@ from pathlib import Path
 AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg"}
 RATE = 48000
 BEFORE_START = "-63072000"  # Live's time for "value before the first event"
-BEATS, COMPLEX_PRO = 0, 6   # Live warp modes
+COMPLEX = 4                 # Live's warp mode for every clip, so the tempo can be changed later
 
 
 class BuildError(Exception):
@@ -571,7 +571,8 @@ class LiveSet:
         self.next_id += 1
         return self.next_id - 1
 
-    def add_clip(self, track, name, audio, rel_path, at, start, end, markers, mode, pitch=0):
+    def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
+                 leader=False):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
         events = self.events(track)
         c = copy.deepcopy(self.clip_pattern)
@@ -583,7 +584,7 @@ class LiveSet:
             "Loop/LoopOn": False, "Loop/OutMarker": float(end),
             "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
             "Name": name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
-            "IsWarped": True, "WarpMode": mode, "PitchCoarse": pitch, "PitchFine": 0,
+            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": leader, "PitchCoarse": pitch, "PitchFine": 0,
             "SampleVolume": 1,
         }.items():
             val(c, path, value)
@@ -819,7 +820,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
         markers.insert(0, (0.0, 0.0))
     total = markers[-1][1]
     clip_start = max(0.0, lead_beats - (start - begin))
-    lengths, taken, added = [], [], len(live.added)
+    lengths, taken, added, leader = [], [], len(live.added), None
     # Exact names choose first, so 'Drums 1' can't take the track 'Drums' needs.
     exact = [words(live.name(t)) for t in live.originals + live.added]
     for label, path in sorted(song.stems, key=lambda x: (words(x[0]) not in exact, len(words(x[0])))):
@@ -839,15 +840,16 @@ def add_song(live, song, begin, project, cues_dir, notes):
             say(f"'{path.name}' is too short to use, so I left it out.")
             continue
         pitch = 0 if is_unpitched(label) else song.transpose
-        if pitch or (stretched and not is_unpitched(label)):
-            mode = COMPLEX_PRO
-        else:
-            mode = BEATS
+        # A leader plays at its recorded speed, so it can't lead a song at another bpm.
+        leads = role == "click" and leader is None and not stretched \
+            and start - lead_beats + clip_end >= tempos[-1][0]
+        if leads:
+            leader = label
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken)
         taken.append(track)
         live.add_clip(track, f"{song.title} - {label}", audio, rel(target),
-                      start - (lead_beats - clip_start), clip_start, clip_end, markers, mode, pitch)
+                      start - (lead_beats - clip_start), clip_start, clip_end, markers, pitch, leads)
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
@@ -866,7 +868,8 @@ def add_song(live, song, begin, project, cues_dir, notes):
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
         write_click(path, song, clicks)
         live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", audio_info(path),
-                      rel(path), begin, 0.0, end - begin, clicks, BEATS)
+                      rel(path), begin, 0.0, end - begin, clicks, leader=True)
+        leader = "Click"
     elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
         say("'click: pack' is set but I found no click among the stems.")
 
@@ -881,7 +884,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
         for (when, bpm, audio, name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
             beats = min(audio.seconds * bpm / 60, after - when)
             live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, beats,
-                          [(0.0, 0.0), (32 * 60 / bpm, 32.0)], BEATS)
+                          [(0.0, 0.0), (32 * 60 / bpm, 32.0)])
+    if leader:
+        tempos = tempos[:1]      # the click clip leads every change after this
+    elif len(tempos) > 1:
+        say("no click clip can lead the tempo here, so its changes are automation on the Main track.")
     return limit, locators, tempos, sigs
 
 

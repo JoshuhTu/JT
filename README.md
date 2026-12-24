@@ -8,7 +8,9 @@ For each song it:
 - puts every stem on its own track, matched by name to the tracks in your template
 - adds AbleSet locators for the song (with its key and tempo), each section and the end
 - adds a click and spoken section cues, with a count-in
-- sets tempo and time signature changes, and transposes everything except drums, percussion and plain `Loop` stems
+- makes the click clip the tempo leader, so tempo changes follow it and not automation
+- warps every clip as Complex, so you can change the tempo later
+- sets time signatures, and transposes everything except drums, percussion and plain `Loop` stems
 
 > Built sets open in Live 12.4 with real stems, but haven't been tested in AbleSet yet. Listen through a set before you rely on it for a service or show.
 
@@ -92,6 +94,17 @@ python3 session_builder.py build "Songs/Way Maker"
 
 The set appears in `Builds`, with its audio copied in. Building again makes a new
 numbered copy, so it never overwrites a set you have edited.
+
+## Changing the tempo
+
+While the click clip leads, Live locks its tempo field. To change the BPM, select
+the click clip and switch it from Leader to Follower. Live then uses the song's
+opening BPM, which you can change, and every stem follows. Tempo changes inside
+the song stay off until you make the click the leader again.
+
+A pack's click can't lead when you build at a different `bpm`, because a leader
+always plays at its recorded speed. Those songs, and songs with no click, use tempo
+automation if the tempo changes. Use `click: make` to have the click lead anyway.
 
 ## Setlists
 

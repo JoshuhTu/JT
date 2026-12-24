@@ -29,7 +29,7 @@ CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value=
 <LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="true"/><OutMarker Value="4"/></Loop><Name Value="x"/>
 <Color Value="1"/><SampleRef><FileRef><RelativePathType Value="0"/><RelativePath Value=""/><Path Value="/x.wav"/><Type Value="2"/>
 </FileRef><DefaultDuration Value="1"/><DefaultSampleRate Value="1"/></SampleRef><IsWarped Value="false"/>
-<WarpMode Value="0"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
+<WarpMode Value="0"/><IsSongTempoLeader Value="false"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
 <PitchCoarse Value="0"/></AudioClip>"""
 
 def midi_track(id, name, session="", clip=""):
@@ -120,6 +120,10 @@ class Case(unittest.TestCase):
     def tracks(self, root):
         return {sb.LiveSet.name(t): t for t in root.iter("AudioTrack")}
 
+    def leaders(self, root):
+        return [c.find("Name").get("Value") for c in root.iter("AudioClip")
+                if c.find("IsSongTempoLeader").get("Value") == "true"]
+
     def locators(self, root):
         return [(float(x.find("Time").get("Value")), x.find("Name").get("Value")) for x in root.iter("Locator")]
 
@@ -144,8 +148,9 @@ class BuildTests(Case):
         bass, drums = tracks["Bass"].find(".//AudioClip"), tracks["Drums"].find(".//AudioClip")
         self.assertEqual(bass.get("Time"), "4")
         self.assertEqual(bass.find("CurrentEnd").get("Value"), "36")
-        self.assertEqual((bass.find("PitchCoarse").get("Value"), bass.find("WarpMode").get("Value")), ("-2", "6"))
-        self.assertEqual((drums.find("PitchCoarse").get("Value"), drums.find("WarpMode").get("Value")), ("0", "0"))
+        self.assertEqual((bass.find("PitchCoarse").get("Value"), bass.find("WarpMode").get("Value")), ("-2", "4"))
+        self.assertEqual((drums.find("PitchCoarse").get("Value"), drums.find("WarpMode").get("Value")), ("0", "4"))
+        self.assertEqual(self.leaders(root), ["One - Click"])
         self.assertEqual([c.get("Time") for c in tracks["Cues +GUIDE"].iter("AudioClip")], ["0", "16"])
         click = self.dir / "Builds/One Project/Samples/Imported/One/Click.wav"
         self.assertAlmostEqual(sb.audio_info(click).seconds, 18, places=3)
@@ -161,7 +166,8 @@ class BuildTests(Case):
         self.assertEqual(self.locators(root)[4:],
                          [(44, "Two {90 BPM}"), (47, "> Intro"), (53, "> End"), (61, "SONG END")])
         self.assertEqual(self.events(root, "8", "FloatEvent"),
-                         [(0, 60), (44, 60), (44, 90), (53, 90), (53, 80)])
+                         [(0, 60), (44, 60), (44, 90)])   # one step per song; the clicks lead the rest
+        self.assertEqual(self.leaders(root), ["One - Click", "Two - Click"])
         self.assertEqual(self.events(root, "9", "EnumEvent"), [(0, 201), (44, 302), (53, 201)])
         markers = [(float(m.get("SecTime")), float(m.get("BeatTime")))
                    for m in self.tracks(root)["Bass"].find(".//AudioClip").iter("WarpMarker")]
@@ -233,11 +239,21 @@ class BuildTests(Case):
         marks = [(float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iter("WarpMarker")]
         self.assertAlmostEqual(marks[-1][0], seconds, places=4)
         self.assertEqual((marks[0], marks[-1][1], clip.get("Time")), ((0, 0), 58, "0"))
-        # Live's tempo map must match the stems, so nothing is stretched.
-        live = self.events(root, "8", "FloatEvent")
-        steps = [(t, v) for i, (t, v) in enumerate(live) if i + 1 == len(live) or live[i + 1][0] != t]
-        self.assertAlmostEqual(sum((b - a) * 60 / v for (a, v), (b, _) in zip(steps, steps[1:] + [(58, 0)])),
-                               seconds, places=4)
+        # The click leads the tempo with the same warp markers, so nothing is stretched.
+        self.assertEqual(self.leaders(root), ["Pack - Click Track"])
+        self.assertEqual(self.events(root, "8", "FloatEvent"), [(0, 60)])
+        lead = self.tracks(root)["Click +CLICK"].find(".//AudioClip")
+        self.assertEqual([(float(m.get("SecTime")), float(m.get("BeatTime"))) for m in lead.iter("WarpMarker")], marks)
+
+    def test_tempo_is_automated_when_no_click_can_lead(self):
+        text = "bpm: 120\nclick: none\nSections:\nA 4\nB 4 @100\n"
+        root = self.build(self.song("One", text, ["Bass.wav", "Click.wav"]), "One")
+        self.assertEqual(self.leaders(root), [])
+        self.assertEqual(self.events(root, "8", "FloatEvent"), [(0, 120), (20, 120), (20, 100)])
+        self.assertIn("automation", self.output)
+        # A pack click plays at its own speed, so it can't lead a song at a new bpm.
+        text = "bpm: 100\noriginal bpm: 120\nclick: pack\nSections:\nA 4\n"
+        self.assertEqual(self.leaders(self.build(self.song("Two", text, ["Click.wav"]), "Two")), [])
 
     def test_new_track_joins_a_related_group(self):
         live = sb.LiveSet(self.dir / "template.als")
