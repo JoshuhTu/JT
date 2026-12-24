@@ -44,6 +44,7 @@ HOME = Path(os.environ.get("SESSION_APP_HOME") or
             (Path.home() / "Library/Application Support/Session Builder" if MAC
              else Path.home() / ".session-builder"))
 IDLE = 300                       # seconds without a window before the server stops
+LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 SAVED = {"play in", "transpose", "click", "after", "leave out", "loop"}     # settings the app may change
@@ -630,7 +631,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/support.js":
                 return self.reply(200, (PAGE / "support.js").read_bytes(), "text/javascript; charset=utf-8")
             page = (PAGE / "index.html").read_text(encoding="utf-8")
-            page = page.replace("<head>", f"<head>\n<script>window.SESSION_APP = {json.dumps(self.token)}</script>", 1)
+            if self.stamp != stamp():                # the page is newer than this program, which is about to restart
+                return self.reply(200, WAIT, "text/html; charset=utf-8")
+            about = f"window.SESSION_APP = {json.dumps(self.token)}; window.SESSION_STAMP = {json.dumps(self.stamp)}"
+            page = page.replace("<head>", f"<head>\n<script>{about}</script>", 1)
             return self.reply(200, page.encode(), "text/html; charset=utf-8")
         if not self.trusted():
             return self.reply(403, {"error": "No."})
@@ -702,14 +706,34 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, got)
 
 
+CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
+        HERE / "session_import.py"]
+WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
+<body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
+<p><strong>Session Builder was updated and is restarting.</strong></p>
+<p>If this stays here, save your changes in the other Session Builder window, or close it.</p>"""
+
+
 def stamp():
-    files = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py",
-             PAGE / "menu.js", HERE / "session_scenes.py", HERE / "session_import.py", PAGE / "index.html", PAGE / "support.js"]
-    return f"{HERE}|" + "|".join(str(f.stat().st_mtime_ns) for f in files)
+    files = CODE + [PAGE / "menu.js", PAGE / "index.html", PAGE / "support.js"]
+    try:
+        return f"{HERE}|" + "|".join(str(f.stat().st_mtime_ns) for f in files)
+    except OSError:                                  # a file is being replaced right now
+        return ""
 
 
-def make_server(base=HERE, port=0):
-    desk, token = Desk(base), secrets.token_urlsafe(24)
+def whole():
+    """Whether every program file is there and reads as Python, so starting again is safe."""
+    try:
+        for f in CODE:
+            compile(f.read_bytes(), str(f), "exec")
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return True
+
+
+def make_server(base=HERE, port=0, token=None):
+    desk, token = Desk(base), token or secrets.token_urlsafe(24)
     handler = type("Bound", (Handler,), {"desk": desk, "token": token, "stamp": stamp()})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
@@ -717,8 +741,16 @@ def make_server(base=HERE, port=0):
     return server, desk, token
 
 
-def serve():
-    server, desk, token = make_server()
+def serve(again=False):
+    was = {}
+    if again:                                        # the open window goes on with the same address
+        with contextlib.suppress(OSError, ValueError):
+            was = json.loads((HOME / "running.json").read_text())
+    try:
+        server, desk, token = make_server(port=was.get("port", 0), token=was.get("token"))
+    except OSError:
+        server, desk, token = make_server()
+    mine, renew = server.RequestHandlerClass.stamp, []
     HOME.mkdir(parents=True, exist_ok=True)
     state = HOME / "running.json"
     fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -726,9 +758,14 @@ def serve():
         json.dump({"port": server.server_address[1], "token": token}, f)
 
     def watch():                                     # without the icon, it stops once no window is left
-        start = time.time()
+        start, before = time.time(), mine
         while desk.menu or time.time() - max(start, desk.seen) < IDLE or desk.busy:
-            time.sleep(5)
+            time.sleep(LOOK)
+            now = stamp()
+            if now and now != mine and now == before and not desk.busy and not (desk.unsaved and desk.open_now()) and whole():
+                renew.append(now)                    # the files were updated and have settled
+                break
+            before = now
         server.shutdown()
 
     def listen(menu):
@@ -747,6 +784,14 @@ def serve():
     if desk.menu:
         with contextlib.suppress(OSError):
             desk.menu.terminate()
+    if renew:
+        server.server_close()
+        restart()
+
+
+def restart():
+    """This program again, as its files are now."""
+    os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "serve", "again"])
 
 
 # ------------------------------------------------------------ the window
@@ -909,8 +954,8 @@ def main(argv=None):
         raise SystemExit("The 'app' folder has to sit next to session_app.py. Missing: " + ", ".join(missing))
     if not hasattr(sb, "LOOP_BARS"):
         raise SystemExit("Your session_builder.py is an older version. Replace it with the newest one first.")
-    if args == ["serve"]:
-        serve()
+    if args in (["serve"], ["serve", "again"]):
+        serve(again=len(args) > 1)
     elif args == ["install"]:
         if not MAC:
             raise SystemExit("Installing works on a Mac. Here, run: python3 session_app.py")

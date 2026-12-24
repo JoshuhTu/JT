@@ -780,9 +780,17 @@ class Component extends DCLogic {
       now: 0, list: [item(SAMPLE, 'crossover'), item(example('Goodness of God', 63, 'Ab', ['Drums', 'Bass', 'AG 1', 'EG 1', 'Keys', 'Vocals']), 'continue', 'Chorus'), item(example('Gratitude', 78, 'B', ['Bass', 'AG 1', 'Piano', 'Pad', 'Choir']), 'stop')] };
     if (APP) { this.state.link = null; this.state.list = [item(SAMPLE, 'stop')]; this.state.folder = 'Reading your Songs folder'; }
   }
-  hello() { this.lastTold = this.unsaved(); return api('hello?unsaved=' + (this.lastTold ? 1 : 0)).catch((e) => this.setState({ failed: e.message })); }
+  hello() {
+    this.lastTold = this.unsaved();
+    return api('hello?unsaved=' + (this.lastTold ? 1 : 0)).then((got) => { if (got.stamp !== window.SESSION_STAMP && !this.unsaved() && !this.state.playing && !this.making && this.state.step < 0) location.reload(); }).catch((e) => this.setState({ failed: e.message }));
+  }
   componentDidMount() {
     this.paint(); if (!APP) return;
+    if (!window.SESSION_STAMP) {     // an older version is still running, and it can't do what this page asks
+      api('quit', {}).catch(() => {});
+      document.body.innerHTML = '<p style="margin: 40px; font: 15px -apple-system, sans-serif"><strong>Session Builder was updated.</strong><br>Close this window and open Session Builder from Applications to finish.</p>';
+      return;
+    }
     this.load(); this.hello(); this.beat = setInterval(() => this.hello(), 20000);
     this.turned = () => { if (location.hash === '#settings') { this.halt(); this.setState({ view: 'settings' }); history.replaceState(null, '', location.pathname); } }; this.turned(); window.addEventListener('hashchange', this.turned);
     this.looking = setInterval(() => { if (this.unsaved() !== this.lastTold) this.hello(); this.check(); }, 2500);

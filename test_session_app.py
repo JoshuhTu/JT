@@ -237,6 +237,28 @@ class MenuBar(unittest.TestCase):
     def test_without_the_icon_it_still_stops_by_itself(self):
         self.assertEqual(self.serve("raise SystemExit(1)"), [])
 
+    def test_it_starts_again_once_its_files_are_updated(self):
+        looks = iter(["old", "old", "", "half", "new", "new"])
+        with mock.patch.object(app, "stamp", lambda: next(looks)), mock.patch.object(app, "restart") as restart, \
+                mock.patch.object(app, "LOOK", 0):
+            self.serve("import sys; sys.stdin.read()")
+        restart.assert_called_once_with()
+        self.assertIsNone(next(looks, None))         # it waited until they stopped changing
+        was = json.loads((self.dir / "running.json").read_text())
+        with mock.patch.object(app, "restart"):      # and the open window finds it where it was
+            thread = threading.Thread(target=app.serve, args=(True,), daemon=True)
+            with mock.patch.object(app.subprocess, "Popen", side_effect=lambda *a, **k: mock.Mock(stdout=[])):
+                thread.start()
+                thread.join(20)
+        self.assertEqual(json.loads((self.dir / "running.json").read_text()), was)
+
+    def test_it_does_not_start_again_from_a_broken_file(self):
+        bad = self.dir / "half.py"
+        bad.write_text("def half(")
+        self.assertTrue(app.whole())
+        with mock.patch.object(app, "CODE", [bad]):
+            self.assertFalse(app.whole())
+
     def test_the_panel_is_told_what_was_built(self):
         desk = app.Desk(self.dir)
         desk.menu = mock.Mock()

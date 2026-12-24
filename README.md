@@ -128,6 +128,7 @@ That puts **Session Builder** in Applications. It lists what's in `Songs`, plays
 it, and saves your changes to `song.txt` and `Setlists`. **Build song** and
 **Build setlist** save the text, build the set and open it in Live. Run the
 install again if you move the folder. New versions of the files need no reinstall.
+When you replace them, the app notices and restarts itself once your changes are saved.
 
 If the folder is somewhere macOS keeps apps out of, such as Dropbox, the app opens
 through Terminal instead. You can close that Terminal window once it's open.
