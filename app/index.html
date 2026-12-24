@@ -1,0 +1,1172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session builder</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;background:#8c8c8c}
+a{color:#111}a:hover{color:#444}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #0b57c2;outline-offset:1px}
+button:disabled{opacity:.45;cursor:default}
+.app{min-height:900px}
+aside{max-height:none}.songs{overflow:auto;max-height:240px}
+@media(min-width:900px){aside{max-height:100%;min-height:0}.songs{max-height:none;min-height:0}.app{min-height:0;height:100vh}.scroll{overflow:auto;min-height:0}}
+@media(pointer:coarse){button,select,input{min-height:44px}}
+</style>
+</helmet>
+<div class="app" style="box-sizing: border-box; padding: 4px; background: #8c8c8c; color: #111111; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.35; display: flex; flex-direction: column; gap: 4px">
+
+<header style="background: #d4d4d4; border-radius: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 10px">
+<h1 style="margin: 0; font-size: 13px; font-weight: 700">Session builder</h1>
+<nav aria-label="Views" style="display: flex">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.go }}" aria-pressed="{{ t.on }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ t.bg }}">{{ t.label }}</button></sc-for>
+</nav>
+<sc-if value="{{ isSong }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
+<div style="display: flex; align-items: center; gap: 6px">Tempo<span style="min-width: 38px; box-sizing: border-box; height: 28px; padding: 0 8px; display: flex; align-items: center; justify-content: center; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-weight: 600">{{ bpmText }}</span></div>
+<div style="display: flex; align-items: center; gap: 6px">Time<span style="min-width: 38px; box-sizing: border-box; height: 28px; padding: 0 8px; display: flex; align-items: center; justify-content: center; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-weight: 600">{{ sigText }}</span></div>
+<label style="display: flex; align-items: center; gap: 6px">Play in<select id="key" value="{{ key }}" onChange="{{ setKey }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ keys }}" as="k" hint-placeholder-count="5"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
+<label style="display: flex; align-items: center; gap: 6px">Click<select id="click" value="{{ click }}" onChange="{{ setClick }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><option value="pack">From the pack</option><option value="make">Make new</option><option value="none">None</option></select></label>
+<label style="display: flex; align-items: center; gap: 6px">At the end<select id="after" value="{{ after }}" onChange="{{ setAfter }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><option value="STOP">Stop</option><option value="SONG END">Continue</option></select></label>
+</div></sc-if>
+<sc-if value="{{ canBuild }}" hint-placeholder-val="{{ true }}"><div style="margin-left: auto; display: flex; gap: 6px"><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><button onClick="{{ save }}" disabled="{{ noSave }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Save</button></sc-if><sc-if value="{{ build.done }}" hint-placeholder-val="{{ false }}"><button onClick="{{ reset }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Build again</button></sc-if>
+<button onClick="{{ build.act }}" disabled="{{ build.running }}" style="min-height: 28px; padding: 0 16px; border: 1px solid #6e4a14; border-radius: 2px; background: #ffad56; color: #111111; font-size: 13px; font-weight: 700">{{ build.label }}</button></div></sc-if>
+</header>
+
+<sc-if value="{{ isSong }}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; gap: 4px">
+<aside style="background: #d4d4d4; border-radius: 3px; flex: 1 1 180px; box-sizing: border-box; padding: 8px 0; display: flex; flex-direction: column">
+<h2 style="margin: 0; padding: 0 10px 6px; font-size: 13px; font-weight: 700">Songs</h2>
+<div style="padding: 0 10px 8px; display: flex; flex-direction: column; gap: 4px"><button onClick="{{ openSong }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open song folder…</button><button onClick="{{ openMaster }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open master folder…</button><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><button onClick="{{ refresh }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Refresh</button></sc-if><sc-if value="{{ extraFolders }}" hint-placeholder-val="{{ false }}"><button onClick="{{ forget }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Close added folders</button></sc-if></div>
+<div role="status" style="padding: 0 10px; color: #2e2e2e; overflow-wrap: anywhere">{{ folderNote }}</div>
+<sc-if value="{{ manySongs }}" hint-placeholder-val="{{ false }}"><div style="padding: 6px 10px 0"><input id="find" type="search" aria-label="Find a song" placeholder="Find a song" value="{{ find }}" onChange="{{ setFind }}" style="width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></div></sc-if>
+<div class="songs" style="margin-top: 8px"><sc-for list="{{ songList }}" as="g" hint-placeholder-count="1"><button onClick="{{ g.go }}" aria-pressed="{{ g.on }}" style="display: block; width: 100%; padding: 5px 10px; border: 0; background: {{ g.bg }}; text-align: left; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere"><span style="display: block; font-weight: 600">{{ g.title }}</span><span style="display: block; color: #2e2e2e">{{ g.info }}</span></button></sc-for><sc-if value="{{ noMatch }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 5px 10px">No song matches that.</p></sc-if></div>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; min-height: 0; max-height: 100%; display: flex; flex-direction: column; gap: 4px">
+<section aria-label="Preview" style="flex: none; background: #d4d4d4; border-radius: 3px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px">
+<button onClick="{{ playStop }}" style="min-width: 84px; min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: {{ playBg }}; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 7px"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="{{ playIcon }}" fill="#111111"></path></svg>{{ playLabel }}</button>
+<button onClick="{{ playInto }}" disabled="{{ noInto }}" title="Starts two bars before the selected section" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ intoLabel }}</button>
+<span style="font-weight: 600; font-variant-numeric: tabular-nums"><span id="clock">0:00</span> / {{ playLength }}</span>
+<label style="display: flex; align-items: center; gap: 6px">Volume<input id="volume" type="range" min="0" max="1" step="0.01" value="{{ volume }}" onChange="{{ setVolume }}" style="width: 100px; accent-color: #0b57c2"></label>
+<span role="status" style="flex: 1 1 220px; color: #2e2e2e">{{ playNote }}</span>
+</section>
+<section aria-label="Arrangement" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 auto; overflow-x: auto">
+<div style="min-width: {{ zoomW }}; position: relative">
+<div aria-hidden="true" style="position: absolute; top: 24px; bottom: 0; left: 0; right: 182px">
+<div style="position: absolute; top: 0; bottom: 0; left: {{ sel.left }}; width: {{ sel.width }}; background: #b4d3e6"></div>
+<sc-for list="{{ grid }}" as="g" hint-placeholder-count="18"><div style="position: absolute; top: 0; bottom: 0; left: {{ g.left }}; width: 1px; background: #bcbcbc"></div></sc-for>
+</div>
+<div style="position: relative; display: flex; height: 24px; background: #c4c4c4">
+<div onClick="{{ seekTo }}" style="flex: 1; position: relative; overflow: hidden; cursor: pointer"><sc-for list="{{ grid }}" as="g" hint-placeholder-count="18"><span style="position: absolute; top: 3px; left: {{ g.left }}; padding-left: 3px; border-left: 1px solid #6e6e6e">{{ g.bar }}</span></sc-for></div>
+<div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 4px 0 8px; display: flex; align-items: center; justify-content: space-between; background: #c4c4c4">Zoom<span style="display: flex; gap: 2px"><button onClick="{{ zoomOut }}" aria-label="Zoom out" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">−</button><button onClick="{{ zoomIn }}" aria-label="Zoom in" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">+</button></span></div>
+</div>
+<div style="position: relative; display: flex; height: 30px; border-bottom: 1px solid #a2a2a2">
+<div id="strip" onPointerDown="{{ grab }}" style="flex: 1; min-width: 0; display: flex; position: relative; touch-action: pan-y; user-select: none"><sc-for list="{{ sections }}" as="s" hint-placeholder-count="25"><button onClick="{{ s.pick }}" aria-label="{{ s.aria }}" aria-pressed="{{ s.on }}" style="flex: {{ s.bars }} 1 0; min-width: 0; height: 30px; padding: 0 0 0 3px; border: 0; border-left: 1px solid #d4d4d4; border-radius: 0; text-align: left; white-space: nowrap; overflow: hidden; font-size: 13px; font-weight: 600; cursor: {{ s.cursor }}; opacity: {{ s.fade }}; background: {{ s.bg }}; color: {{ s.fg }}">{{ s.short }}</button></sc-for><sc-if value="{{ dragging }}" hint-placeholder-val="{{ false }}"><div style="position: absolute; top: 0; height: 30px; width: 4px; margin-left: -2px; left: {{ dropLeft }}; background: #ffad56; border: 1px solid #111111; box-sizing: border-box; pointer-events: none"></div></sc-if></div>
+<div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #af3333; color: #ffffff; font-weight: 600">SECTIONS</div>
+</div>
+<div style="position: relative; display: flex; height: 44px; border-bottom: 1px solid #a2a2a2">
+<svg role="img" aria-label="Tempo, following the section order" viewBox="{{ tempoBox }}" preserveAspectRatio="none" style="flex: 1; min-width: 0; height: 44px"><path d="{{ tempoPath }}" fill="none" stroke="#c41414" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg>
+<div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; flex-direction: column; justify-content: center; background: #c4c4c4"><strong style="font-weight: 600">Tempo</strong><span>{{ ledBy }}</span></div>
+</div>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="22"><div style="position: relative; display: flex; height: {{ r.h }}; border-bottom: 1px solid #a2a2a2">
+<div style="flex: 1; min-width: 0"><sc-if value="{{ r.stem }}" hint-placeholder-val="{{ true }}"><div style="position: relative; height: 100%"><sc-for list="{{ r.clips }}" as="c" hint-placeholder-count="1"><div style="position: absolute; top: 0; bottom: 0; left: {{ c.left }}; width: {{ c.width }}; box-sizing: border-box; border-left: 1px solid #111111; background: {{ r.color }}; overflow: hidden"><div style="position: absolute; left: 0; right: 0; bottom: 0; height: 17px; background: rgba(255,255,255,0.45)"></div><span style="position: absolute; top: 0; left: 4px; line-height: 17px; font-weight: 500; white-space: nowrap">{{ r.clip }}</span><svg aria-hidden="true" viewBox="{{ c.box }}" preserveAspectRatio="none" style="position: absolute; left: 0; bottom: 0; width: 100%; height: 17px"><path d="{{ r.wave }}" fill="#111111" fill-opacity="0.75"></path><path d="{{ c.shade }}" fill="#555555" fill-opacity="0.6"></path><path d="{{ c.line }}" fill="none" stroke="#111111" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div></sc-for></div></sc-if>
+<sc-if value="{{ r.group }}" hint-placeholder-val="{{ false }}"><div style="height: 100%; background: {{ r.color }}; opacity: 0.55"></div></sc-if></div>
+<div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; min-width: 0; box-shadow: 0 1px 0 #a2a2a2; background: {{ r.color }}"><sc-if value="{{ r.group }}" hint-placeholder-val="{{ false }}"><div style="height: 100%; padding-right: 4px; display: flex; align-items: center"><button onClick="{{ r.fold }}" aria-expanded="{{ r.open }}" style="flex: 1; min-width: 0; height: 100%; min-height: 0; padding: 0 8px; border: 0; background: transparent; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; text-align: left"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" style="transform: {{ r.turn }}"><path d="M1 2h8L5 9z" fill="#111111"></path></svg>{{ r.name }}</button><button onClick="{{ r.mute }}" aria-pressed="{{ r.muted }}" aria-label="{{ r.muteAria }}" title="Mute" style="flex: none; width: 23px; height: 20px; min-height: 0; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.muteBg }}; color: #111111">M</button><button onClick="{{ r.solo }}" aria-pressed="{{ r.soloed }}" aria-label="{{ r.soloAria }}" title="Solo" style="flex: none; width: 23px; height: 20px; min-height: 0; margin-left: 2px; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.soloBg }}; color: {{ r.soloInk }}">S</button></div></sc-if>
+<sc-if value="{{ r.stem }}" hint-placeholder-val="{{ true }}"><div style="height: 100%; box-sizing: border-box; padding: 0 4px 0 {{ r.indent }}; display: flex; align-items: center; white-space: nowrap"><sc-if value="{{ r.fixed }}" hint-placeholder-val="{{ false }}"><span title="{{ r.name }}" style="flex: 1; min-width: 0; margin-right: 4px; overflow: hidden; text-overflow: ellipsis">{{ r.name }}</span></sc-if><sc-if value="{{ r.loose }}" hint-placeholder-val="{{ true }}"><button onClick="{{ r.choose }}" onKeyDown="{{ r.keys }}" aria-pressed="{{ r.chosen }}" title="{{ r.name }}" style="flex: 1; min-width: 0; height: 24px; min-height: 0; margin: 0 2px 0 -8px; padding: 0 3px; border: 1px solid {{ r.edge }}; border-radius: 2px; background: {{ r.chosenBg }}; font-size: 13px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ r.name }}</button></sc-if><sc-if value="{{ r.mixes }}" hint-placeholder-val="{{ true }}"><span style="display: flex; flex: none"><button onClick="{{ r.mute }}" aria-pressed="{{ r.muted }}" aria-label="{{ r.muteAria }}" title="Mute" style="flex: none; width: 23px; height: 20px; min-height: 0; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.muteBg }}; color: #111111">M</button><button onClick="{{ r.solo }}" aria-pressed="{{ r.soloed }}" aria-label="{{ r.soloAria }}" title="Solo" style="flex: none; width: 23px; height: 20px; min-height: 0; margin-left: 2px; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.soloBg }}; color: {{ r.soloInk }}">S</button></span></sc-if></div></sc-if></div>
+</div></sc-for>
+<div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: 0; right: 182px; z-index: 1; pointer-events: none; overflow: hidden"><div id="playhead" style="position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #111111"></div></div>
+</div>
+</section>
+
+<sc-if value="{{ anyOut }}" hint-placeholder-val="{{ false }}"><section aria-label="Removed tracks" style="flex: none; background: #d4d4d4; border-radius: 3px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px"><span style="font-weight: 600; margin-right: 4px">Removed tracks</span><sc-for list="{{ outs }}" as="o" hint-placeholder-count="1"><button onClick="{{ o.back }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Bring back {{ o.name }}</button></sc-for></section></sc-if>
+<sc-if value="{{ trackOn }}" hint-placeholder-val="{{ false }}"><section aria-label="Selected track" aria-live="polite" style="flex: none; background: #d4d4d4; border-radius: 3px; display: flex; flex-wrap: wrap; align-items: stretch; overflow: hidden">
+<div style="flex: 0 1 200px; box-sizing: border-box; padding: 10px; background: {{ track.color }}"><div style="font-size: 17px; font-weight: 700">{{ track.name }}</div>{{ track.group }}</div>
+<div style="flex: 1 1 260px; box-sizing: border-box; padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><span style="flex: 1 1 200px; overflow-wrap: anywhere">{{ track.says }}</span><div style="display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ track.remove }}" disabled="{{ track.only }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove track</button><button onClick="{{ undo }}" disabled="{{ noUndo }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Undo</button></div></div>
+</section></sc-if>
+<sc-if value="{{ sectionOn }}" hint-placeholder-val="{{ true }}"><section aria-label="Selected section" aria-live="polite" style="flex: none; background: #d4d4d4; border-radius: 3px; display: flex; flex-wrap: wrap; align-items: stretch; overflow: hidden">
+<div style="flex: 0 1 200px; box-sizing: border-box; padding: 10px; background: #af3333; color: #ffffff"><div style="font-size: 17px; font-weight: 700">{{ sel.name }}</div>{{ sel.gets }}</div>
+<sc-for list="{{ facts }}" as="f" hint-placeholder-count="4"><div style="flex: 1 1 110px; padding: 10px; border-left: 1px solid #a2a2a2"><div style="color: #3d3d3d">{{ f.k }}</div><div style="font-size: 15px; font-weight: 600">{{ f.v }}</div></div></sc-for>
+<div style="flex: 1 1 100%; box-sizing: border-box; padding: 8px 10px; border-top: 1px solid #a2a2a2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
+<sc-if value="{{ movable }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
+<label style="display: flex; align-items: center; gap: 6px">Fade in<select id="fadein" value="{{ fadeIn }}" onChange="{{ setFadeIn }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ fadeIns }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
+<label style="display: flex; align-items: center; gap: 6px">Fade out<select id="fadeout" value="{{ fadeOut }}" onChange="{{ setFadeOut }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ fadeOuts }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ earlier }}" disabled="{{ noEarlier }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move earlier</button><button onClick="{{ later }}" disabled="{{ noLater }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move later</button><button onClick="{{ copy }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Duplicate</button><button onClick="{{ drop }}" disabled="{{ only }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove</button></div>
+</div></sc-if>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ undo }}" disabled="{{ noUndo }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Undo</button><button onClick="{{ original }}" disabled="{{ isOriginal }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Original order</button><button onClick="{{ toggleText }}" aria-expanded="{{ showText }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ textLabel }}</button></div>
+</div>
+<sc-if value="{{ showText }}" hint-placeholder-val="{{ false }}"><div style="flex: 1 1 100%; box-sizing: border-box; padding: 0 10px 10px"><label for="order" style="display: block; padding-bottom: 4px">{{ orderHelp }}</label><textarea id="order" readonly rows="7" value="{{ orderText }}" onFocus="{{ selectAll }}" style="display: block; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; color: #111111; font: 13px/1.4 Menlo, Consolas, monospace; resize: vertical"></textarea></div></sc-if>
+</section>
+</sc-if></main>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSet }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; gap: 4px">
+<aside style="background: #d4d4d4; border-radius: 3px; flex: 1 1 210px; box-sizing: border-box; padding: 8px 0; display: flex; flex-direction: column">
+<h2 style="margin: 0; padding: 0 10px 6px; font-size: 13px; font-weight: 700">Setlist</h2>
+<sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><div style="padding: 0 10px 6px"><input id="setname" type="text" aria-label="Setlist name" placeholder="Setlist name" value="{{ setTitle }}" onChange="{{ setSetTitle }}" style="width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></div></sc-if>
+<div style="padding: 0 10px 8px; display: flex; flex-direction: column; gap: 4px"><select id="addsong" aria-label="Add a song" value="" onChange="{{ addSong }}" style="width: 100%; height: 30px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><option value="">Add a song…</option><sc-for list="{{ addable }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select><sc-if value="{{ demo }}" hint-placeholder-val="{{ true }}"><button onClick="{{ togglePlan }}" aria-expanded="{{ planOpen }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Import from Planning Center</button></sc-if><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><select id="openset" aria-label="Open a setlist" value="" onChange="{{ openSet }}" style="width: 100%; height: 30px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><option value="">Open a setlist…</option><sc-for list="{{ savedSets }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.v }}</option></sc-for></select><button onClick="{{ newSet }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">New setlist</button></sc-if></div>
+<sc-if value="{{ planOpen }}" hint-placeholder-val="{{ false }}"><p style="margin: 0 10px 8px; padding: 8px; background: #a9cfe8">Your upcoming service plans will be listed here. Pick one to fill in the songs, order and keys.</p></sc-if>
+<ol class="songs" style="margin: 0; padding: 0; list-style: none"><sc-for list="{{ setlist }}" as="s" hint-placeholder-count="3"><li style="display: flex; align-items: center; gap: 2px; padding-right: 6px; background: {{ s.bg }}">
+<button onClick="{{ s.pick }}" aria-pressed="{{ s.on }}" style="flex: 1; min-width: 0; padding: 6px 4px 6px 10px; border: 0; background: transparent; text-align: left; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere"><span style="display: block; font-weight: 600">{{ s.n }}. {{ s.title }}</span><span style="display: block; color: #2e2e2e">{{ s.info }}</span></button>
+<button onClick="{{ s.up }}" disabled="{{ s.first }}" aria-label="{{ s.upAria }}" style="width: 28px; min-height: 28px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M1 8h8L5 1z" fill="#111111"></path></svg></button><button onClick="{{ s.down }}" disabled="{{ s.last }}" aria-label="{{ s.downAria }}" style="width: 28px; min-height: 28px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M1 2h8L5 9z" fill="#111111"></path></svg></button>
+</li></sc-for></ol>
+</aside>
+<main style="flex: 999 1 560px; min-width: 0; min-height: 0; max-height: 100%; display: flex; flex-direction: column; gap: 4px">
+<section aria-label="Preview" style="flex: none; background: #d4d4d4; border-radius: 3px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px">
+<button onClick="{{ playStop }}" style="min-width: 84px; min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: {{ playBg }}; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 7px"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="{{ playIcon }}" fill="#111111"></path></svg>{{ playLabel }}</button>
+<button onClick="{{ playJoin }}" disabled="{{ noJoin }}" title="Starts four bars before the selected song hands over" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ joinLabel }}</button>
+<span style="font-weight: 600; font-variant-numeric: tabular-nums"><span id="clock">0:00</span> / {{ setLength }}</span>
+<label style="display: flex; align-items: center; gap: 6px">Volume<input id="volume" type="range" min="0" max="1" step="0.01" value="{{ volume }}" onChange="{{ setVolume }}" style="width: 100px; accent-color: #0b57c2"></label>
+<span role="status" style="flex: 1 1 220px; color: #2e2e2e">{{ playNote }}</span>
+</section>
+<section aria-label="Whole setlist" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 auto; overflow-x: auto">
+<div style="min-width: {{ setW }}; position: relative">
+<div aria-hidden="true" style="position: absolute; top: 24px; bottom: 0; left: 0; right: 182px"><sc-for list="{{ overlaps }}" as="g" hint-placeholder-count="1"><div style="position: absolute; top: 0; bottom: 0; left: {{ g.left }}; width: {{ g.width }}; background: #a9cfe8"></div></sc-for></div>
+<div style="position: relative; display: flex; height: 24px; background: #c4c4c4"><div style="flex: 1; position: relative; overflow: hidden"><sc-for list="{{ setSongs }}" as="g" hint-placeholder-count="3"><span style="position: absolute; top: 3px; left: {{ g.left }}; padding-left: 3px; border-left: 1px solid #6e6e6e">{{ g.time }}</span></sc-for></div>
+<div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; padding-right: 4px; justify-content: space-between; background: #c4c4c4">Zoom<span style="display: flex; gap: 2px"><button onClick="{{ zoomOut }}" aria-label="Zoom out" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">−</button><button onClick="{{ zoomIn }}" aria-label="Zoom in" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">+</button></span></div></div>
+<div style="position: relative; display: flex; height: 46px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ setSongs }}" as="g" hint-placeholder-count="3"><button onClick="{{ g.pick }}" aria-pressed="{{ g.on }}" style="position: absolute; top: 0; height: 46px; min-height: 0; left: {{ g.left }}; width: {{ g.width }}; box-sizing: border-box; padding: 0 6px; border: 0; border-left: 1px solid #111111; border-radius: 0; background: {{ g.bg }}; color: #111111; text-align: left; font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden"><strong style="display: block">{{ g.title }}</strong>{{ g.info }}</button></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #c4c4c4; font-weight: 600">Songs</div></div>
+<div style="position: relative; display: flex; height: 40px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ joins }}" as="g" hint-placeholder-count="3"><select id="{{ g.id }}" aria-label="{{ g.aria }}" value="{{ g.after }}" onChange="{{ g.set }}" style="position: absolute; top: 6px; height: 28px; min-height: 0!important; width: 108px; left: {{ g.left }}; padding: 0 4px; border: 1px solid #6e6e6e; border-radius: 2px; font-size: 13px; font-weight: 600; background: {{ g.bg }}"><option value="stop">Stop</option><option value="continue">Next song</option><option value="crossover" disabled="{{ g.last }}">Crossover</option></select></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #c4c4c4; font-weight: 600">Between songs</div></div>
+<div style="position: relative; display: flex; height: 30px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ setSecs }}" as="g" hint-placeholder-count="20"><button onClick="{{ g.pick }}" aria-label="{{ g.aria }}" title="{{ g.name }}" style="position: absolute; top: 0; height: 30px; min-height: 0!important; left: {{ g.left }}; width: {{ g.width }}; box-sizing: border-box; padding: 0 0 0 3px; border: 0; border-left: 1px solid #d4d4d4; border-radius: 0; background: {{ g.bg }}; color: {{ g.fg }}; text-align: left; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden">{{ g.short }}</button></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #af3333; color: #ffffff; font-weight: 600">SECTIONS</div></div>
+<div style="position: relative; display: flex; height: 44px; border-bottom: 1px solid #a2a2a2"><svg role="img" aria-label="Tempo across the whole setlist" viewBox="{{ setBox }}" preserveAspectRatio="none" style="flex: 1; min-width: 0; height: 44px"><path d="{{ setTempo }}" fill="none" stroke="#c41414" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; flex-direction: column; align-items: flex-start; justify-content: center; background: #c4c4c4"><strong style="font-weight: 600">Tempo</strong><span>{{ setRange }}</span></div></div>
+<sc-for list="{{ lanes }}" as="r" hint-placeholder-count="8"><div style="position: relative; display: flex; height: 34px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ r.clips }}" as="c" hint-placeholder-count="3"><div style="position: absolute; top: 0; bottom: 0; left: {{ c.left }}; width: {{ c.width }}; box-sizing: border-box; border-left: 1px solid #111111; background: {{ r.color }}; overflow: hidden"><div style="position: absolute; left: 0; right: 0; bottom: 0; height: 17px; background: rgba(255,255,255,0.45)"></div><span style="position: absolute; top: 0; left: 4px; line-height: 17px; font-weight: 500; white-space: nowrap">{{ c.name }}</span><svg aria-hidden="true" viewBox="{{ c.box }}" preserveAspectRatio="none" style="position: absolute; left: 0; bottom: 0; width: 100%; height: 17px"><path d="{{ c.wave }}" fill="#111111" fill-opacity="0.75"></path><path d="{{ c.shade }}" fill="#555555" fill-opacity="0.6"></path><path d="{{ c.line }}" fill="none" stroke="#111111" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: {{ r.color }}; font-weight: 600"><span style="flex: 1; min-width: 0">{{ r.name }}</span><sc-if value="{{ r.mixes }}" hint-placeholder-val="{{ true }}"><span style="display: flex; flex: none"><button onClick="{{ r.mute }}" aria-pressed="{{ r.muted }}" aria-label="{{ r.muteAria }}" title="Mute" style="flex: none; width: 23px; height: 20px; min-height: 0; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.muteBg }}; color: #111111">M</button><button onClick="{{ r.solo }}" aria-pressed="{{ r.soloed }}" aria-label="{{ r.soloAria }}" title="Solo" style="flex: none; width: 23px; height: 20px; min-height: 0; margin-left: 2px; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.soloBg }}; color: {{ r.soloInk }}">S</button></span></sc-if></div></div></sc-for>
+<div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: 0; right: 182px; z-index: 1; pointer-events: none; overflow: hidden"><div id="playhead" style="position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #111111"></div></div>
+</div>
+</section>
+<section aria-label="Selected song" style="flex: none; background: #d4d4d4; border-radius: 3px; overflow: hidden">
+<div style="display: flex; flex-wrap: wrap; align-items: stretch"><div style="flex: 0 1 200px; box-sizing: border-box; padding: 10px; background: #ffad56"><div style="font-size: 17px; font-weight: 700">{{ me.title }}</div>{{ me.info }}</div>
+<div style="flex: 1 1 340px; box-sizing: border-box; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
+<label style="display: flex; align-items: center; gap: 6px">Start at<select id="startat" value="{{ me.start }}" onChange="{{ me.setStart }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px; max-width: 190px"><sc-for list="{{ me.starts }}" as="k" hint-placeholder-count="4"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
+<div role="group" aria-label="After this song" style="display: flex; align-items: center">After it<span style="width: 6px"></span><sc-for list="{{ me.choices }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ k.off }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ k.bg }}">{{ k.label }}</button></sc-for></div>
+<sc-if value="{{ me.crosses }}" hint-placeholder-val="{{ false }}"><label style="display: flex; align-items: center; gap: 6px">Crossover length<select id="length" value="{{ me.length }}" onChange="{{ me.setLength }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px; max-width: 190px"><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option></select></label></sc-if>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ me.open }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open song</button><button onClick="{{ me.remove }}" disabled="{{ me.alone }}" aria-label="{{ me.removeAria }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove</button><button onClick="{{ toggleText }}" aria-expanded="{{ showText }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Setlist text</button></div>
+</div></div>
+<p style="margin: 0; padding: 8px 10px; border-top: 1px solid #a2a2a2">{{ me.says }}</p>
+<sc-if value="{{ showText }}" hint-placeholder-val="{{ false }}"><div style="padding: 0 10px 10px"><label for="settext" style="display: block; padding-bottom: 4px">{{ setNote }}</label><textarea id="settext" readonly rows="4" value="{{ setText }}" onFocus="{{ selectAll }}" style="display: block; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; color: #111111; font: 13px/1.4 Menlo, Consolas, monospace; resize: vertical"></textarea></div></sc-if>
+</section>
+</main>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
+<main class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1">
+<div style="padding: 8px 10px; background: #c4c4c4"><h2 style="margin: 0; font-size: 15px">Where your sets are saved</h2>Each build is a new Ableton project with its own copy of the audio. Earlier builds are never replaced.</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px; border-bottom: 1px solid #a2a2a2"><label for="songplace" style="flex: 0 0 100px; font-weight: 600">Song builds</label><select id="songplace" value="{{ songPlace }}" onChange="{{ setSongPlace }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><option value="own">In the song’s own folder, under Edits</option><option value="one">All in one folder</option></select>
+<sc-if value="{{ oneFolder }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><span style="overflow-wrap: anywhere">{{ songPath }}</span><button onClick="{{ pickSongs }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Change folder…</button><button onClick="{{ usualSongs }}" disabled="{{ songsUsual }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Use the usual folder</button></div></sc-if></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px; border-bottom: 1px solid #a2a2a2"><span style="flex: 0 0 100px; font-weight: 600">Setlist builds</span><span style="overflow-wrap: anywhere">{{ setPath }}</span><button onClick="{{ pickSets }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Change folder…</button><button onClick="{{ usualSets }}" disabled="{{ setsUsual }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Use the usual folder</button></div>
+</main>
+</sc-if>
+
+<sc-if value="{{ isTemplate }}" hint-placeholder-val="{{ false }}">
+<main class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1">
+<div style="padding: 8px 10px; background: #c4c4c4"><h2 style="margin: 0; font-size: 15px">template.als</h2>{{ tplVersion }}</div>
+<sc-for list="{{ checks }}" as="c" hint-placeholder-count="4"><div style="display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 10px; border-bottom: 1px solid #a2a2a2"><strong style="flex: 0 0 60px; color: {{ c.ink }}">{{ c.state }}</strong><span style="flex: 1 1 260px">{{ c.text }}</span></div></sc-for>
+<sc-if value="{{ anyGroups }}" hint-placeholder-val="{{ true }}"><h2 style="margin: 0; padding: 18px 10px 8px; font-size: 13px">Groups your stems go into</h2></sc-if>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="9"><div style="display: flex; align-items: center; height: 30px; border-top: 1px solid #a2a2a2"><strong style="flex: 0 0 130px; height: 100%; box-sizing: border-box; padding: 0 10px; display: flex; align-items: center; background: {{ g.bg }}">{{ g.name }}</strong><div style="flex: 1; min-width: 0; padding: 0 10px"><div style="width: {{ g.w }}; height: 12px; background: {{ g.bg }}"></div></div><span style="flex: 0 0 74px">{{ g.n }} tracks</span></div></sc-for>
+</main>
+</sc-if>
+
+<footer style="background: #d4d4d4; border-radius: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 6px 10px">
+<div aria-live="polite" style="flex: 1 1 260px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px"><strong style="font-weight: 600">{{ build.title }}</strong><sc-if value="{{ build.bar }}" hint-placeholder-val="{{ false }}"><div style="width: 160px; height: 8px; background: #a2a2a2"><div style="height: 8px; width: {{ build.pct }}; background: #ffad56"></div></div></sc-if><span>{{ build.note }}</span></div>
+<sc-if value="{{ demo }}" hint-placeholder-val="{{ true }}"><span>Ableton Live 12.4 ready</span><span>{{ ableText }}</span><span style="color: #3d3d3d">Design preview, waveforms are drawn</span></sc-if>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+const WAY = [['Count-off',2],['Intro',4],['Intro',4],['Verse 1',8],['Verse 1',8],['Chorus',8],['Verse 2',8],['Verse 3',8],['Chorus',8],['Chorus',8],['Refrain',4],['Refrain',4],['Chorus',8],['Bridge',4],['Bridge',4],['Bridge',4],['Bridge',4],['Chorus',8],['Refrain',4],['Refrain',4],['Chorus',8],['Instrumental',8],['Refrain',4],['Refrain',4],['Ending',3]];
+const WAY_TEMPO = [[0,68],[456,66],[466,64],[468,65],[470,69],[473,68],[528,66],[531,65],[536,68],[538,66],[542,64],[543,55],[544.5,73],[546,62],[552,68]];
+// Drawn, not read from the audio: a steady shape that differs for each stem.
+const wave = (name, width) => {
+  let seed = [...name].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7), up = 'M0 8', down = '';
+  for (let x = 0; x <= width; x += 1.5) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const h = 0.6 + (seed / 4294967296) * 4.4 * (0.75 + 0.45 * Math.sin(x / 34 + name.length));
+    up += 'L' + x + ' ' + (8 - h).toFixed(1); down = 'L' + x + ' ' + (8 + h).toFixed(1) + down;
+  }
+  return up + down + 'Z';
+};
+const WAVES = {};
+// ---- inside the Mac app the page talks to session_app.py. Anywhere else it's the design preview.
+const APP = window.SESSION_APP || null;
+const api = async (what, body) => {
+  let r, got;
+  try { r = await fetch('/api/' + what, { method: body ? 'POST' : 'GET', headers: { 'X-App': APP }, body: body && JSON.stringify(body) }); got = await r.json(); } catch (e) { throw Error('Session Builder has stopped. Close this window and open it again.'); }
+  if (!r.ok) throw Error(got.error || 'Something went wrong.');
+  return got;
+};
+// A file in a song folder, read through the app a piece at a time.
+class DiskFile {
+  constructor(root, rel, size) { this.root = root; this.path = root + '/' + rel; this.size = size; this.name = rel.split('/').pop(); this.webkitRelativePath = root.split('/').pop() + '/' + rel; }
+  async read(range) {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(this.path), { headers: { 'X-App': APP, ...(range ? { Range: range } : {}) } });
+    if (!r.ok) throw Error('I couldn’t read ' + this.name + '.');
+    return r.arrayBuffer();
+  }
+  slice(a, b) { const to = Math.min(b, this.size); return { arrayBuffer: async () => a >= to ? new ArrayBuffer(0) : this.read('bytes=' + a + '-' + (to - 1)) }; }
+  arrayBuffer() { return this.read(); }
+  async text() { return new TextDecoder().decode(await this.read()); }
+}
+const snap = (x) => JSON.stringify([x.arr, x.key, x.click, x.after, x.out]);
+// The song without the tracks that were removed from it.
+const without = (song, out) => !out.length ? song : { ...song, sound: song.sound && song.sound.filter((x) => x.role !== 'stem' || !out.includes(x.id)), tracks: song.tracks.map((t) => t[2] ? [t[0], t[1], t[2].filter((k) => !out.includes(k[2] || k[0]))] : t).filter((t) => !t[2] || t[2].length) };
+// A real waveform: `beat` turns a place in the drawing into a beat of the recording.
+const peakPath = (from, width, song, list, beat) => {
+  const bb = song.sig[0] * 4 / song.sig[1], first = song.sections[0][1] * bb, scale = song.scale || 1, zero = secondsAt(song.tempo, first), step = width > 400 ? 0.5 : 0.25;
+  let up = 'M' + from + ' 8', down = '';
+  for (let x = 0; x <= width; x += step) {
+    const b = beat(x), sec = b === null ? -1 : (song.lead || 0) + (b < first ? (b - first) * 60 / song.tempo[0][1] : secondsAt(song.tempo, b) - zero) / scale;
+    const h = 0.3 + 7.3 * Math.max(0, ...list.map((q) => (sec >= 0 && q.peaks[Math.floor(sec / q.long * q.peaks.length)]) || 0));
+    up += 'L' + (from + x) + ' ' + (8 - h).toFixed(1); down = 'L' + (from + x) + ' ' + (8 + h).toFixed(1) + down;
+  }
+  return up + down + 'Z';
+};
+const tickPath = (width, unit) => { let d = 'M0 8'; for (let x = 0; x < width; x += unit) d += 'M' + x + ' 3v10h0.12v-10z'; return d; };
+// ---- the song on screen. `use` swaps these when another song is picked.
+let SECTIONS, STARTS, TEMPO, TRACKS, BB, BEAT, COUNT;
+const fresh = (song) => song.sections.map((_, s) => ({ s, fi: 'auto', fo: 'auto' }));
+const use = (song) => {
+  SECTIONS = song.sections; TEMPO = song.tempo; TRACKS = song.tracks; BB = song.sig[0] * 4 / song.sig[1]; BEAT = 4 / song.sig[1]; COUNT = SECTIONS[0][1];
+  STARTS = SECTIONS.map((_, i) => SECTIONS.slice(0, i).reduce((a, x) => a + x[1], 0));
+};
+const tidy = (n) => String(+(+n).toFixed(2));
+const said = (v) => { v = +v; const bars = v / BB, beats = v / BEAT; return v && Number.isInteger(bars) ? bars + (bars === 1 ? ' bar' : ' bars') : tidy(beats) + (beats === 1 ? ' beat' : ' beats'); };
+
+// ---- stem names, read the way the builder reads them
+const ALIAS = { gtr: 'guitar', gtrs: 'guitar', guitars: 'guitar', ac: 'acoustic', aco: 'acoustic', acous: 'acoustic', elec: 'electric', el: 'electric', kit: 'drums', drum: 'drums', perc: 'percussion', keyboard: 'keys', synths: 'synth', pads: 'pad', loops: 'loop', vox: 'vocals', vocal: 'vocals', bgv: 'bgvs', bv: 'bgvs', bvs: 'bgvs', ag: 'acoustic guitar', eg: 'electric guitar' };
+const words = (name) => (name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').toLowerCase().match(/[a-z]+|\d+/g) || [])
+  .flatMap((w) => (/^\d/.test(w) ? String(+w) : Object.hasOwn(ALIAS, w) ? ALIAS[w] : w).split(' '));
+const stemNames = (files) => {
+  const stems = files.map((f) => f.name.replace(/\.[^.]+$/, '')), names = stems.map((n) => { const w = words(n.replace(/\(.*?\)/g, ' ')); return w.length ? w : words(n); });
+  let skip = 0;
+  if (names.length > 1) while (names.every((n) => n.length > skip + 1) && new Set(names.map((n) => n[skip])).size === 1) skip++;
+  return names.map((n, i) => {
+    let w = n.slice(skip);
+    if (w.length > 1 && /^\d/.test(w[0])) w = w.slice(1);
+    return w.length ? w.map((x) => x === 'bgvs' ? 'BGVS' : x[0].toUpperCase() + x.slice(1)).join(' ') : stems[i];
+  });
+};
+const GROUPS = [['DRUMS', '#ff3636', /drums|kick|snare|hat|tom|cymbal|overhead|percussion|shaker|tambourine|clap|loop/], ['BASS', '#cc9927', /bass/], ['AG', '#00bfaf', /acoustic/], ['EGS', '#5f8aea', /electric|guitar/], ['SYNTH/ARP', '#ffa529', /synth|pad|arp|strings/], ['KEYS', '#3dc300', /keys|piano|organ|rhodes/], ['CHOIR', '#fff034', /choir/], ['VOCALS', '#fff034', /vocals|bgvs|soprano|alto|tenor|baritone/], ['OTHER', '#b9b9b9', /./]];
+const isClick = (n) => words(n).some((w) => ['click', 'clicktrack', 'metronome'].includes(w)), isGuide = (n) => words(n).some((w) => ['guide', 'cue', 'cues'].includes(w));
+const groupOf = (n) => GROUPS.find((g) => g[2].test(words(n).join(' ')) || g[0] === 'OTHER')[0];
+const trackRows = (names) => {
+  const rows = [['Click Track', '#ffffff']], left = names.filter((n) => !isClick(n) && !isGuide(n));
+  if (names.some(isGuide)) rows.push(['Guide', '#ffffff']);
+  rows.push(['TEMPO', '#d98080']);
+  const found = new Map(GROUPS.map((g) => [g[0], []]));
+  left.forEach((n) => found.get(groupOf(n)).push([n]));
+  GROUPS.forEach(([name, color]) => found.get(name).length && rows.push([name, color, found.get(name)]));
+  return { rows, hasClick: names.some(isClick) };
+};
+const SAMPLE = { id: 'sample', sample: true, title: 'Way Maker', info: 'E, 68 BPM, 15 stems', bpm: 68, key: 'E', sig: [4, 4], sections: WAY, tempo: WAY_TEMPO, from: 'sample', hasClick: true,
+  tracks: [['Click Track', '#ffffff'], ['Guide', '#ffffff'], ['TEMPO', '#d98080'], ['DRUMS', '#ff3636', [['Drums (Live)'], ['Perc']]], ['BASS', '#cc9927', [['Bass']]], ['AG', '#00bfaf', [['AG 1', '#10a4ee']]], ['EGS', '#5f8aea', [['EG 1'], ['EG 2'], ['EG 3'], ['EG 4']]], ['KEYS', '#3dc300', [['Piano'], ['Keys 1']]], ['VOCALS', '#fff034', [['Soprano'], ['Tenor']]], ['CHOIR', '#fff034', [['Choir']]]] };
+
+// ---- folders
+const AUDIO = /\.(wav|aiff?|flac|mp3|m4a|ogg)$/i, INNER = /^(audio|stems?|wavs?|multitracks?|samples|imported|tracks|media)$/i;
+const findSongs = (files, master) => {
+  const root = { name: files[0].webkitRelativePath.split('/')[0], path: '', kids: new Map(), files: [], audio: 0 };
+  for (const f of files) {
+    const parts = f.webkitRelativePath.split('/').slice(1);
+    if (parts.some((q) => q[0] === '.') || parts.slice(0, -1).some((q) => /^(builds|backup|edits|setlist builds)$/i.test(q))) continue;
+    let at = root; const isAudio = AUDIO.test(f.name);
+    at.audio += isAudio;
+    for (const q of parts.slice(0, -1)) {
+      if (!at.kids.has(q)) at.kids.set(q, { name: q, path: at.path + '/' + q, kids: new Map(), files: [], audio: 0 });
+      at = at.kids.get(q); at.audio += isAudio;
+    }
+    at.files.push(f);
+  }
+  const all = (d) => [...d.files, ...[...d.kids.values()].flatMap(all)];
+  const song = (d) => {
+    const every = all(d), audio = every.filter((f) => AUDIO.test(f.name)).sort((a, b) => a.webkitRelativePath < b.webkitRelativePath ? -1 : 1);
+    const text = every.map((f) => f.webkitRelativePath).join(' ');
+    const bpms = new Set([...text.matchAll(/(\d{2,3}(?:\.\d+)?)\s*bpm/gi)].map((m) => +m[1])), keys = new Set([...text.matchAll(/-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm/g)].map((m) => m[1]));
+    const bpm = bpms.size === 1 ? [...bpms][0] : null, key = keys.size === 1 ? [...keys][0] : '';
+    return { id: root.name + d.path, place: d.path, title: d.name, files: every, audio, bpm, key, info: [key, bpm && tidy(bpm) + ' BPM', audio.length + (audio.length === 1 ? ' stem' : ' stems')].filter(Boolean).join(', ') };
+  };
+  const walk = (d) => {
+    if (!d.audio) return [];
+    const kids = [...d.kids.values()].filter((k) => k.audio), marked = d !== root && d.files.some((f) => f.name.toLowerCase() === 'song.txt' || /\.als$/i.test(f.name));
+    if (marked || d.files.some((f) => AUDIO.test(f.name)) || kids.every((k) => INNER.test(k.name) || (d !== root && k.name.toLowerCase().startsWith(d.name.toLowerCase())))) return [song(d)];
+    return kids.flatMap(walk);
+  };
+  const songs = !root.audio ? [] : master ? walk(root) : [song(root)];
+  return { name: root.name, songs: songs.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true })) };
+};
+// Both readers return sections as [name, beats, sig], and tempo changes in beats after the first section starts.
+const readText = (text) => {
+  const set = {}, sections = [], changes = [], order = []; let part = '', sig, now, at = 0; const tempo = [];
+  for (const raw of text.replace(/^\ufeff/, '').split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#(\s.*|$)/, '').trim(), low = line.toLowerCase(); let m;
+    if (!line) continue;
+    if (['sections:', 'tempo changes:', 'arrangement:'].includes(low)) part = low;
+    else if (!part) { const c = line.indexOf(':'); if (c > 0) set[low.slice(0, c).trim()] = line.slice(c + 1).trim(); }
+    else if (part === 'sections:') {
+      sig = sig || (set.time || '4/4').split('/').map(Number); now = now || sig;
+      if (!(m = line.match(/^(.+?)\s+(\d+)(?:\s*bars?)?((?:\s+(?:@[\d.]+|\d+\/\d+))*)$/i))) throw Error('I can’t read this line in song.txt: ' + line);
+      for (const x of m[3].trim().split(/\s+/)) if (x[0] === '@') tempo.push([at, +x.slice(1)]); else if (x) now = x.split('/').map(Number);
+      sections.push([m[1], m[2] * now[0] * 4 / now[1], now]); at += sections[sections.length - 1][1];
+    } else if (part === 'tempo changes:') { if ((m = line.match(/^(?:bar\s+)?(\d+)(?:\s+beat\s+([\d.]+))?\s+@([\d.]+)$/i))) changes.push(m); }
+    else order.push(line);
+  }
+  const bpm = +set.bpm || null;
+  if (!sections.length) return null;
+  const bars = []; at = 0;
+  for (const [, beats, g] of sections) { const one = g[0] * 4 / g[1]; for (let i = 0; i < Math.round(beats / one); i++) bars.push([at + i * one, g]); at += beats; }
+  for (const m of changes) { const b = bars[m[1] - 1]; if (b) tempo.push([b[0] + ((m[2] || 1) - 1) * 4 / b[1][1], +m[3]]); }
+  const arr = [];
+  for (let line of order) {
+    const x = { fi: 'auto', fo: 'auto' }, asked = []; let m;
+    while ((m = line.match(/\s+fade\s+(in|out)\s+([\d.]+)\s*(bars?|beats?)\s*$/i))) { asked.push(m); line = line.slice(0, m.index); }
+    m = line.match(/^(.+?)(?:\s+#(\d+))?$/);
+    const same = sections.map((q, i) => i).filter((i) => sections[i][0].toLowerCase() === m[1].toLowerCase()), i = same[(m[2] || 1) - 1];
+    if (i === undefined) throw Error('song.txt has no section for this Arrangement line: ' + line);
+    const g = sections[i][2];
+    for (const q of asked) x[q[1].toLowerCase() === 'in' ? 'fi' : 'fo'] = String(q[2] * (/^bar/i.test(q[3]) ? g[0] : 1) * 4 / g[1]);
+    arr.push({ s: i + 1, ...x });
+  }
+  return { bpm, key: set.key || '', playIn: set.transpose ? '' : set['play in'] || '', shift: +set.transpose || 0, out: (set['leave out'] || '').split(';').map((x) => x.trim().toLowerCase()).filter(Boolean), click: (set.click || 'make').toLowerCase(), after: set.after || 'stop', title: set.title, lead: set['stem lead-in'] || '', recorded: +set['original bpm'] || null, sig: sections[0][2], count: set['count-in'] ? +set['count-in'] : 1, sections, tempo, arr };
+};
+const readPack = async (file) => {
+  const xml = await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const doc = new DOMParser().parseFromString(xml, 'text/xml'), of = (el, tag) => [...el.getElementsByTagName(tag)], kid = (el, tag) => [...el.children].find((c) => c.tagName === tag);
+  const main = of(doc, 'MasterTrack')[0] || of(doc, 'MainTrack')[0], num = (el, tag) => +kid(el, tag).getAttribute('Value');
+  let marks = of(doc, 'Locator').map((l) => [num(l, 'Time'), kid(l, 'Name').getAttribute('Value').trim()]).sort((a, b) => a[0] - b[0]);
+  if (!main || marks.length < 3) return null;
+  const points = (param, tag) => {
+    for (const el of of(main, param)) {
+      let ev = of(el, tag); const target = kid(el, 'AutomationTarget');
+      for (const env of of(main, 'AutomationEnvelope')) { const ref = of(env, 'PointeeId')[0]; if (target && ref && ref.getAttribute('Value') === target.getAttribute('Id')) ev = of(env, tag); }
+      if (ev.length) return ev.map((e) => [Math.max(0, +e.getAttribute('Time')), +e.getAttribute('Value')]);
+    }
+    return [];
+  };
+  const tempo = points('Tempo', 'FloatEvent'); let sigs = points('TimeSignature', 'EnumEvent').map(([t, v]) => [t, [v % 99 + 1, 2 ** Math.floor(v / 99)]]);
+  if (!sigs.length) sigs = [[0, [4, 4]]];
+  if (!tempo.length) return null;
+  if (/count|click/i.test(marks[0][1])) marks = marks.slice(1);
+  const lead = marks[0][0], last = marks[marks.length - 1], end = last[0], at = (list, t) => (list.filter((x) => x[0] <= t).pop() || list[0])[1];
+  if (last[1] && !/^(end|stop|song end)$/i.test(last[1])) return null;
+  const cuts = [...new Set([...marks.slice(0, -1).map((m) => m[0]), ...sigs.map((x) => x[0]).filter((t) => t > lead && t < end)])].sort((a, b) => a - b).concat(end);
+  const sig = at(sigs, lead), sections = cuts.slice(0, -1).map((t, i) => [at(marks, t) || 'Section', cuts[i + 1] - t, at(sigs, t)]);
+  return { bpm: at(tempo, lead), key: '', playIn: '', click: 'pack', after: 'stop', lead: secondsAt([[0, tempo[0][1]], ...tempo.filter(([t]) => t > 0)], lead) + ' s', sig, count: Math.max(1, Math.ceil(lead / (sig[0] * 4 / sig[1]))), sections, tempo: tempo.filter(([t]) => t > lead && t < end).map(([t, v]) => [t - lead, v]), arr: [] };
+};
+const GUESS = [['Intro', 4], ['Verse 1', 8], ['Chorus 1', 8], ['Verse 2', 8], ['Chorus 2', 8], ['Outro', 4]];
+const loadSong = async (song) => {
+  const text = song.files.find((f) => f.name.toLowerCase() === 'song.txt'); let got = null, from = 'song.txt', problem = '';
+  if (APP && !text) { const x = await api('draft', { folder: song.dir }); from = x.guessed ? 'guess' : 'pack'; got = readText(x.text); }
+  if (text) { try { got = readText(await text.text()); } catch (e) { problem = e.name === 'Error' ? e.message : 'I couldn’t read song.txt. If it’s online-only in Dropbox, make it available offline first.'; } }
+  if (!got && !APP) {
+    from = 'pack';
+    for (const f of song.files.filter((q) => /\.als$/i.test(q.name)).slice(0, 4)) { try { got = await readPack(f); } catch (e) { got = null; } if (got) break; }
+  }
+  if (!got) { from = 'guess'; got = { bpm: song.bpm, sig: [4, 4], count: 1, tempo: [], arr: [], after: 'stop', sections: GUESS.map(([n, b]) => [n, b * 4, [4, 4]]) }; }
+  const one = got.sig[0] * 4 / got.sig[1], names = stemNames(song.audio), { rows, hasClick } = trackRows(names), count = got.count || 0, bpm = got.bpm || song.bpm;
+  const m = /^([\d.]+)\s*(b|s)/i.exec(got.lead || ''), scale = got.recorded && bpm ? got.recorded / bpm : 1, lead = !m ? 0 : /b/i.test(m[2]) ? m[1] * one * 60 / ((bpm || 120) * scale) : +m[1];
+  const sound = song.audio.map((file, i) => { const n = names[i], role = isClick(n) ? 'click' : isGuide(n) ? 'guide' : 'stem'; return { id: file.name, name: role === 'click' ? 'Click Track' : role === 'guide' ? 'Guide' : n, group: role === 'stem' ? groupOf(n) : '', role, file }; });
+  for (const row of rows) if (row[2]) { const mine = sound.filter((x) => x.group === row[0]); row[2] = row[2].map((k, i) => [k[0], k[1], mine[i].id]); }
+  const out = [...new Set(sound.filter((x) => x.role === 'stem' && (got.out || []).some((n) => [x.name.toLowerCase(), x.id.toLowerCase(), x.id.toLowerCase().replace(/\.[^.]+$/, '')].includes(n))).map((x) => x.id))];
+  let rate = 48000; for (const x of sound) { try { const info = await pcmInfo(x.file); if (info) { rate = info.rate; break; } } catch (e) { /* it says so when you press Play */ } }
+  // Bars are counted in the opening time signature.
+  return { ...song, title: got.title || song.title, bpm, key: got.key || song.key, playIn: got.playIn || '', sig: got.sig, from, problem, hasText: !!text, textKey: !!got.key, shift: got.shift || 0, out, tracks: rows, sound, rate, scale, lead, hasClick, after: got.after, clickMode: got.click,
+    sections: [['Count-off', count], ...got.sections.map(([n, b]) => [n, b / one])],
+    tempo: [[0, bpm || 120], ...got.tempo.map(([t, v]) => [t + count * one, v]).sort((a, b) => a[0] - b[0])], arr: got.arr.length ? [{ s: 0, fi: 'auto', fo: 'auto' }, ...got.arr] : null };
+};
+// A song's sections in playing order, for the setlist: [label, bars, name in song.txt, section number].
+const orderLines = (song, arr) => {
+  use(song);
+  return arr.slice(1).map((x) => {
+    const name = SECTIONS[x.s][0], nth = SECTIONS.slice(1, x.s + 1).filter((q) => q[0] === name).length;
+    return name + (nth > 1 ? ' #' + nth : '') + (x.fi === 'auto' ? '' : ' fade in ' + said(x.fi)) + (x.fo === 'auto' ? '' : ' fade out ' + said(x.fo));
+  });
+};
+const setSections = (song, arr) => arr.slice(1).map((x) => {
+  const [name, bars] = song.sections[x.s], nth = song.sections.slice(1, x.s + 1).filter((q) => q[0] === name).length;
+  return [name, bars, name + (nth > 1 ? ' #' + nth : ''), x.s];
+});
+const example = (title, bpm, key, stems) => ({ id: 'example ' + title, sample: true, title, info: 'Example song', bpm, key, sig: [4, 4], from: 'sample', ...(({ rows, hasClick }) => ({ tracks: rows, hasClick }))(trackRows(['Click', 'Guide', ...stems])),
+  sections: [['Count-off', 2], ['Intro', 4], ['Verse 1', 8], ['Chorus', 8], ['Verse 2', 8], ['Chorus', 8], ['Bridge', 8], ['Chorus', 8], ['Outro', 4]], tempo: [[0, bpm]] });
+const item = (song, after, start = '') => ({ song, after, start, count: [1, 2, 4, 8].includes(song.sections[0][1]) ? song.sections[0][1] : 2 });
+const GAP = 2;                                              // bars the builder leaves after a stop
+// Lays the whole set on one timeline, in beats, the way the builder does.
+const layOut = (list, arrOf) => {
+  let begin = 0, clock = 0;
+  const songs = list.map((x, i) => {
+    const { song } = x, bb = song.sig[0] * 4 / song.sig[1], secs = setSections(song, arrOf(song)), k = Math.max(0, secs.findIndex((q) => q[2] === x.start));
+    return { x, song, bb, all: secs, secs: secs.slice(k), joined: i > 0 && list[i - 1].after === 'crossover' };
+  });
+  songs.forEach((g, i) => {
+    const next = songs[i + 1], cross = next && g.x.after === 'crossover';
+    g.count = g.joined ? g.x.count : g.song.sections[0][1];
+    g.begin = begin; g.start = begin + g.count * g.bb;
+    let at = g.start; const own = (t) => g.song.tempo.filter((q) => q[0] <= t + 1e-9).pop()[1];
+    g.parts = g.secs.map(([name, bars, label, s]) => { const from = g.song.sections.slice(0, s).reduce((a, q) => a + q[1], 0) * g.bb, part = { name, label, at, end: at + bars * g.bb, from }; at = part.end; return part; });
+    g.end = at;
+    g.overlap = cross ? Math.min(next.x.count * next.bb, g.end - g.start - g.bb) : 0;
+    g.hand = g.end - Math.max(0, g.overlap);
+    g.tempo = [[g.begin, own(g.parts[0].from)]];
+    for (const q of g.parts) g.tempo.push([q.at, own(q.from)], ...g.song.tempo.filter(([t]) => t > q.from && t < q.from + q.end - q.at).map(([t, v]) => [q.at + t - q.from, v]));
+    g.tempo = g.tempo.filter((q) => q[0] < g.hand);
+    g.next = cross ? g.hand : g.end + GAP * g.bb;
+    g.clock = clock;
+    g.tempo.forEach(([t, v], n) => { clock += ((n + 1 < g.tempo.length ? g.tempo[n + 1][0] : g.hand) - t) * 60 / v; });
+    begin = g.next;
+  });
+  return { songs, total: songs[songs.length - 1].end, seconds: clock };
+};
+const clockText = (t) => Math.floor(Math.round(t) / 60) + ':' + String(Math.round(t) % 60).padStart(2, '0');
+const NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'], BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const pitch = (key) => { const m = /^([A-G])([#b]?)/i.exec(key || ''); return m ? (BASE[m[1].toUpperCase()] + (m[2] === '#' ? 1 : m[2] ? 11 : 0)) % 12 : null; };
+// [[name, semitones]] from 6 up to 5 down
+const keysFor = (key) => Array.from({ length: 12 }, (_, i) => 6 - i).map((s) => { const p0 = pitch(key); return [s === 0 ? key || 'Original' : p0 === null ? (s > 0 ? '+' : '\u2212') + Math.abs(s) : NOTES[(p0 + s + 12) % 12] + (/m(in|inor)?$/.test(key) ? 'm' : ''), s]; });
+const start = (song) => {
+  const p0 = pitch(song.key), p1 = pitch(song.playIn), up = p0 === null || p1 === null ? 0 : (p1 - p0 + 12) % 12, shift = song.shift || (up > 6 ? up - 12 : up);
+  return { arr: song.arr || fresh(song), past: [], pick: song.sample ? 5 : 1, key: (keysFor(song.key).find((k) => k[1] === shift) || keysFor(song.key)[6])[0], out: song.out || [], track: null, click: song.clickMode === 'none' ? 'none' : song.hasClick && song.clickMode !== 'make' ? 'pack' : 'make', after: song.after === 'continue' ? 'SONG END' : 'STOP' };
+};
+// Runs of sections that were recorded together stay one clip. `early` cuts the guide a bar ahead.
+const pieces = (list, early) => {
+  const out = []; let at = 0;
+  list.forEach((x, i) => {
+    const bars = SECTIONS[x.s][1], prev = list[i - 1], next = list[i + 1];
+    const joined = prev && prev.s === x.s - 1;
+    if (joined && x.fi === 'auto' && prev.fo === 'auto') out[out.length - 1].bars += bars;
+    else out.push({ from: STARTS[x.s], at, bars, fi: x.fi === 'auto' ? 0 : +x.fi });
+    const goesOn = next ? next.s === x.s + 1 : x.s === SECTIONS.length - 1;
+    out[out.length - 1].fo = x.fo === 'auto' ? (goesOn ? 0 : 1) : +x.fo;
+    at += bars;
+  });
+  if (early) out.forEach((p, i) => { if (i) { p.from -= 1; p.at -= 1; p.bars += 1; } if (i < out.length - 1) p.bars -= 1; });
+  return out;
+};
+// ---- playing the stems. Files are read a second at a time, so a long song with many stems doesn't fill the memory.
+const secondsAt = (tempo, beat) => tempo.reduce((t, [at, v], i) => t + Math.max(0, Math.min(beat, i + 1 < tempo.length ? tempo[i + 1][0] : Infinity) - at) * 60 / v, 0);
+const beatAt = (tempo, sec) => {
+  for (let i = 0; ; i++) {
+    const [at, v] = tempo[i], long = i + 1 < tempo.length ? (tempo[i + 1][0] - at) * 60 / v : Infinity;
+    if (sec <= long) return at + sec * v / 60;
+    sec -= long;
+  }
+};
+const SMOOTH = 0.004;                                       // seconds: keeps a cut from ticking
+// Where each clip plays: `t0` to `t1` in the preview, from `f0` in the file. All in seconds.
+const spans = (list, tempo, scale, lead, soft) => {
+  const T = (b) => secondsAt(tempo, b) / scale, off = (a, b, from) => T(b) - T(a) - F(from + b - a) + F(from), F = (b) => { const first = COUNT * BB; return lead + (b < first ? (b - first) * 60 / TEMPO[0][1] : secondsAt(TEMPO, b) - secondsAt(TEMPO, first)) / scale; };
+  return list.filter((q) => q.bars > 0).flatMap((q) => {
+    const a = q.at * BB, b = a + q.bars * BB, from = q.from * BB, k = Math.min(1, q.bars * BB / (q.fi + q.fo || 1));
+    const one = (x, y, fi, fo) => {
+      let t0 = T(x), f0 = F(from + x - a); const t1 = T(y);
+      if (f0 < 0) { t0 -= f0; f0 = 0; }
+      return { t0, t1, f0, fi: Math.max(fi, soft && f0 > 0 ? SMOOTH : 0), fo: Math.max(fo, SMOOTH) };
+    };
+    const ends = (x, to) => { const spare = x.t1 - x.t0 - (F(to) - x.f0); if (spare > 0) x.t0 += spare; else x.f0 -= spare; return x; };
+    // A guide cut starts a bar early, where the tempo may differ from the recording's. Its end belongs on the bar line.
+    if (q.early && q.bars > 1 && Math.abs(off(a, a + BB, from)) > 0.001) return [ends(one(a, a + BB, 0, 0), from + BB), one(a + BB, b, 0, 0)];
+    // So does the end of a count-in that was recorded at another tempo.
+    if ((q.early || (q.from === 0 && q.at === 0 && q.bars <= COUNT)) && Math.abs(off(a, b, from)) > 0.001) return [ends(one(a, b, 0, 0), from + b - a)];
+    const x = one(a, b, T(a + q.fi * k) - T(a), T(b) - T(b - q.fo * k));
+    // The end of a crossover follows the next song's tempo. Don't run into music that comes after it.
+    if (q.last) { const over = x.t1 - x.t0 - (F(from + b - a) - x.f0); if (over > 0) { x.t1 -= over; x.fo = Math.max(SMOOTH, x.fo - over); } }
+    return [x];
+  }).filter((x) => x.t1 - x.t0 > 0.001);
+};
+const text4 = (v, at) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
+// The layout of a WAV or AIFF file, or null for anything that has to be decoded whole.
+const pcmInfo = async (file) => {
+  const part = async (from, size) => new DataView(await file.slice(from, from + size).arrayBuffer());
+  const head = await part(0, 12); if (head.byteLength < 12) return null;
+  const kind = text4(head, 0), form = text4(head, 8), wav = (kind === 'RIFF' || kind === 'RF64') && form === 'WAVE', aiff = kind === 'FORM' && /^AIF[FC]$/.test(form);
+  if (!wav && !aiff) return null;
+  let x = null, data = null;
+  for (let at = 12; at + 8 <= file.size && !(x && data);) {
+    const h = await part(at, 8), id = text4(h, 0), size = h.getUint32(4, wav), body = at + 8;
+    if (id === 'fmt ') {
+      const f = await part(body, Math.min(size, 40)); let tag = f.getUint16(0, true);
+      if (tag === 0xfffe && f.byteLength >= 26) tag = f.getUint16(24, true);
+      x = { channels: f.getUint16(2, true), rate: f.getUint32(4, true), frame: f.getUint16(12, true), bits: f.getUint16(14, true), float: tag === 3, little: true, ok: tag === 1 || tag === 3 };
+    } else if (id === 'COMM') {
+      const f = await part(body, Math.min(size, 22)), pack = f.byteLength >= 22 ? text4(f, 18) : 'NONE', channels = f.getUint16(0), bits = Math.ceil(f.getUint16(6) / 8) * 8;
+      x = { channels, bits, frame: channels * bits / 8, rate: Math.round((f.getUint32(10) * 2 ** 32 + f.getUint32(14)) * 2 ** (f.getUint16(8) - 16383 - 63)), float: /^fl32$/i.test(pack), little: pack === 'sowt', ok: /^(NONE|sowt|fl32)$/i.test(pack) };
+    } else if (id === 'data') data = [body, Math.min(size, file.size - body)];
+    else if (id === 'SSND') { const skip = 8 + (await part(body, 4)).getUint32(0); data = [body + skip, Math.min(size - skip, file.size - body - skip)]; }
+    at = body + size + size % 2;
+  }
+  if (!x || !data || !x.ok || !x.channels || !x.rate || ![16, 24, 32].includes(x.bits) || (x.float && x.bits !== 32)) return null;
+  return { ...x, start: data[0], frames: Math.floor(data[1] / x.frame) };
+};
+const pcmRead = async (ctx, file, x, from, count) => {
+  const v = new DataView(await file.slice(x.start + from * x.frame, x.start + (from + count) * x.frame).arrayBuffer()), n = Math.floor(v.byteLength / x.frame);
+  if (!n) throw Error('empty');
+  const out = ctx.createBuffer(Math.min(2, x.channels), n, x.rate), le = x.little, size = x.bits / 8;
+  const get = x.float ? (p) => v.getFloat32(p, le) : size === 2 ? (p) => v.getInt16(p, le) / 32768 : size === 4 ? (p) => v.getInt32(p, le) / 2147483648 : le ? (p) => (v.getInt16(p + 1, true) * 256 + v.getUint8(p)) / 8388608 : (p) => (v.getInt16(p, false) * 256 + v.getUint8(p + 2)) / 8388608;
+  for (let c = 0; c < out.numberOfChannels; c++) { const d = out.getChannelData(c); for (let i = 0, p = c * size; i < n; i++, p += x.frame) d[i] = get(p); }
+  return out;
+};
+// The same, counted at the player's own rate. Songs recorded at another rate are converted here, so the pieces join without a tick.
+const pcmAt = async (ctx, file, x, from, count) => {
+  const step = x.rate / ctx.sampleRate;
+  if (step === 1) return pcmRead(ctx, file, x, from, count);
+  const a = Math.max(0, Math.floor(from * step) - 1), src = await pcmRead(ctx, file, x, a, Math.min(x.frames - a, Math.ceil(count * step) + 4)), out = ctx.createBuffer(src.numberOfChannels, count, ctx.sampleRate), end = src.length - 1;
+  for (let c = 0; c < src.numberOfChannels; c++) {
+    const d = src.getChannelData(c), o = out.getChannelData(c);
+    for (let i = 0; i < count; i++) {
+      const at = (from + i) * step - a, k = Math.min(end, Math.floor(at)), f = at - k, p = d[k ? k - 1 : 0], q = d[k], n = d[Math.min(end, k + 1)], m = d[Math.min(end, k + 2)];
+      o[i] = q + 0.5 * f * (n - p + f * (2 * p - 5 * q + 4 * n - m + f * (3 * (q - n) + m - p)));
+    }
+  }
+  return out;
+};
+const UNPACKED = /\.(wav|aiff?)$/i, AHEAD = 4, WHOLE_LIMIT = 1.2e9;                       // seconds kept ready; bytes of MP3s and the like held at once
+class Player {
+  constructor(told) { this.told = told; this.whole = new Map(); this.used = 0; }
+  forget() { this.stop(); this.whole.clear(); this.used = 0; }
+  position() { const r = this.run; return r && r.origin !== undefined ? Math.max(r.from, this.ctx.currentTime - r.origin) : r ? r.from : 0; }
+  // Has to run inside the click, or the browser keeps it silent.
+  async play(plan, from, volume, heard) {
+    this.stop();
+    if (!this.ctx || this.ctx.sampleRate !== plan.rate) { if (this.ctx) { this.ctx.close(); this.whole.clear(); this.used = 0; } this.ctx = new AudioContext({ sampleRate: plan.rate }); }
+    const ctx = this.ctx, run = this.run = { from, end: plan.end, nodes: new Set(), master: ctx.createGain(), bad: [] };
+    ctx.resume(); run.master.gain.value = volume; run.master.connect(ctx.destination);
+    run.tracks = plan.tracks.map((t) => { const gain = ctx.createGain(); gain.gain.value = heard(t) ? 1 : 0; gain.connect(run.master); return { ...t, gain, n: 0, until: from }; });
+    const firsts = await Promise.all(run.tracks.map((t) => this.next(run, t)));
+    if (this.run !== run) return;
+    run.origin = Math.ceil((ctx.currentTime + 0.1) * ctx.sampleRate) / ctx.sampleRate - from;
+    firsts.forEach((x, i) => this.place(run, run.tracks[i], x));
+    this.told('on', run.bad);
+    const tick = async () => {
+      if (this.run !== run) return;
+      const now = this.position();
+      if (now >= run.end) { this.stop(); this.told('end', run.bad); return; }
+      for (const t of run.tracks) if (!t.busy && !t.done && t.until < now + AHEAD) { t.busy = true; this.next(run, t).then((x) => { t.busy = false; if (this.run === run) this.place(run, t, x); }); }
+      for (const t of run.tracks) if (t.spans && !UNPACKED.test(t.file.name)) {   // MP3s and the like are unpacked early, and dropped once played
+        const s = t.spans[t.n], z = t.spans[t.spans.length - 1];
+        if (!t.busy && !t.done && !t.info && s && s.t0 < now + 25) { t.busy = true; pcmInfo(t.file).then(async (x) => { t.info = x || await this.decode(t.file); }).catch(() => {}).then(() => { t.busy = false; }); }
+        else if (t.done && t.info && t.info.buffer && (!z || now > z.t1 + 1)) { this.drop(t.file); t.info = null; }
+      }
+    };
+    run.timer = setInterval(tick, 150); tick();
+  }
+  stop() {
+    const run = this.run; if (!run) return;
+    this.run = null; clearInterval(run.timer);
+    run.nodes.forEach((n) => { try { n.stop(); } catch (e) { /* not started */ } });
+    run.master.disconnect();
+  }
+  mix(heard) { if (this.run) for (const t of this.run.tracks) t.gain.gain.setTargetAtTime(heard(t) ? 1 : 0, this.ctx.currentTime, 0.01); }
+  volume(v) { if (this.run) this.run.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01); }
+  // Reads the next second of one track.
+  async next(run, t) {
+    if (t.clicks) {
+      const list = []; const to = t.until + 1;
+      while (t.n < t.clicks.length && t.clicks[t.n][0] < to) { if (t.clicks[t.n][0] >= t.until - 0.0005) list.push(t.clicks[t.n]); t.n++; }
+      t.until = to; t.done = t.n >= t.clicks.length;
+      return { clicks: list };
+    }
+    try {
+      while (t.n < t.spans.length && t.spans[t.n].t1 <= t.until + 0.0005) { t.n++; t.frame = undefined; }
+      const s = t.spans[t.n];
+      if (!s) { t.done = true; return null; }
+      if (s.t0 > t.until + 2) { t.until = Math.max(t.until + 2, Math.min(s.t0, this.position())); return null; }   // not yet
+      const x = t.info || (t.info = await pcmInfo(t.file) || await this.decode(t.file)), rate = this.ctx.sampleRate, first = Math.round(s.f0 * rate), last = Math.min(Math.floor(x.frames * rate / x.rate), first + Math.round((s.t1 - s.t0) * rate));
+      if (t.frame === undefined) t.frame = first + Math.max(0, Math.round((t.until - s.t0) * rate));
+      const n = Math.min(rate, last - t.frame);
+      if (n <= 0) { t.until = s.t1; return null; }          // the file ends before the section does
+      const got = { s, x, first, frame: t.frame, n, buffer: x.buffer || await pcmAt(this.ctx, t.file, x, t.frame, n) };
+      t.frame += n; t.until = t.frame >= last ? s.t1 : s.t0 + (t.frame - first) / rate;
+      return got;
+    } catch (e) { t.done = true; run.bad.push([t.label || t.name, e.message === 'full' ? 'full' : 'unreadable']); if (this.run === run && run.origin !== undefined) this.told('on', run.bad); return null; }
+  }
+  // One at a time, so the memory limit holds.
+  decode(file) {
+    const job = (this.queue || Promise.resolve()).then(async () => {
+      let buffer = this.whole.get(file);
+      if (!buffer) {
+        if (this.used > WHOLE_LIMIT) throw Error('full');
+        buffer = await this.ctx.decodeAudioData(await file.arrayBuffer());
+        this.whole.set(file, buffer); this.used += buffer.length * buffer.numberOfChannels * 4;
+      }
+      return { buffer, rate: buffer.sampleRate, frames: buffer.length };
+    });
+    this.queue = job.catch(() => {}); return job;
+  }
+  drop(file) { const b = this.whole.get(file); if (b) { this.whole.delete(file); this.used -= b.length * b.numberOfChannels * 4; } }
+  place(run, t, x) {
+    if (!x) return;
+    const ctx = this.ctx, start = (buffer, when, offset, long, into) => {
+      const late = Math.max(0, ctx.currentTime + 0.005 - when); if (late >= long) return;
+      const node = ctx.createBufferSource(); node.buffer = buffer; node.connect(into); node.start(when + late, offset + late, long - late);
+      run.nodes.add(node); node.onended = () => { run.nodes.delete(node); node.disconnect(); };
+    };
+    if (x.clicks) { x.clicks.forEach(([at, tone]) => start(this.tick(tone), run.origin + at, 0, 0.05, t.gain)); return; }
+    const { s } = x, rate = ctx.sampleRate, base = Math.round((run.origin + s.t0) * ctx.sampleRate) / ctx.sampleRate;
+    if (t.shaped !== s) {                                   // one fader per clip carries its fades
+      t.shaped = s; t.fader = ctx.createGain(); t.fader.connect(t.gain);
+      const g = t.fader.gain, end = base + s.t1 - s.t0, pos = Math.max(0, (x.frame - x.first) / rate), long = s.t1 - s.t0, out = long - s.fo, at = Math.max(0, base + pos);
+      if (pos < s.fi) { g.setValueAtTime(pos / s.fi, at); g.linearRampToValueAtTime(1, base + s.fi); } else g.setValueAtTime(pos > out ? (long - pos) / s.fo : 1, at);
+      if (pos < out && out >= s.fi) g.setValueAtTime(1, base + out);
+      g.linearRampToValueAtTime(0, end);
+    }
+    start(x.buffer, base + (x.frame - x.first) / rate, x.x.buffer ? x.frame / rate : 0, x.n / rate, t.fader);
+  }
+  // The same three clicks the builder makes.
+  tick(tone) {
+    const ctx = this.ctx; this.ticks = this.ticks && this.ticks.rate === ctx.sampleRate ? this.ticks : { rate: ctx.sampleRate };
+    if (!this.ticks[tone]) {
+      const [freq, level] = [[1600, 0.8], [1200, 0.6], [1000, 0.45]][tone], b = this.ticks[tone] = ctx.createBuffer(1, Math.floor(ctx.sampleRate / 20), ctx.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = level * Math.sin(2 * Math.PI * freq * i / ctx.sampleRate) * Math.exp(-i / (ctx.sampleRate * 0.012));
+    }
+    return this.ticks[tone];
+  }
+}
+// The tempo changes travel with their sections.
+// The count-off runs at the tempo of whatever it counts into.
+const playTempo = (arr) => {
+  const tempo = []; let at = 0;
+  arr.forEach(({ s }, i) => {
+    const o = STARTS[s] * BB, end = o + SECTIONS[s][1] * BB, here = at;
+    tempo.push([here, TEMPO.filter(([t]) => t <= (i ? o : STARTS[arr[1].s] * BB)).pop()[1]], ...TEMPO.filter(([t]) => t > o && t < end).map(([t, v]) => [here + t - o, v]));
+    at += end - o;
+  });
+  return tempo;
+};
+// `hand` is the beat where the next song's count-in takes over, `then` its tempo. `joined` says the song before did that to this one.
+const playPlan = (song, arr, click, { hand, then, joined } = {}) => {
+  const own = playTempo(arr), scale = song.scale || 1, total = arr.reduce((a, x) => a + SECTIONS[x.s][1], 0) * BB, cross = hand < total;
+  const tempo = cross ? [...own.filter((q) => q[0] < hand), [hand, then * scale]] : own, T = (b) => secondsAt(tempo, b) / scale, over = cross ? T(hand) : Infinity;
+  const plain = arr.map((x) => ({ s: x.s, fi: 'auto', fo: 'auto' })), still = (list) => list.map((q) => ({ ...q, fi: 0, fo: 0 })), stems = pieces(arr);
+  if (arr[1].s !== 1) stems.shift();
+  else if (joined) { stems[0].from += COUNT; stems[0].at += COUNT; stems[0].bars -= COUNT; }   // the last song still has the stem tracks
+  if (cross) { const z = stems[stems.length - 1]; z.last = true; if (arr[arr.length - 1].fo === 'auto') z.fo = total - hand; }
+  const make = (list, soft) => spans(list, tempo, scale, song.lead || 0, soft), cut = (list) => list.filter((x) => x.t0 < over - 0.001).map((x) => ({ ...x, t1: Math.min(x.t1, over) }));
+  const clips = { stem: make(stems, true), click: cut(make(still(pieces(plain)), false)), guide: cut(make(still(pieces(plain, true)).map((q, i) => ({ ...q, early: i > 0 })), true)) };
+  const files = (song.sound || []).filter((x) => x.role !== 'click' || click === 'pack'), tracks = files.map((x) => ({ ...x, spans: clips[x.role] }));
+  if (click === 'make' || (click === 'pack' && !files.some((x) => x.role === 'click'))) {
+    const clicks = [], [beats, unit] = song.sig, compound = unit === 8 && beats % 3 === 0; let at = 0;
+    arr.forEach(({ s }) => { const long = SECTIONS[s][1] * BB; for (let i = 0; i * BEAT < long - 1e-6; i++) { const n = i % beats, t = T(at + i * BEAT); if (t < over - 0.001) clicks.push([t, n === 0 ? 0 : compound && n % 3 === 0 ? 1 : 2]); } at += long; });
+    tracks.push({ name: 'Click Track', group: '', role: 'click', clicks });
+  }
+  return { tracks, end: T(total), rate: song.rate || 48000 };
+};
+// The song with another count-in length.
+const counted = (song, count) => {
+  const [first, ...rest] = song.sections, d = (count - first[1]) * song.sig[0] * 4 / song.sig[1];
+  return { ...song, sections: [[first[0], count], ...rest], tempo: song.tempo.map(([t, v], i) => [i ? t + d : 0, v]) };
+};
+// The whole setlist on the clock. A run is every song up to the next stop, counted in seconds from its start.
+const setClock = (set, arrOf, clickOf) => {
+  const runs = [[]], last = set.songs.length - 1; let before = 0;
+  const list = set.songs.map((g, i) => {
+    const song = counted(g.song, g.count), full = arrOf(g.song), arr = [full[0], ...full.slice(full.length - g.secs.length)], scale = song.scale || 1; use(song);
+    const own = playTempo(arr).map(([t, v]) => [t, v * scale]);
+    return { g, song, arr, own, hand: g.hand - g.begin, long: g.end - g.begin, stop: i === last || g.x.after === 'stop' };
+  });
+  list.forEach((q, i) => {
+    const run = runs[runs.length - 1], prev = run[run.length - 1];
+    q.sec = prev ? prev.sec + secondsAt(prev.own, prev.hand) : 0; q.run = runs.length - 1; run.push(q); q.before = before;
+    if (q.stop) { before += q.sec + secondsAt(q.own, q.long); if (i < last) runs.push([]); }
+  });
+  const near = (beat) => { let q = list.filter((x) => x.g.begin <= beat + 1e-6).pop() || list[0]; if (beat >= q.g.end - 0.01) q = list[list.indexOf(q) + 1] || list[0]; return q; };
+  return {
+    seconds: before, runs,
+    find: (beat) => { const q = near(beat), local = Math.max(0, Math.min(q.long, beat - q.g.begin)); return { run: q.run, sec: q.sec + secondsAt(q.own, beat >= q.g.end ? 0 : local) }; },
+    clock: (beat) => { const q = list.filter((x) => x.g.begin <= beat + 1e-6).pop() || list[0]; return q.before + q.sec + secondsAt(q.own, Math.min(q.long, beat - q.g.begin)); },
+    beat: (run, sec) => { const q = runs[run].filter((x) => x.sec <= sec + 1e-6).pop() || runs[run][0]; return Math.min(q.g.end, q.g.begin + beatAt(q.own, Math.max(0, sec - q.sec))); },
+    plan: (run) => {
+      const songs = runs[run], tracks = [];
+      songs.forEach((q, i) => {
+        const next = songs[i + 1], cross = next && q.hand < q.long; use(q.song);
+        const p = playPlan(q.song, q.arr, clickOf(q.g.song), { hand: cross ? q.hand : undefined, then: cross ? next.own[0][1] : 0, joined: q.g.joined });
+        for (const t of p.tracks) tracks.push({ ...t, label: t.name + ' in ' + q.song.title, ...(t.clicks ? { clicks: t.clicks.map(([a, b]) => [a + q.sec, b]) } : { spans: t.spans.map((x) => ({ ...x, t0: x.t0 + q.sec, t1: x.t1 + q.sec })) }) });
+      });
+      const z = songs[songs.length - 1], real = songs.find((q) => (q.song.sound || []).length);
+      return { tracks, end: z.sec + secondsAt(z.own, z.long), rate: (real || z).song.rate || 48000 };
+    }
+  };
+};
+const STEPS = ['Reading your template', 'Placing the stems', 'Writing sections and tempo', 'Saving the Ableton set'];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.kept = new Map(); this.at = 0; this.setAt = 0;
+    this.player = new Player((what, bad) => this.told(what, bad));
+    this.base = new Map(); this.peaks = new Map(); this.saved = { name: '', text: '' }; this.lib = { setlists: [], roots: [], template: { checks: [], groups: [] }, settings: { own: true, songs: { path: '', usual: true }, sets: { path: '', usual: true } } };
+    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', step: -1, plan: false, sent: false,
+      now: 0, list: [item(SAMPLE, 'crossover'), item(example('Goodness of God', 63, 'Ab', ['Drums', 'Bass', 'AG 1', 'EG 1', 'Keys', 'Vocals']), 'continue', 'Chorus'), item(example('Gratitude', 78, 'B', ['Bass', 'AG 1', 'Piano', 'Pad', 'Choir']), 'stop')] };
+    if (APP) { this.state.list = [item(SAMPLE, 'stop')]; this.state.folder = 'Reading your Songs folder'; }
+  }
+  componentDidMount() {
+    this.paint(); if (!APP) return;
+    this.load(); this.beat = setInterval(() => api('hello').catch((e) => this.setState({ failed: e.message })), 20000);
+    this.leaving = (e) => { if (this.unsaved()) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', this.leaving);
+  }
+  // ---- the Mac app
+  now(id) { const st = this.state; return id === st.song.id && !st.loading ? st : this.kept.get(id); }
+  dirty(id) { const x = this.now(id); return !!x && this.base.has(id) && snap(x) !== this.base.get(id); }
+  setText() {
+    const list = this.state.list, set = layOut(this.setList(), (x) => this.arrOf(x));
+    return (this.saved.head || '') + set.songs.map((g, i) => [g.song.setName || g.song.folder || g.song.title, g.secs.length < g.all.length && 'start at: ' + g.secs[0][2], g.joined && 'count-in: ' + g.x.count, ...(g.x.extra || []), 'after: ' + (g.x.after === 'crossover' && i === list.length - 1 ? 'stop' : g.x.after)].filter(Boolean).join(' | ')).join('\n') + '\n';
+  }
+  setDirty() { return !this.state.list.some((x) => x.song.sample) && (this.saved.name ? this.setText() !== this.saved.text || this.state.setTitle.trim() !== this.saved.name : this.state.list.length > 1); }
+  unsaved() { return [...this.base.keys()].some((id) => this.dirty(id)) || this.setDirty(); }
+  // Lists every song folder again. Reads song.txt afresh, so changes made by hand show up.
+  async load(pick) {
+    this.halt(0); this.player.forget();
+    try {
+      const lib = this.lib = await api('library'), songs = [], seen = new Set();
+      for (const root of lib.roots) {
+        const files = root.files.map(([rel, size]) => new DiskFile(root.path, rel, size));
+        if (!files.length) continue;
+        for (const x of findSongs(files, root.master).songs) {
+          const texts = x.files.filter((f) => f.name.toLowerCase() === 'song.txt').map((f) => f.path.slice(0, f.path.lastIndexOf('/'))), dir = root.path + x.place;
+          x.dir = !texts.length || texts.includes(dir) ? dir : texts[0]; x.id = x.dir;
+          x.setName = x.dir.startsWith(lib.songs + '/') ? x.dir.slice(lib.songs.length + 1) : x.dir;
+          if (!seen.has(x.id)) { seen.add(x.id); songs.push(x); }
+        }
+      }
+      this.kept.clear(); this.base.clear(); this.peaks.clear(); this.waves = new Map();
+      const was = this.state.list.filter((x) => !x.song.sample), here = pick || this.state.song.id;
+      if (!songs.length) { this.setState({ songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), list: [item(SAMPLE, 'stop')], folder: 'No songs yet. Put song folders in Songs, then press Refresh.' }); return; }
+      this.setState({ songs, find: '', folder: songs.length + (songs.length === 1 ? ' song' : ' songs') });
+      const first = songs.find((x) => x.id === here) || songs[0];
+      await this.show(first);
+      const list = [];
+      for (const x of was) { const song = songs.find((q) => q.id === x.song.id); if (song) { try { list.push({ ...x, song: await loadSong(song) }); } catch (e) { this.setState({ failed: song.title + ': ' + e.message }); } } }
+      if (!list.length) list.push(item(this.state.song, this.state.song.after === 'continue' ? 'continue' : 'stop'));
+      this.setState({ list, now: Math.min(this.state.now, list.length - 1) }); list.forEach((x) => this.draw(x.song));
+    } catch (e) { this.setState({ failed: e.message, folder: 'Couldn’t read your songs' }); }
+  }
+  // Asks before anything that would drop unsaved changes. False means stop.
+  async settle() {
+    if (![...this.base.keys()].some((id) => this.dirty(id))) return true;
+    if (!window.confirm('Save your song changes first?')) return false;
+    try { for (const id of [...this.base.keys()]) if (this.dirty(id)) await this.saveSong(this.now(id).song); return true; } catch (e) { this.setState({ failed: e.message }); return false; }
+  }
+  async choose(master) {
+    if (!await this.settle()) return;
+    try {
+      const r = await api('choose', { master });
+      if (!r.path) return;
+      if (!r.found) { this.setState({ folder: 'No audio files in that folder, so nothing changed.' }); return; }
+      await this.load(master ? '' : r.path);
+    } catch (e) { this.setState({ failed: e.message }); }
+  }
+  async saveSong(song) {
+    const x = this.now(song.id) || start(song), was = this.base.has(song.id) ? JSON.parse(this.base.get(song.id)) : [x.arr, x.key, x.click, x.after, x.out], set = {};
+    if (x.key !== was[1]) { const shift = keysFor(song.key).find((k) => k[0] === x.key)[1]; if (song.textKey) { set['play in'] = shift ? x.key : ''; set.transpose = ''; } else set.transpose = shift ? String(shift) : ''; }
+    if (x.click !== was[2]) set.click = x.click;
+    if (x.after !== was[3]) set.after = x.after === 'STOP' ? 'stop' : 'continue';
+    if (snap({ out: x.out }) !== snap({ out: was[4] })) set['leave out'] = x.out.join('; ');
+    const moved = JSON.stringify(x.arr) !== JSON.stringify(was[0]), plain = x.arr.length === song.sections.length && x.arr.every((q, i) => q.s === i && q.fi === 'auto' && q.fo === 'auto');
+    const saved = snap(x), r = await api('save', { folder: song.dir, settings: set, ...(moved ? { order: plain ? [] : orderLines(song, x.arr) } : {}) });
+    this.base.set(song.id, saved);
+    if (!song.files.some((f) => f.name.toLowerCase() === 'song.txt')) song.files.push(new DiskFile(song.files[0].root, r.path.slice(song.files[0].root.length + 1), r.size));
+  }
+  async saveSet() {
+    const name = this.state.setTitle.trim(), text = this.setText();
+    if (this.state.list.some((x) => x.song.sample)) throw Error('Add your own songs to the setlist first.');
+    const r = await api('save_set', { name, text, was: this.saved.name });
+    this.saved = { name: r.name, text, head: this.saved.head };
+    this.lib.setlists = [...this.lib.setlists.filter((x) => x.name !== r.name), { name: r.name, text }].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  // Every song a build needs has to be on disk the way it looks here.
+  async saveFor(songs) {
+    for (const song of new Map(songs.map((x) => [x.id, x])).values()) {
+      if (song.from === 'guess') throw Error(song.title + ' needs its tempo and sections first. Open it, press Edit song.txt, fill them in, then press Refresh.');
+      if (this.dirty(song.id) || !song.files.some((f) => f.name.toLowerCase() === 'song.txt')) await this.saveSong(song);
+    }
+  }
+  async save() {
+    const st = this.state;
+    try { if (st.view === 'set') { await this.saveFor(st.list.map((x) => x.song)); await this.saveSet(); } else await this.saveSong(st.song); this.setState({ failed: '', sent: false }); } catch (e) { this.setState({ failed: e.message }); }
+  }
+  async make() {
+    if (this.making) return;
+    const st = this.state, inSet = st.view === 'set'; this.making = true; this.halt();
+    this.setState({ step: 0, sent: false, failed: '' });
+    try {
+      await this.saveFor(inSet ? st.list.map((x) => x.song) : [st.song]);
+      if (inSet) await this.saveSet();
+      this.result = await api('build', inSet ? { name: this.saved.name, text: this.saved.text, was: this.saved.name } : { folder: st.song.dir });
+      this.setState({ step: STEPS.length });
+      try { await api('open', { path: this.result.path, how: 'live' }); this.setState({ sent: true }); } catch (e) { this.setState({ failed: 'The set is built, but Ableton Live didn’t open it: ' + e.message }); }
+    } catch (e) { this.setState({ step: -1, failed: e.message }); }
+    this.making = false;
+  }
+  async rehome(change) { try { this.lib.settings = await api('settings', change); this.setState({ failed: '' }); } catch (e) { this.setState({ failed: e.message }); } }
+  async editText() {
+    const { song } = this.state;
+    try { if (this.dirty(song.id) || !song.files.some((f) => f.name.toLowerCase() === 'song.txt')) await this.saveSong(song); await api('open', { path: song.files.find((f) => f.name.toLowerCase() === 'song.txt').path, how: 'text' }); this.setState({ failed: '', folder: 'Press Refresh after you save song.txt.' }); } catch (e) { this.setState({ failed: e.message }); }
+  }
+  async openSet(name) {
+    const file = this.lib.setlists.find((x) => x.name === name); if (!file || (this.setDirty() && !window.confirm('Close this setlist without saving it?'))) return;
+    this.halt();
+    try {
+      const list = [], notes = [];
+      for (const raw of file.text.split(/\r?\n/)) {
+        const line = raw.replace(/(^|\s)#(\s.*|$)/, '').trim();
+        if (!line) { if (raw.trim()) notes.push(raw); continue; }
+        const [title, ...parts] = line.split('|').map((x) => x.trim()), song = this.state.songs.find((x) => x.setName === title) || this.state.songs.find((x) => (x.setName || '').toLowerCase() === title.toLowerCase());
+        if (!song) throw Error('This setlist uses ' + title + ', which isn’t in your song folders.');
+        const full = await loadSong(song), x = { ...item(full, full.after || 'stop'), extra: [] }, joined = list.length && list[list.length - 1].after === 'crossover';
+        for (const part of parts) {
+          const [k, v] = [part.slice(0, part.indexOf(':')).trim().toLowerCase(), part.slice(part.indexOf(':') + 1).trim()];
+          if (k === 'after') x.after = v.toLowerCase(); else if (k === 'count-in' && joined) x.count = +v || 2;
+          else if (k === 'start at') x.start = (setSections(full, fresh(full)).find((q) => q[2].toLowerCase() === v.toLowerCase()) || [0, 0, v])[2]; else x.extra.push(part);
+        }
+        list.push(x);
+      }
+      if (!list.length) throw Error('That setlist is empty.');
+      this.saved = { name, text: '', head: notes.length ? notes.join('\n') + '\n' : '' }; this.setAt = 0;
+      this.setState({ list, now: 0, setTitle: name, step: -1, sent: false, failed: '' }, () => { this.saved.text = this.setText(); this.setState({}); });
+      list.forEach((x) => this.draw(x.song));
+    } catch (e) { this.setState({ failed: e.message }); }
+  }
+  newSet() {
+    if (this.setDirty() && !window.confirm('Close this setlist without saving it?')) return;
+    this.halt(); this.saved = { name: '', text: '' }; this.setAt = 0;
+    this.setState({ list: [item(this.state.song, 'stop')], now: 0, setTitle: 'New setlist', step: -1, sent: false, failed: '' });
+  }
+  // Reads how loud each stem is, for the waveforms.
+  async draw(song) {
+    if (!APP || !song.sound) return;
+    await Promise.all(song.sound.map(async ({ file }) => {
+      if (this.peaks.has(file.path)) return;
+      this.peaks.set(file.path, null);
+      try { const info = await pcmInfo(file); if (info) { const r = await api('peaks', { path: file.path, info }); this.peaks.set(file.path, { peaks: r.peaks, long: info.frames / info.rate }); } } catch (e) { /* it plays, or says why not, when you press Play */ }
+    }));
+    this.setState({ drawn: this.state.drawn + 1 });
+  }
+  waveOf(key, make) { this.waves = this.waves || new Map(); const k = this.state.drawn + '|' + key; if (!this.waves.has(k)) { if (this.waves.size > 400) this.waves.clear(); this.waves.set(k, make()); } return this.waves.get(k); }
+  loud(song, want) { return (song.sound || []).filter(want).map((x) => this.peaks.get(x.file.path)).filter(Boolean); }
+  outOf(x) { const now = this.now(x.id); return now ? now.out : x.out || []; }
+  setList() { return this.state.list.map((x) => ({ ...x, song: without(x.song, this.outOf(x.song)) })); }
+  drop(id) { const { arr, pick, out } = this.state; this.change(arr, pick, [...out, id]); this.setState({ track: null }); }
+  componentDidUpdate() { this.paint(); }
+  componentWillUnmount() { clearInterval(this.beat); window.removeEventListener('beforeunload', this.leaving); this.player.stop(); cancelAnimationFrame(this.frame); clearTimeout(this.timer); this.release && this.release(); this.input && this.input.remove(); }
+  // Asks for a folder. The files stay on the computer: this page reads them there and sends nothing.
+  open(master) {
+    if (APP) { this.choose(master); return; }
+    this.input && this.input.remove();
+    const input = this.input = document.createElement('input');
+    input.type = 'file'; input.id = 'folder'; input.hidden = true;
+    if (!('webkitdirectory' in input)) { this.setState({ folder: 'This browser can’t open folders. Try Chrome or Safari on your computer.' }); return; }
+    input.webkitdirectory = true;
+    input.addEventListener('change', () => { const files = [...input.files]; input.remove(); this.input = null; this.opened(files, master); });
+    document.body.append(input); input.click();
+  }
+  opened(files, master) {
+    const none = 'No audio files in that folder, so nothing changed.';
+    if (!files.length) { this.setState({ folder: none }); return; }
+    const { name, songs } = findSongs(files, master);
+    if (!songs.length) { this.setState({ folder: none }); return; }
+    const kept = master ? [] : this.state.songs.filter((x) => !x.sample && x.id !== songs[0].id);
+    songs.forEach((x) => this.kept.delete(x.id));
+    this.setState({ songs: [...songs, ...kept], find: '', folder: master ? name + ', ' + songs.length + (songs.length === 1 ? ' song' : ' songs') : 'Opened ' + name });
+    this.show(songs[0]);
+  }
+  async show(song) {
+    const st = this.state;
+    if (song.id === st.song.id && song.files === st.song.files) return;
+    this.halt(0); this.player.forget();
+    if (!st.loading) this.kept.set(st.song.id, { song: st.song, arr: st.arr, past: st.past, pick: st.pick, key: st.key, click: st.click, after: st.after, out: st.out, track: null });
+    clearTimeout(this.timer);
+    const turn = this.turn = (this.turn || 0) + 1, was = this.kept.get(song.id), clear = { step: -1, sent: false, failed: '', drag: null, loading: false, mute: {}, solo: {}, bad: [] };
+    if (was && (was.song.sample || was.song.files === song.files)) { this.setState({ ...was, ...clear }); return; }
+    this.setState({ loading: true });
+    try {
+      const full = song.sample ? song : await loadSong(song);
+      if (turn === this.turn) { const first = start(full); this.base.set(song.id, snap(first)); this.setState({ song: full, ...first, ...clear }); this.draw(full); }
+    } catch (e) {
+      if (turn === this.turn) this.setState({ loading: false, folder: song.title + ': ' + (e.name === 'Error' ? e.message : 'I couldn’t read this folder. If it’s online-only in Dropbox, make it available offline first.') });
+    }
+  }
+  // ---- the preview. `at` is the playhead, in beats from the top of the count-off.
+  heard(t) {
+    const st = this.state, inSet = st.view === 'set', mute = inSet ? st.setMute : st.mute, solo = inSet ? st.setSolo : st.solo, on = (set) => inSet ? set[t.group || t.name] : set[t.name] || set['group ' + t.group];
+    return !on(mute) && (!Object.values(solo).some(Boolean) || on(solo));
+  }
+  arrOf(x) { const st = this.state; return x.id === st.song.id && !st.loading ? st.arr : this.kept.has(x.id) ? this.kept.get(x.id).arr : x.arr || fresh(x); }
+  clickOf(x) { const st = this.state; return x.id === st.song.id && !st.loading ? st.click : this.kept.has(x.id) ? this.kept.get(x.id).click : start(x).click; }
+  // The timeline on screen: one song, or the whole set. `find` gives the run and seconds for a beat, `beat` the way back.
+  line() {
+    const st = this.state;
+    if (st.view === 'set') {
+      const set = layOut(this.setList(), (x) => this.arrOf(x)), c = setClock(set, (x) => this.arrOf(x), (x) => this.clickOf(x));
+      return { ...c, all: set.total, set };
+    }
+    use(st.song);
+    const { arr, song } = st, tempo = playTempo(arr), scale = song.scale || 1, all = arr.reduce((a, x) => a + SECTIONS[x.s][1], 0) * BB, clock = (b) => secondsAt(tempo, b) / scale;
+    return { all, clock, find: (b) => ({ run: 0, sec: clock(b) }), beat: (_, t) => beatAt(tempo, t * scale), plan: () => { use(song); return playPlan(without(song, st.out), arr, st.click); } };
+  }
+  get head() { return this.state.view === 'set' ? this.setAt : this.at; }
+  set head(beat) { if (this.state.view === 'set') this.setAt = beat; else this.at = beat; }
+  play(beat) {
+    const st = this.state; if (st.loading && st.view !== 'set') return;
+    const line = this.line(), from = line.find(beat >= line.all - 0.01 ? 0 : Math.max(0, beat));
+    this.run = from.run; this.head = line.beat(from.run, from.sec);
+    if (!window.AudioContext) { this.setState({ bad: [['this browser', 'none']] }); return; }
+    this.setState({ playing: 'loading', bad: [] });
+    this.player.play(line.plan(from.run), from.sec, st.volume, (t) => this.heard(t)).catch(() => { this.player.stop(); this.setState({ playing: '', bad: [['this song', 'unreadable']] }); });
+  }
+  halt(beat) {
+    if (this.player.run) { this.head = this.line().beat(this.run, this.player.position()); this.player.stop(); this.setState({ playing: '' }); }
+    if (beat !== undefined) this.at = beat;
+  }
+  seek(beat) { if (this.state.playing) this.play(beat); else { this.head = beat; this.paint(); } }
+  told(what, bad) {
+    if (what === 'end') {
+      this.head = 0;
+      if (this.state.view === 'set') { const { runs, set } = this.line(), next = runs[this.run + 1]; if (next) { this.setAt = next[0].g.begin; this.setState({ now: set.songs.indexOf(next[0].g) }); } }   // wait at the song after the stop
+    }
+    this.setState({ playing: what === 'end' ? '' : 'on', bad: [...bad] });
+  }
+  mix(side, name) { const now = this.state[side]; this.setState({ [side]: { ...now, [name]: !now[name] } }, () => this.player.mix((t) => this.heard(t))); }
+  // Moves the playhead and the clock without redrawing the page.
+  paint() {
+    cancelAnimationFrame(this.frame);
+    const line = document.getElementById('playhead'), text = document.getElementById('clock'); if (!line || !text || (this.state.loading && this.state.view !== 'set')) return;
+    const { clock, beat, all } = this.line(), box = line.closest('.scroll');
+    const draw = () => {
+      const on = !!this.player.run, at = on ? beat(this.run, this.player.position()) : Math.min(all, this.head), part = Math.min(1, at / all);
+      line.style.left = part * 100 + '%';
+      const now = clockText(Math.floor(clock(at) + 0.001)); if (text.textContent !== now) text.textContent = now;
+      if (!on) return;
+      const x = part * line.parentNode.clientWidth, wide = box.clientWidth - 182;
+      if (line.parentNode.clientWidth > wide + 1 && (x < box.scrollLeft || x > box.scrollLeft + wide - 8)) box.scrollLeft = x - 24;
+      this.frame = requestAnimationFrame(draw);
+    };
+    draw();
+  }
+  park(arr, pick) { use(this.state.song); this.halt(arr.slice(0, pick).reduce((a, x) => a + SECTIONS[x.s][1], 0) * BB); }
+  change(arr, pick, out = this.state.out) { this.park(arr, pick); this.setState({ arr, pick, out, past: [...this.state.past, { arr: this.state.arr, pick: this.state.pick, out: this.state.out }], step: -1, sent: false, failed: '' }); }
+  // `to` is the gap it lands in, counted before it is lifted out.
+  move(from, to) {
+    if (to === from || to === from + 1) return;
+    const arr = this.state.arr.slice(), [x] = arr.splice(from, 1), at = to > from ? to - 1 : to;
+    arr.splice(at, 0, x);
+    this.change(arr, at);
+  }
+  grab(e) {
+    if (e.button || this.release) return;
+    const strip = e.currentTarget, x0 = e.clientX, id = e.pointerId;
+    const spots = () => [...strip.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+    const from = spots().findIndex((r) => x0 >= r.left && x0 < r.right);
+    if (from < 1) return;                                   // the count-off stays first
+    let live = false, to = from;
+    const onMove = (ev) => {
+      if (ev.pointerId !== id || (!live && Math.abs(ev.clientX - x0) < 6)) return;
+      live = true;
+      const r = spots();
+      to = Math.max(1, r.filter((q) => ev.clientX > q.left + q.width / 2).length);
+      this.setState({ drag: { from, to } });
+    };
+    const stop = (ev) => {
+      if (ev.type === 'keydown' ? ev.key !== 'Escape' : ev.pointerId !== id) return;
+      this.release();
+      if (!live) return;
+      this.dragged = true; setTimeout(() => { this.dragged = false; }, 0);   // swallow the click that follows
+      this.setState({ drag: null });
+      if (ev.type === 'pointerup') this.move(from, to);
+    };
+    const on = [['pointermove', onMove], ['pointerup', stop], ['pointercancel', stop], ['keydown', stop]];
+    this.release = () => { on.forEach(([n, f]) => window.removeEventListener(n, f)); this.release = null; };
+    on.forEach(([n, f]) => window.addEventListener(n, f));
+  }
+  run(step) {
+    this.setState({ step });
+    if (step < STEPS.length) this.timer = setTimeout(() => this.run(step + 1), 700);
+  }
+  relist(list) { this.halt(); this.setState({ list, step: -1, sent: false, failed: '' }); }
+  swap(i, j) {
+    const list = this.state.list.slice();
+    [list[i], list[j]] = [list[j], list[i]];
+    this.setState({ now: this.state.now === i ? j : this.state.now === j ? i : this.state.now }); this.relist(list);
+  }
+  async addToSet(id) {
+    const song = this.state.songs.find((x) => x.id === id);
+    if (!song) return;
+    try {
+      const full = song.sample ? song : { ...await loadSong(song), folder: song.title }; this.draw(full);
+      this.setState({ now: this.state.list.length }); this.relist([...this.state.list, item(full, 'stop')]);
+    } catch (e) { this.setState({ folder: song.title + ': I couldn’t read this folder.' }); }
+  }
+  setVals(set, now, put, pcs) {
+    const st = this.state, last = set.songs.length - 1, tint = ['#ffc98f', '#b9d9ee', '#fff27a', '#c9e7b5'], pick = (i, at) => () => { this.setState({ now: i }); this.seek(at === undefined ? set.songs[i].begin : at); };
+    const bpms = set.songs.flatMap((g) => g.tempo.map((q) => q[1])), lo = Math.min(...bpms), hi = Math.max(...bpms), y = (v) => (22 - (v - (lo + hi) / 2) * Math.min(1.9, 34 / (hi - lo || 1))).toFixed(1);
+    const steps = set.songs.flatMap((g) => g.tempo);
+    const heardAt = (g) => (beat) => { const q = g.parts.find((z) => beat < z.end) || g.parts[g.parts.length - 1]; if (beat >= g.start) return q.from + beat - q.at; const b = g.song.sections[0][1] * g.bb - (g.start - beat); return b < 0 ? null : b; };
+    const drawn = (g, lane, from, to) => { const w = (to - from) / 2, made = this.clickOf(g.song) !== 'pack' && lane === 'Click Track', at = heardAt(g); return this.waveOf(['set', g.song.id, lane, made, from - g.begin, to - g.begin, this.outOf(g.song), g.parts.map((z) => z.from)].join('|'), () => made ? tickPath(w, 2 / g.song.sig[1]) : peakPath(0, w, g.song, this.loud(g.song, (x) => (x.group || x.name) === lane), (x) => at(from + x * 2))); };
+    const clip = (g, name, from, to, fade, lane) => {
+      const w = (to - from) / 2, id = name + g.song.title + '|' + Math.ceil(w), o = w - fade / 2;
+      return { name, left: pcs(from), width: pcs(to - from), box: '0 0 ' + w + ' 16', wave: APP && g.song.sound ? drawn(g, lane, from, to) : WAVES[id] || (WAVES[id] = wave(name + g.song.title, Math.ceil(w))), shade: fade ? 'M' + w + ' 16V0H' + o + 'Z' : 'M0 0', line: fade ? 'M' + o + ' 0L' + w + ' 16' : 'M0 0' };
+    };
+    const lane = (name, color, clips) => ({ name, color, clips, mixes: name !== 'TEMPO', mute: () => this.mix('setMute', name), solo: () => this.mix('setSolo', name), muted: !!st.setMute[name], soloed: !!st.setSolo[name], muteAria: 'Mute ' + name, soloAria: 'Solo ' + name,
+      muteBg: st.setMute[name] ? '#ffad56' : '#e9e9e9', soloBg: st.setSolo[name] ? '#0b57c2' : '#e9e9e9', soloInk: st.setSolo[name] ? '#ffffff' : '#111111' });
+    const lanes = [lane('Click Track', '#ffffff', set.songs.map((g) => clip(g, 'Click', g.begin, g.hand, 0, 'Click Track'))),
+      lane('Guide', '#ffffff', set.songs.filter((g) => g.song.tracks.some((t) => t[0] === 'Guide')).map((g) => clip(g, 'Guide', g.begin, g.hand, 0, 'Guide'))),
+      lane('TEMPO', '#d98080', set.songs.map((g) => clip(g, 'Tempo leader', g.begin, g.hand, 0, 'Click Track'))),
+      ...GROUPS.map(([name, color]) => lane(name, color, set.songs.filter((g) => g.song.tracks.some((t) => t[0] === name)).map((g) => {
+        const kids = g.song.tracks.find((t) => t[0] === name)[2];
+        return clip(g, kids.length === 1 ? kids[0][0] : kids.length + ' stems', g.joined || g.parts[0].from > g.song.sections[0][1] * g.bb ? g.start : g.begin, g.end, g.overlap, name);
+      })))].filter((x) => x.clips.length);
+    const g = set.songs[now], next = set.songs[now + 1], after = now === last && g.x.after === 'crossover' ? 'stop' : g.x.after, crosses = !!next && after === 'crossover';
+    const into = next && next.secs[0][2];
+    const says = crosses ? g.song.title + ' fades out while ' + next.song.title + ' counts in, then it goes straight into ' + into + '.'
+      : after === 'stop' ? g.song.title + ' ends and playback stops' + (next ? '. Start ' + next.song.title + ' when you are ready.' : '.')
+      : next ? g.song.title + ' ends, then ' + next.song.title + ' starts with its count-in, going into ' + into + '.' : g.song.title + ' is the last song, so there is nothing to go on to yet.', also = (g.x.extra || []).length ? ' This setlist also sets ' + g.x.extra.join(', ') + '.' : '';
+    return {
+      playJoin: () => this.play(Math.max(g.begin, (crosses ? g.hand : g.end) - 4 * g.bb)), noJoin: !next || after === 'stop', joinLabel: crosses ? 'Play the crossover' : 'Play the change', setLength: st.view === 'set' ? clockText(this.line().seconds) : '',
+      setW: Math.max(780, set.songs.length * 230 + 182) * st.zoom + 'px', lanes, overlaps: set.songs.filter((q) => q.overlap > 0).map((q) => ({ left: pcs(q.hand), width: pcs(q.end - q.hand) })),
+      setBox: '0 0 ' + set.total + ' 44', setTempo: steps.map(([t, v], i) => (i ? 'H' + t + 'V' : 'M' + t + ' ') + y(v)).join('') + 'H' + set.total, setRange: tidy(lo) + ' to ' + tidy(hi) + ' BPM',
+      setSongs: set.songs.map((q, i) => ({ title: q.song.title, info: [q.song.key, q.song.bpm && tidy(q.song.bpm) + ' BPM'].filter(Boolean).join(', '), time: clockText(q.clock), left: pcs(q.begin), width: pcs(q.hand - q.begin), on: i === now, bg: i === now ? '#ffad56' : tint[(i + 1) % 4], pick: pick(i) })),
+      joins: set.songs.map((q, i) => ({ id: 'join' + i, last: i === last, after: i === last && q.x.after === 'crossover' ? 'stop' : q.x.after, aria: 'After ' + q.song.title, set: (e) => { this.setState({ now: i }); put(i, { after: e.target.value }); },
+        left: i === last ? 'calc(100% - 110px)' : 'max(0px, calc(' + pcs(q.overlap ? (q.hand + q.end) / 2 : (q.end + q.next) / 2) + ' - 54px))', bg: q.x.after === 'crossover' && i !== last ? '#a9cfe8' : q.x.after === 'continue' ? '#c9e7b5' : '#e9e9e9' })),
+      setSecs: set.songs.flatMap((q, i) => q.parts.filter((z) => z.at < q.hand).map((z) => { const w = Math.min(z.end, q.hand) - z.at, room = w / set.total * 780 * st.zoom; return { name: z.name, short: room > z.name.length * 9 ? z.name : z.name[0] + (z.name.match(/\d/) || [''])[0], aria: q.song.title + ', ' + z.label, left: pcs(z.at), width: pcs(w), bg: i === now ? '#af3333' : '#7d4a4a', fg: '#ffffff', pick: pick(i, z.at) }; })),
+      setlist: set.songs.map((q, i) => ({ n: i + 1, title: q.song.title, info: q.song.info || '', on: i === now, bg: i === now ? '#ffad56' : 'transparent', first: i === 0, last: i === last, pick: pick(i), upAria: 'Move ' + q.song.title + ' up', downAria: 'Move ' + q.song.title + ' down', up: () => i && this.swap(i, i - 1), down: () => i < last && this.swap(i, i + 1) })),
+      me: { title: g.song.title, info: g.song.info || '', start: g.secs.length < g.all.length ? g.x.start : '', starts: [{ v: '', label: 'The beginning' }, ...g.all.slice(1).filter((q, i, a) => a.findIndex((z) => z[2] === q[2]) === i).map((q) => ({ v: q[2], label: q[2] }))], setStart: (e) => put(now, { start: e.target.value }),
+        choices: [['stop', 'Stop'], ['continue', 'Next song'], ['crossover', 'Crossover']].map(([v, label]) => ({ label, on: after === v, off: v === 'crossover' && !next, bg: after === v ? '#ffad56' : '#e9e9e9', go: () => put(now, { after: v }) })),
+        crosses, length: String(next ? next.x.count : 2), setLength: (e) => put(now + 1, { count: +e.target.value }), says: says + also, alone: !last, removeAria: 'Remove ' + g.song.title,
+        remove: () => { this.setState({ now: Math.max(0, now - 1) }); this.relist(st.list.filter((_, j) => j !== now)); },
+        open: () => { if (!st.songs.some((q) => q.id === g.song.id)) this.setState({ songs: [...st.songs, st.list[now].song] }); this.setState({ view: 'song', step: -1, sent: false, failed: '' }); this.show(st.songs.find((q) => q.id === g.song.id) || st.list[now].song); } }
+    };
+  }
+  renderVals() {
+    const st = this.state, clear = { step: -1, sent: false, failed: '' }, song = st.song;
+    use(song);
+    const ORIGINAL = fresh(song), KEYS = keysFor(song.key);
+    const arr = st.arr, total = arr.reduce((a, x) => a + SECTIONS[x.s][1], 0), all = total * BB;
+    let bar = 1;
+    const sections = arr.map(({ s }, i) => {
+      const [name, bars] = SECTIONS[s], from = bar, on = st.pick === i; bar += bars;
+      const short = !i ? '' : st.zoom > 1 ? name : name === 'Instrumental' ? 'Inst' : name[0] + (name.match(/\d/) || [''])[0];
+      return { name, bars, from, to: bar - 1, short, on, aria: name + (i ? ', bars ' + tidy(from - COUNT) + ' to ' + tidy(bar - 1 - COUNT) : ', ' + tidy(bars) + (bars === 1 ? ' bar' : ' bars')),
+        cursor: i ? 'grab' : 'pointer', fade: st.drag && st.drag.from === i ? 0.5 : 1,
+        bg: i ? on ? '#ffffff' : '#af3333' : '#8c8c8c', fg: on ? '#111111' : '#ffffff', pick: () => { if (!this.dragged) { this.setState({ pick: i, track: null }); this.seek((sections[i].from - 1) * BB); } } };
+    });
+    const p = sections[st.pick], a = (p.from - 1) * BB, b = p.to * BB;
+    const tempo = playTempo(arr);
+    const inside = tempo.filter(([t], i) => t < b && (i + 1 < tempo.length ? tempo[i + 1][0] : all) > a).map((x) => x[1]);
+    const lo = Math.min(...inside), hi = Math.max(...inside);
+    const low = Math.min(...TEMPO.map((x) => x[1])), high = Math.max(...TEMPO.map((x) => x[1]));
+    const y = (bpm) => (22 - (bpm - (low + high) / 2) * Math.min(1.9, 34 / (high - low || 1))).toFixed(1);
+    const tempoPath = tempo.map(([t, v], i) => (i ? 'H' + t + 'V' : 'M0 ') + y(v)).join('') + 'H' + all;
+    const pc = (bars) => (bars / total * 100) + '%';
+    // Two units of drawing per bar, so a beat is half a unit.
+    const draw = (list) => list.map((q) => {
+      const x0 = q.from * 2, x1 = x0 + q.bars * 2, k = Math.min(1, q.bars * BB / (q.fi + q.fo || 1)), i1 = x0 + q.fi * k * 2 / BB, o0 = x1 - q.fo * k * 2 / BB;
+      return { left: pc(q.at), width: pc(q.bars), box: x0 + ' 0 ' + q.bars * 2 + ' 16',
+        shade: (q.fi ? 'M' + x0 + ' 16V0H' + i1 + 'Z' : '') + (q.fo ? 'M' + x1 + ' 16V0H' + o0 + 'Z' : '') || 'M0 0',
+        line: (q.fi ? 'M' + x0 + ' 16L' + i1 + ' 0' : '') + (q.fo ? 'M' + o0 + ' 0L' + x1 + ' 16' : '') || 'M0 0' };
+    });
+    const startsClean = arr[1].s === 1, stems = pieces(arr);
+    if (!startsClean) stems.shift();                       // no stems under the count-off unless they were recorded there
+    const plain = arr.map((x) => ({ s: x.s, fi: 'auto', fo: 'auto' })), noFade = (list) => list.map((q) => ({ ...q, fi: 0, fo: 0 }));
+    const clipsFor = { stem: draw(stems), click: draw(noFade(pieces(plain))), guide: draw(noFade(pieces(plain, true))) };
+    const jumps = arr.filter((x, i) => i > 1 && arr[i - 1].s !== x.s - 1).length;
+    const isOriginal = arr.length === ORIGINAL.length && arr.every((x, i) => x.s === i && x.fi === 'auto' && x.fo === 'auto');
+    const orderText = (st.out.length ? 'leave out: ' + st.out.join('; ') + '\n\n' : '') + 'Arrangement:\n' + orderLines(song, arr).join('\n') + '\n';
+    const me = arr[st.pick], last = arr.length - 1;
+    const setFade = (side) => (e) => this.change(arr.map((x, i) => i === st.pick ? { ...x, [side]: e.target.value } : x), st.pick);
+    const jumpOut = st.pick < last ? arr[st.pick + 1].s !== me.s + 1 : me.s !== SECTIONS.length - 1;
+    const fadeList = (auto, now) => [{ v: 'auto', label: 'Auto (' + auto + ')' }, ...[...new Set([0, BEAT, 2 * BEAT, BB, 2 * BB, ...(now === 'auto' ? [] : [+now])])].sort((x, z) => x - z).map((v) => ({ v: String(v), label: v ? said(v) : 'None' }))];
+    const shift = KEYS.find((k) => k[0] === st.key)[1];
+    const all_ = song.tracks.flatMap(([group, color, kids]) => (kids || []).map(([n, c, id]) => ({ id: id || n, name: n, group, color: c || color }))), stemCount = all_.length - st.out.length, picked = all_.find((x) => x.id === st.track && !st.out.includes(x.id));
+    const mixer = (key, name) => ({ mixes: name !== 'TEMPO', mute: () => this.mix('mute', key), solo: () => this.mix('solo', key), muted: !!st.mute[key], soloed: !!st.solo[key], muteAria: 'Mute ' + name, soloAria: 'Solo ' + name,
+      muteBg: st.mute[key] ? '#ffad56' : '#e9e9e9', soloBg: st.solo[key] ? '#0b57c2' : '#e9e9e9', soloInk: st.solo[key] ? '#ffffff' : '#111111' });
+    const self = this, size = Math.ceil(SECTIONS.reduce((x, z) => x + z[1], 0) * 2), rows = [], stem = (name, color, indent, id) => rows.push({ id, fixed: !id, loose: !!id, chosen: !!id && st.track === id, chosenBg: st.track === id ? '#ffffff' : 'transparent', edge: st.track === id ? '#111111' : 'transparent', choose: () => this.setState({ track: st.track === id ? null : id }), keys: (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (stemCount > 1) this.drop(id); } }, stem: true, group: false, name, clip: name === 'TEMPO' ? 'Tempo leader, matches the click' : name, color, indent, h: '34px', clips: clipsFor[name === 'Click Track' || name === 'TEMPO' ? 'click' : name === 'Guide' ? 'guide' : 'stem'], wave: WAVES[name + '|' + size] || (WAVES[name + '|' + size] = wave(name === 'TEMPO' ? 'Click Track' : name, size)), ...mixer(name, name) });
+    if (APP && song.sound) rows.push = function (row) {     // the real waveforms
+      if (row.stem) { const mine = row.name === 'TEMPO' ? 'Click Track' : row.name, made = mine === 'Click Track' && st.click !== 'pack'; row.wave = self.waveOf(song.id + '|' + (row.id || mine) + '|' + made, () => made ? tickPath(size, 2 * BEAT / BB) : peakPath(0, size, song, self.loud(song, (x) => row.id ? x.id === row.id : x.name === mine), (x) => x * BB / 2)); }
+      return Array.prototype.push.call(this, row);
+    };
+    without(song, st.out).tracks.forEach(([name, color, kids]) => {
+      if (!kids) { if (st.click !== 'none' || name !== 'Click Track') stem(name, color, '8px'); return; }
+      const open = !st.shut[name];
+      rows.push({ stem: false, group: true, name, color, open, h: '24px', turn: open ? 'none' : 'rotate(-90deg)', fold: () => this.setState({ shut: { ...st.shut, [name]: open } }), ...mixer('group ' + name, name) });
+      if (open) kids.forEach(([n, c, id]) => stem(n, c || color, '25px', id || n));
+    });
+    const grid = Array.from({ length: Math.ceil((total - COUNT) / 8) }, (_, i) => ({ bar: i * 8 + 1, left: pc(COUNT + i * 8) }));
+    const running = st.step >= 0 && st.step < STEPS.length, done = st.step >= STEPS.length;
+    const arrOf = (x) => this.arrOf(x);
+    const set = layOut(this.setList(), arrOf), now = Math.min(st.now, st.list.length - 1), pcs = (x) => (x / set.total * 100) + '%';
+    const put = (at, change) => this.relist(st.list.map((x, j) => j === at ? { ...x, ...change } : x));
+    const setText = this.setText();
+    const setView = st.view === 'set', real = !APP && !song.sample && !setView && st.view === 'song';
+    const source = song.problem ? song.problem.replace(/\.?$/, '. ') : song.from === 'song.txt' ? 'Sections from song.txt. ' : song.from === 'pack' ? 'Sections from the pack’s Ableton set. ' : song.from === 'guess' ? 'Placeholder sections: this folder has no song.txt or readable Ableton set. ' : '';
+    const build = {
+      running, done, pct: Math.min(100, (st.step + 1) * 25) + '%',
+      title: st.view === 'template' ? 'Template checked' : running ? STEPS[st.step] : done ? (st.sent ? 'Opened in Ableton Live' : 'Your set is ready') : setView ? st.list.length + ' songs ready to build' : st.loading ? 'Reading the song folder' : 'Ready to build',
+      note: st.view === 'template' ? '' : setView && !running && !done ? 'About ' + clockText(set.seconds) + ' of music, not counting stops' + (st.list.some((x) => x.song.info === 'Example song') ? '. Goodness of God and Gratitude are made-up examples' : '') : real && st.text ? (song.hasText ? '' : 'It has no song.txt yet, so first run: python3 session_builder.py new, then the song folder. ') + 'This preview can’t build yet. In Terminal, type python3 session_builder.py build and drag the song folder in' : done ? (st.sent ? 'AbleSet picks up the song and its sections' : 'Saved in Builds. Earlier sets are kept') : (shift ? 'Moves ' + (shift > 0 ? 'up ' : 'down ') + Math.abs(shift) + (Math.abs(shift) === 1 ? ' semitone' : ' semitones') + ', except drums. ' : 'Original key. ') + (setView ? '' : source) + (isOriginal ? '' : jumps ? 'Rearranged, with ' + jumps + (jumps === 1 ? ' cut. ' : ' cuts. ') : 'Rearranged. ') + 'Stems warped as Complex. Ends with ' + st.after,
+      label: running ? 'Building' : done ? (st.sent ? 'Show in Finder' : 'Open in Ableton') : setView ? 'Build setlist' : real ? 'How to build' : 'Build set',
+      act: () => { if (running) return; if (real) { this.setState({ text: true }); return; } done ? this.setState({ sent: true }) : this.run(0); }
+    };
+    const tpl = this.lib.template, places = this.lib.settings;
+    if (APP) {
+      const dirty = setView ? this.setDirty() || st.list.some((x) => this.dirty(x.song.id)) : this.dirty(song.id), guess = !setView && song.from === 'guess', result = this.result;
+      Object.assign(build, { title: st.failed ? 'That didn’t work' : st.view === 'settings' ? 'Settings are saved as you change them' : st.view === 'template' ? (tpl.error ? 'Template needs fixing' : 'Template checked') : running ? 'Building your set' : done ? (st.sent ? 'Opening in Ableton Live' : 'Your set is ready') : dirty ? 'Changes not saved yet' : build.title,
+        note: st.failed ? st.failed : st.view === 'template' || st.view === 'settings' ? '' : running ? 'Copying the stems and writing the Ableton set' : done && result ? 'Saved in ' + result.where + ' as ' + result.name + '. ' + result.notes.map((x) => x.replace(/^./, (c) => c.toUpperCase())).join(' ') : song.sample && !setView ? 'Put song folders in Songs, then press Refresh.' : guess ? 'I don’t know this song’s sections yet. Fill in song.txt, save it, then press Refresh.' : build.note,
+        label: running ? 'Building' : done ? (st.sent ? 'Show in Finder' : 'Open in Ableton') : guess ? 'Edit song.txt' : setView ? 'Build setlist' : 'Build song', running: running || (song.sample && !setView),
+        act: () => { if (running) return; if (done && result) { api('open', { path: result.path, how: st.sent ? 'finder' : 'live' }).then(() => this.setState({ sent: true }), (e) => this.setState({ failed: e.message })); this.setState({ failed: '' }); return; } guess ? this.editText() : this.make(); } });
+      build.dirty = dirty;
+    }
+    build.bar = running && !APP;
+    const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
+    const mute = set.songs.filter((g) => !(g.song.sound || []).length).map((g) => g.song.title), from = set.songs[now], to = set.songs[now + 1], differ = to && from.overlap > 0 && Math.abs(to.tempo[0][1] - from.tempo[from.tempo.length - 1][1]) > 0.005;
+    const setSays = mute.length ? 'You only hear a click for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it’s a sample.' : ', because they’re samples.') + ' Add songs from your folders to hear stems.' : differ ? from.song.title + ' keeps its own tempo under the count-in here. Live matches it to ' + tidy(to.tempo[0][1]) + ' BPM.' : 'Plays in the original keys, up to the next Stop.';
+    const playNote = st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.'
+      : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click. Open a song folder to hear its stems.' : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : shift || (song.scale || 1) !== 1 ? 'Plays at the ' + [shift && 'original key', (song.scale || 1) !== 1 && 'recorded tempo'].filter(Boolean).join(' and ') + ', not the one you picked.' : 'Plays your stems with these cuts and fades.';
+    const n = st.list.length, look = st.find.trim().toLowerCase(), shown = st.songs.filter((x) => x.title.toLowerCase().includes(look));
+    return {
+      tabs: [['song', 'Songs'], ['set', 'Setlist'], ['template', 'Template'], ...(APP ? [['settings', 'Settings']] : [])].map(([id, label]) => ({ label, on: st.view === id, bg: st.view === id ? '#ffad56' : '#e9e9e9', go: () => { clearTimeout(this.timer); this.halt(); this.setState({ view: id, ...clear }); } })),
+      app: !!APP, demo: !APP, save: () => this.save(), noSave: !build.dirty || running, refresh: async () => { if (await this.settle()) this.load(); }, extraFolders: !!APP && this.lib.roots.length > 1,
+      forget: async () => { if (await this.settle()) { try { await api('forget', {}); await this.load(); } catch (e) { this.setState({ failed: e.message }); } } },
+      setTitle: st.setTitle, setSetTitle: (e) => this.setState({ setTitle: e.target.value }), savedSets: this.lib.setlists.map((x) => ({ v: x.name })), openSet: (e) => { const v = e.target.value; e.target.value = ''; this.openSet(v); }, newSet: () => this.newSet(),
+      trackOn: !!picked, sectionOn: !picked, anyOut: st.out.length > 0, outs: all_.filter((x) => st.out.includes(x.id)).map((x) => ({ name: x.name, back: () => this.change(arr, st.pick, st.out.filter((q) => q !== x.id)) })),
+      track: picked ? { ...picked, only: stemCount < 2, says: stemCount < 2 ? 'This is the last track, so it has to stay.' : 'Removing it leaves it out of the preview and the set you build. The audio file stays in the song folder.', remove: () => this.drop(picked.id) } : { color: '#d4d4d4' },
+      textLabel: APP ? 'Edit song.txt' : 'Text for song.txt', tplVersion: !APP ? 'Saved by Ableton Live 12.4.17' : tpl.version ? 'Saved by ' + tpl.version : '', anyGroups: !APP || (tpl.groups || []).length > 0,
+      isSong: st.view === 'song', isSet: setView, isTemplate: st.view === 'template',
+      ledBy: 'Led by TEMPO', ableText: st.sent ? 'AbleSet has this set' : 'AbleSet waiting for a set',
+openSong: () => this.open(false), openMaster: () => this.open(true), folderNote: st.folder || 'Showing a sample song', manySongs: st.songs.length > 8, find: st.find, setFind: (e) => this.setState({ find: e.target.value }),
+      songList: shown.map((x) => ({ title: x.title, info: x.info, on: x.id === song.id, bg: x.id === song.id ? '#a9cfe8' : 'transparent', go: () => this.show(x) })), noMatch: !shown.length,
+      bpmText: song.bpm ? song.bpm.toFixed(2) : 'Not set', sigText: song.sig.join(' / '),
+      orderHelp: song.hasText || song.sample ? 'Paste this at the end of the song\'s song.txt, then build it. Replace any Arrangement already there.' : 'This song has no song.txt yet. Make one with the builder\'s new command, then paste this at the end of it.',
+      planOpen: st.plan, togglePlan: () => this.setState({ plan: !st.plan }),
+      key: st.key, setKey: (e) => this.setState({ key: e.target.value, ...clear }),
+      keys: KEYS.map(([v, s]) => ({ v, label: s && v[0] !== '+' && v[0] !== '\u2212' ? v + ' (' + (s > 0 ? '+' : '\u2212') + Math.abs(s) + ')' : s || !song.key ? v : v + ' (original)' })),
+      click: st.click, setClick: (e) => { this.halt(); this.setState({ click: e.target.value, ...clear }); },
+      after: st.after, setAfter: (e) => this.setState({ after: e.target.value, ...clear }),
+      grab: (e) => this.grab(e), dragging: !!st.drag, dropLeft: st.drag ? pc(st.drag.to < arr.length ? sections[st.drag.to].from - 1 : total) : '0%',
+      movable: st.pick > 0, fadeIn: me.fi, fadeOut: me.fo, setFadeIn: setFade('fi'), setFadeOut: setFade('fo'),
+      playStop: () => st.playing ? this.halt() : this.play(this.head), playLabel: st.playing ? 'Stop' : 'Play', playIcon: st.playing ? 'M1 1h8v8H1z' : 'M1 0l9 5-9 5z', playBg: st.playing ? '#c9e7b5' : '#e9e9e9', playNote,
+      playInto: () => this.play(a - 2 * BB), noInto: !st.pick, intoLabel: 'Play into ' + (st.pick ? p.name : 'section'), playLength: clockText(secondsAt(tempo, all) / (song.scale || 1)),
+      volume: st.volume, setVolume: (e) => { const v = +e.target.value; this.player.volume(v); this.setState({ volume: v }); },
+      seekTo: (e) => { const r = e.currentTarget.getBoundingClientRect(), bars = Math.floor((e.clientX - r.left) / r.width * total + 0.001); this.seek(Math.max(0, bars) * BB); },
+      fadeIns: fadeList('none', me.fi), fadeOuts: fadeList(jumpOut ? said(1) : 'none', me.fo),
+      earlier: () => this.move(st.pick, st.pick - 1), later: () => this.move(st.pick, st.pick + 2), noEarlier: st.pick < 2, noLater: st.pick === last,
+      copy: () => this.change([...arr.slice(0, st.pick + 1), { ...me }, ...arr.slice(st.pick + 1)], st.pick + 1),
+      drop: () => this.change(arr.filter((_, i) => i !== st.pick), Math.min(st.pick, last - 1)), only: last < 2,
+      noUndo: !st.past.length, undo: () => { const was = st.past[st.past.length - 1]; if (was) { this.park(was.arr, was.pick); this.setState({ ...was, past: st.past.slice(0, -1), ...clear }); } },
+      isOriginal, original: () => this.change(ORIGINAL, 1),
+      showText: st.text && (!APP || setView), toggleText: () => APP && st.view === 'song' ? this.editText() : this.setState({ text: !st.text }), orderText, selectAll: (e) => e.target.select(),
+      tempoBox: '0 0 ' + all + ' 44', sections, tempoPath, rows, grid, build, canBuild: st.view === 'song' || setView, isSettings: st.view === 'settings', songPlace: places.own ? 'own' : 'one', oneFolder: !places.own, songPath: places.songs.path, songsUsual: places.songs.usual, setPath: places.sets.path, setsUsual: places.sets.usual,
+      setSongPlace: (e) => this.rehome({ own: e.target.value === 'own' }), pickSongs: () => this.rehome({ choose: 'songs' }), usualSongs: () => this.rehome({ usual: 'songs' }), pickSets: () => this.rehome({ choose: 'sets' }), usualSets: () => this.rehome({ usual: 'sets' }),
+      zoomW: 780 * st.zoom + 'px', zoomIn: () => this.setState({ zoom: Math.min(4, st.zoom * 2) }), zoomOut: () => this.setState({ zoom: Math.max(1, st.zoom / 2) }), reset: () => this.setState(clear),
+      facts: [['Starts', st.pick ? 'Bar ' + tidy(p.from - COUNT) : 'Before bar 1'], ['Length', tidy(p.bars) + (p.bars === 1 ? ' bar' : ' bars')], ['Tempo', !song.bpm ? 'Not set' : lo === hi ? tidy(lo) + ' BPM' : tidy(lo) + ' to ' + tidy(hi) + ' BPM'], ['AbleSet marker', st.pick ? '> ' + p.name : 'Song title']].map(([k, v]) => ({ k, v })),
+      sel: { left: pc(p.from - 1), width: pc(p.bars), name: p.name, gets: st.pick ? 'Drag it to move it' : 'Always first' },
+      addSong: (e) => { this.addToSet(e.target.value); e.target.value = ''; }, addable: st.songs.map((x) => ({ v: x.id, label: x.title })),
+      setNote: APP ? 'This is what Save writes to your Setlists folder.' : 'Save this as a .txt file in the Setlists folder, then build that file. If you changed a song\'s section order, paste its Text for song.txt too.',
+      setText, ...this.setVals(set, now, put, pcs),
+      checks: (APP ? tpl.error ? [['Fix', tpl.error]] : tpl.checks : [['Ready', 'STEM track with an audio clip, copied for any new stem'], ['Ready', 'SECTIONS track, filled with a clip for each section'], ['Ready', 'TEMPO track, silent, leads the tempo with a copy of the click'], ['Rename', 'Click Track to Click Track +CLICK, so AbleSet knows it is the click'], ['Rename', 'Guide to Guide +GUIDE, so AbleSet mutes it when you jump or loop']]).map(([state, text]) => ({ state, text, ink: state === 'Ready' ? '#0f4f00' : state === 'Optional' ? '#3d3d3d' : '#8a2b00' })),
+      groups: (APP ? (tpl.groups || []).map(([n, c]) => [n, c, (GROUPS.find((g) => g[0] === n.toUpperCase()) || [0, '#b9b9b9'])[1]]) : [['DRUMS', 4, '#ff3636'], ['FXs', 3, '#3dc300'], ['BASS', 3, '#cc9927'], ['AG', 3, '#00bfaf'], ['EGS', 11, '#5f8aea'], ['KEYS', 13, '#3dc300'], ['SYNTH/ARP', 5, '#ffa529'], ['VOCALS', 3, '#fff034'], ['CHOIR', 5, '#fff034']]).map(([name, count, bg]) => ({ name, n: count, bg, w: count / (APP ? Math.max(...tpl.groups.map((g) => g[1])) : 13) * 100 + '%' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""Session Builder: the app window for session_builder.py.
+
+    python3 session_app.py install    make "Session Builder" in Applications (Mac)
+    python3 session_app.py            open it without installing
+
+It runs on this computer only: a small server that answers nobody else, and a
+window that talks to it. Keep this file and the 'app' folder next to
+session_builder.py. Needs Python 3.8+ and nothing else.
+"""
+import contextlib
+import io
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import session_builder as sb
+
+HERE = Path(__file__).resolve().parent
+PAGE = HERE / "app"
+MAC = platform.system() == "Darwin"
+HOME = Path(os.environ.get("SESSION_APP_HOME") or
+            (Path.home() / "Library/Application Support/Session Builder" if MAC
+             else Path.home() / ".session-builder"))
+IDLE = 300                       # seconds without a window before the server stops
+READABLE = sb.AUDIO | {".txt"}
+PARTS = ("sections:", "tempo changes:", "arrangement:")
+SAVED = {"play in", "transpose", "click", "after", "leave out"}      # settings the app may change
+
+
+class Refused(Exception):
+    """Something the window should show as it is."""
+
+
+def plain(text, what, limit=200):
+    if not isinstance(text, str) or len(text) > limit or re.search(r"[\r\n\x00]", text):
+        raise Refused(f"I can't use that {what}.")
+    return text.strip()
+
+
+# ------------------------------------------------------------ song files
+
+def draft(folder):
+    """(the song.txt that 'new' would write, whether its sections are placeholders). Writes nothing there."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / folder.name
+        copy.mkdir()
+        for path in folder.rglob("*"):               # the same tree, as links
+            spot = copy / path.relative_to(folder)
+            if path.is_dir():
+                spot.mkdir(parents=True, exist_ok=True)
+            elif path.name.lower() != "song.txt":
+                spot.parent.mkdir(parents=True, exist_ok=True)
+                spot.symlink_to(path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sb.new_song(copy)
+        text = (copy / "song.txt").read_text(encoding="utf-8")
+    return text, "# Name and number of bars." in text
+
+
+def save_song(folder, settings, order=None):
+    """Change only these settings and, if `order` is given, the Arrangement. [] removes it."""
+    path = folder / "song.txt"
+    lines = (path.read_text(encoding="utf-8-sig") if path.exists() else draft(folder)[0]).splitlines()
+    code = [re.sub(r"(^|\s)#(\s.*|$)", "", x).strip().lower() for x in lines]
+    first = next((i for i, x in enumerate(code) if x in PARTS), len(lines))
+    top, rest = lines[:first], lines[first:]
+    for name, value in settings.items():
+        if name not in SAVED:
+            raise Refused(f"I can't change '{name}'.")
+        value = plain(str(value), name, 5000)
+        hits = [i for i, x in enumerate(top)
+                if re.sub(r"(^|\s)#(\s.*|$)", "", x).partition(":")[0].strip().lower() == name]
+        for i in reversed(hits[:-1] if value or name == "play in" else hits):
+            del top[i]
+        if hits and (value or name == "play in"):
+            top[hits[-1] - (len(hits) - 1)] = f"{name}: {value}".rstrip()
+        elif value:
+            at = max((i + 1 for i, x in enumerate(top) if x.strip()), default=0)
+            top.insert(at, f"{name}: {value}")
+    if order is not None:
+        names = [plain(x, "section") for x in order]
+        kept, inside = [], False
+        for x in rest:
+            low = re.sub(r"(^|\s)#(\s.*|$)", "", x).strip().lower()
+            if low in PARTS:
+                inside = low == "arrangement:"
+            if not inside:
+                kept.append(x)
+        while kept and not kept[-1].strip():
+            kept.pop()
+        rest = kept + (["", "Arrangement:"] + names if names else [])
+    write(path, "\n".join(top + rest) + "\n")
+    return path
+
+
+def write(path, text):
+    """Replace a file in one step, so a crash can't leave half of it."""
+    spare = path.with_name(f".{path.name}.{os.getpid()}.part")
+    spare.write_text(text, encoding="utf-8")
+    os.replace(spare, path)
+
+
+def peaks(path, x, count=800):
+    """How loud the file is at `count` even steps, 0 to 1. `x` is where its samples are."""
+    start, frame, bits, frames = (int(x[k]) for k in ("start", "frame", "bits", "frames"))
+    size, little = bits // 8, bool(x["little"])
+    if size not in (2, 3, 4) or not size <= frame <= 1024 or frames < 1:
+        raise Refused("I can't draw that file.")
+    out, read = [], 2048
+    with open(path, "rb") as f:
+        for i in range(count):
+            f.seek(start + i * frames // count * frame)
+            block, top = f.read(read * frame), 0
+            for at in range(0, len(block) - frame + 1, 32 * frame):
+                raw = block[at:at + size]
+                value = (struct.unpack("<f" if little else ">f", raw)[0] if x.get("float") else
+                         int.from_bytes(raw, "little" if little else "big", signed=True) / (1 << bits - 1))
+                top = max(top, abs(value))
+            out.append(round(min(1.0, top), 3) if top == top else 0)
+    return out
+
+
+def template_report(path):
+    try:
+        live = sb.LiveSet(path)
+    except sb.BuildError as e:
+        return {"error": str(e)}
+    names = [live.name(t) for t in live.tracks]
+    flagged = lambda kind, flag: (any(sb.kind(n) == kind for n in names), any(flag in n for n in names))
+    checks = [["Ready", "STEM track with an audio clip, copied for any new stem"]]
+    checks.append(["Ready", "SECTIONS track, filled with a clip for each section"]
+                  if live.sections is not None and live.midi_pattern is not None else
+                  ["Fix", "Add a MIDI clip to any MIDI track, so SECTIONS can be filled"] if live.sections is not None else
+                  ["Optional", "Add a MIDI track named SECTIONS to get a clip for each section"])
+    checks.append(["Optional", "Add an audio track named TEMPO to lead the tempo without being heard"] if live.tempo is None else
+                  ["Fix", "Set TEMPO's output to Sends Only, or you'll hear the click twice"] if live.tempo_is_heard() else
+                  ["Ready", "TEMPO track, silent, leads the tempo with a copy of the click"])
+    for kind, flag, label, why in (("click", "+CLICK", "Click", "so AbleSet knows it is the click"),
+                                   ("cues", "+GUIDE", "Guide", "so AbleSet mutes it when you jump or loop")):
+        there, marked = flagged(kind, flag)
+        if there:
+            checks.append(["Ready", f"{label} track is marked {flag}"] if marked else
+                          ["Rename", f"Add {flag} to the end of your {label} track's name, {why}"])
+    groups = []
+    for g in live.tracks.findall("GroupTrack"):
+        n = sum(1 for t in live.tracks if t.find("TrackGroupId") is not None
+                and t.find("TrackGroupId").get("Value") == g.get("Id"))
+        if n:
+            groups.append([live.name(g), n])
+    return {"version": live.version, "checks": checks, "groups": groups}
+
+
+# ------------------------------------------------------------ the server's work
+
+class Desk:
+    """What the window can ask for. `base` is the folder with session_builder.py in it."""
+
+    def __init__(self, base):
+        self.base, self.songs = base, base / "Songs"
+        self.lock = threading.Lock()
+        self.seen = time.time()
+        self.busy = 0
+        self.built = set()                           # the sets this window may open
+        try:
+            self.added = [x for x in json.loads((HOME / "folders.json").read_text())
+                          if isinstance(x.get("path"), str)]
+        except (OSError, ValueError, AttributeError):
+            self.added = []
+        try:
+            self.places = json.loads((HOME / "settings.json").read_text())
+            self.places = {k: v for k, v in self.places.items() if k in ("own", "songs", "sets")}
+        except (OSError, ValueError, AttributeError):
+            self.places = {}
+
+    # Where finished sets go. Songs go into their own folder unless you pick one folder for all.
+    def usual(self, which):
+        return self.base / ("Builds" if which == "songs" else "Setlist Builds")
+
+    def place(self, which, folder=None):
+        if which == "songs" and self.places.get("own", True) and folder:
+            return folder / sb.EDITS
+        picked = self.places.get(which)
+        if picked and not Path(picked).is_dir():
+            raise Refused(f"The folder for your builds isn't there: {picked}. Connect its drive, or change it in Settings.")
+        return Path(picked) if picked else self.usual(which)
+
+    def settings(self, ask):
+        """Change where sets go, and say where they go now."""
+        places = dict(self.places)
+        if "own" in ask:
+            places["own"] = bool(ask["own"])
+        for which in ("songs", "sets"):
+            if ask.get("usual") == which:
+                places.pop(which, None)
+            if ask.get("choose") == which:
+                picked = pick_folder(f"Choose where your {'song' if which == 'songs' else 'setlist'} builds go")
+                if picked:
+                    path = Path(os.path.abspath(picked))
+                    for root in [self.songs] + [Path(x["path"]) for x in self.added]:
+                        if path == root or root in path.parents:
+                            raise Refused("That's inside your song folders, where builds would look like songs. "
+                                          "Pick a folder outside them.")
+                    places[which] = str(path)
+        if places != self.places:
+            self.places = places
+            HOME.mkdir(parents=True, exist_ok=True)
+            write(HOME / "settings.json", json.dumps(places))
+        return {"own": places.get("own", True),
+                **{w: {"path": str(places.get(w) or self.usual(w)), "usual": w not in places}
+                   for w in ("songs", "sets")}}
+
+    # Only files under the song folders can be read, whatever the window asks for.
+    def allowed(self, text):
+        path = Path(os.path.abspath(plain(text, "path", 4000)))
+        for root in [self.songs] + [Path(x["path"]) for x in self.added]:
+            if path == root or root in path.parents:
+                return path
+        raise Refused("That isn't in one of your song folders.")
+
+    def folder(self, text):
+        path = self.allowed(text)
+        if not path.is_dir() or path == self.songs:
+            raise Refused(f"The song folder '{path.name}' isn't there any more. Press Refresh.")
+        return path
+
+    def listing(self, root, master):
+        files = []
+        for here, folders, names in os.walk(root):
+            folders[:] = sorted(d for d in folders if not d.startswith(".") and d.lower() not in
+                          ("builds", "backup", "setlist builds", sb.EDITS.lower()))
+            for name in sorted(names):
+                path = Path(here) / name
+                if name.startswith(".") or path.suffix.lower() not in sb.AUDIO | {".txt", ".als"}:
+                    continue
+                with contextlib.suppress(OSError):
+                    files.append([path.relative_to(root).as_posix(), path.stat().st_size])
+        return {"path": str(root), "master": master, "files": files}
+
+    def library(self, _):
+        self.songs.mkdir(exist_ok=True)
+        roots = [self.listing(self.songs, True)]
+        roots += [self.listing(Path(x["path"]), bool(x.get("master"))) for x in self.added if Path(x["path"]).is_dir()]
+        sets = []
+        for path in sorted((self.base / "Setlists").glob("*.txt")):
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                sets.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
+        return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
+                "template": template_report(self.base / "template.als")}
+
+    def remember(self):
+        HOME.mkdir(parents=True, exist_ok=True)
+        write(HOME / "folders.json", json.dumps(self.added))
+
+    def choose(self, ask):
+        master = bool(ask.get("master"))
+        picked = pick_folder("Choose the folder that holds all your songs" if master else "Choose a song's folder")
+        if not picked:
+            return {}
+        path = Path(os.path.abspath(picked))
+        found = any(Path(n).suffix.lower() in sb.AUDIO for n, _ in self.listing(path, master)["files"])
+        if found and path != self.songs and self.songs not in path.parents:
+            self.added = [x for x in self.added if x["path"] != str(path)] + [{"path": str(path), "master": master}]
+            self.remember()
+        return {"path": str(path), "found": found}
+
+    def forget(self, _):
+        self.added = []
+        self.remember()
+        return {}
+
+    def draft(self, ask):
+        text, guessed = draft(self.folder(ask["folder"]))
+        return {"text": text, "guessed": guessed}
+
+    def save(self, ask):
+        folder = self.folder(ask["folder"])
+        with self.lock:
+            path = save_song(folder, ask.get("settings") or {}, ask.get("order"))
+        return {"path": str(path), "size": path.stat().st_size}
+
+    def peaks(self, ask):
+        path = self.allowed(ask["path"])
+        if path.suffix.lower() not in sb.AUDIO:
+            raise Refused("That isn't an audio file.")
+        return {"peaks": peaks(path, ask["info"])}
+
+    def save_set(self, ask):
+        name = plain(ask["name"], "name", 80)
+        if not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("."):
+            raise Refused("Give the setlist a name without any of these: / \\ : * ? \" < > |")
+        path = self.base / "Setlists" / f"{name}.txt"
+        if path.exists() and ask.get("was") != name:
+            raise Refused(f"You already have a setlist called '{name}'. Open that one, or pick another name.")
+        path.parent.mkdir(exist_ok=True)
+        text = ask["text"]
+        if not isinstance(text, str) or len(text) > 100000:
+            raise Refused("That setlist is too long.")
+        write(path, text)
+        return {"name": name, "path": str(path)}
+
+    def build(self, ask):
+        with self.lock:
+            self.busy += 1
+            try:
+                if ask.get("folder"):
+                    folder = self.folder(ask["folder"])
+                    songs, name, out = [sb.read_song(folder)], folder.name, self.place("songs", folder)
+                else:
+                    path = Path(self.save_set(ask)["path"])
+                    songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
+                als, notes = sb.build(songs, name, self.base / "template.als", self.base / "Cues", out)
+                self.built.add(als)
+            finally:
+                self.busy -= 1
+        home = self.songs if self.songs in out.parents else self.base
+        where = out.relative_to(home).as_posix() if home in out.parents else str(out)
+        return {"path": str(als), "name": als.stem, "notes": notes, "where": where}
+
+    def open(self, ask):
+        path, how = Path(os.path.abspath(plain(ask["path"], "path", 4000))), ask.get("how")
+        if how in ("live", "finder") and path in self.built:
+            if not path.exists():
+                raise Refused("That set isn't there any more.")
+            show(path, how)
+        elif how == "text" and path.name.lower() == "song.txt":
+            self.allowed(str(path))
+            show(path, how)
+        else:
+            raise Refused("I can't open that.")
+        return {}
+
+
+def pick_folder(prompt):
+    if not MAC:
+        raise Refused("Choosing a folder only works on a Mac so far. Put the songs in 'Songs' instead.")
+    out = subprocess.run(["osascript", "-e", "tell current application to activate", "-e",
+                          f'POSIX path of (choose folder with prompt "{prompt}")'], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def show(path, how):
+    if MAC:
+        subprocess.run(["open"] + {"live": [], "finder": ["-R"], "text": ["-t"]}[how] + [str(path)], check=False)
+    else:
+        raise Refused(f"Open it yourself: {path}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    desk = token = stamp = None
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, body, kind="application/json", extra=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
+                            ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), *extra):
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def trusted(self):
+        """Other web pages open in the browser can't use this: they don't know the token."""
+        host = f"127.0.0.1:{self.server.server_address[1]}"
+        if self.headers.get("Host") != host or self.headers.get("Origin") not in (None, f"http://{host}"):
+            return False
+        return secrets.compare_digest(self.headers.get("X-App") or "", self.token)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path in ("/", "/support.js"):
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_address[1]}":
+                return self.reply(403, {"error": "No."})
+            if url.path == "/support.js":
+                return self.reply(200, (PAGE / "support.js").read_bytes(), "text/javascript; charset=utf-8")
+            page = (PAGE / "index.html").read_text(encoding="utf-8")
+            page = page.replace("<head>", f"<head>\n<script>window.SESSION_APP = {json.dumps(self.token)}</script>", 1)
+            return self.reply(200, page.encode(), "text/html; charset=utf-8")
+        if not self.trusted():
+            return self.reply(403, {"error": "No."})
+        self.desk.seen = time.time()
+        if url.path == "/api/hello":
+            return self.reply(200, {"stamp": self.stamp})
+        if url.path == "/api/file":
+            return self.file(urllib.parse.parse_qs(url.query).get("path", [""])[0])
+        if url.path == "/api/library":
+            return self.work(self.desk.library, None)
+        self.reply(404, {"error": "I don't know that one."})
+
+    do_HEAD = do_GET
+
+    def file(self, text):
+        try:
+            path = self.desk.allowed(text)
+            if path.suffix.lower() not in READABLE:
+                raise Refused("I don't read that kind of file.")
+            size = path.stat().st_size
+            m = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range") or "")
+            first, last = (int(m[1]), min(int(m[2]), size - 1)) if m else (0, size - 1)
+            with open(path, "rb") as f:
+                f.seek(first)
+                body = f.read(max(0, last - first + 1))
+        except (Refused, OSError) as e:
+            return self.reply(404, {"error": str(e)})
+        self.reply(206 if m else 200, body, "application/octet-stream",
+                   [("Content-Range", f"bytes {first}-{last}/{size}")] if m else [])
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if not self.trusted() or not 0 <= size <= 1000000:
+            self.close_connection = True
+            return self.reply(403, {"error": "No."})
+        body = self.rfile.read(size)
+        self.desk.seen = time.time()
+        what = self.path[5:] if self.path.startswith("/api/") else ""
+        if what == "quit":
+            self.reply(200, {})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings"):
+            return self.reply(404, {"error": "I don't know that one."})
+        try:
+            ask = json.loads(body or b"{}")
+        except ValueError:
+            return self.reply(400, {"error": "I couldn't read that."})
+        self.work(getattr(self.desk, what), ask)
+
+    def work(self, job, ask):
+        try:
+            got = job(ask)
+        except (Refused, sb.BuildError) as e:
+            return self.reply(400, {"error": str(e)})
+        except PermissionError as e:
+            return self.reply(400, {"error": f"macOS didn't let me use '{e.filename}'. Allow it in System Settings, "
+                                             "Privacy & Security, Files and Folders."})
+        except (OSError, KeyError, TypeError, ValueError, UnicodeDecodeError) as e:
+            print(time.strftime("%F %T"), repr(e), file=sys.stderr, flush=True)
+            return self.reply(500, {"error": f"Something went wrong: {e}"})
+        self.reply(200, got)
+
+
+def stamp():
+    files = [Path(__file__).resolve(), HERE / "session_builder.py", PAGE / "index.html", PAGE / "support.js"]
+    return f"{HERE}|" + "|".join(str(f.stat().st_mtime_ns) for f in files)
+
+
+def make_server(base=HERE, port=0):
+    desk, token = Desk(base), secrets.token_urlsafe(24)
+    handler = type("Bound", (Handler,), {"desk": desk, "token": token, "stamp": stamp()})
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.daemon_threads = True
+    return server, desk, token
+
+
+def serve():
+    server, desk, token = make_server()
+    HOME.mkdir(parents=True, exist_ok=True)
+    state = HOME / "running.json"
+    fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"port": server.server_address[1], "token": token}, f)
+
+    def watch():
+        while time.time() - desk.seen < IDLE or desk.busy:
+            time.sleep(5)
+        server.shutdown()
+    threading.Thread(target=watch, daemon=True).start()
+    server.serve_forever()
+
+
+# ------------------------------------------------------------ the window
+
+def running():
+    """(address, stamp, token) of a server that's already up, or None."""
+    try:
+        state = json.loads((HOME / "running.json").read_text())
+        url = f"http://127.0.0.1:{int(state['port'])}"
+        ask = urllib.request.Request(url + "/api/hello", headers={"X-App": state["token"]})
+        with DIRECT.open(ask, timeout=3) as r:
+            return url, json.load(r)["stamp"], state["token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # never through a proxy
+
+
+def launch():
+    up = running()
+    if up and up[1] != stamp():                      # the files were updated since it started
+        with contextlib.suppress(OSError):
+            DIRECT.open(urllib.request.Request(up[0] + "/api/quit", b"{}", {"X-App": up[2]}), timeout=3).close()
+        up = None
+        time.sleep(0.5)
+    if not up:
+        HOME.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            (HOME / "running.json").unlink()
+        with open(HOME / "log.txt", "w") as log:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve"], stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, start_new_session=True, cwd=str(HERE))
+        for _ in range(100):
+            time.sleep(0.1)
+            up = running()
+            if up:
+                break
+        else:
+            raise SystemExit(f"Session Builder didn't start. See {HOME / 'log.txt'}")
+    window(up[0] + "/")
+
+
+def window(url):
+    """A window of its own if there's a browser that can do that, else a tab."""
+    if MAC:
+        for name in ("Google Chrome", "Microsoft Edge", "Brave Browser"):
+            for apps in (Path("/Applications"), Path.home() / "Applications"):
+                if (apps / f"{name}.app").is_dir():
+                    if subprocess.run(["open", "-na", str(apps / f"{name}.app"), "--args", f"--app={url}",
+                                       "--window-size=1360,900"], check=False).returncode == 0:
+                        return
+        subprocess.run(["open", url], check=False)
+    else:
+        print(f"Open {url} in your browser.")
+
+
+PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Session Builder</string>
+<key>CFBundleDisplayName</key><string>Session Builder</string>
+<key>CFBundleIdentifier</key><string>local.session-builder</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>launch</string>
+<key>CFBundleIconFile</key><string>icon</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+"""
+
+
+def make_app(apps):
+    """Write Session Builder.app into `apps`. It runs the files in this folder, so updates need no reinstall."""
+    app = apps / "Session Builder.app"
+    if app.exists():
+        if "local.session-builder" not in (app / "Contents/Info.plist").read_text(errors="ignore"):
+            raise SystemExit(f"There's another app at {app}, so I left it alone.")
+        shutil.rmtree(app)
+    (app / "Contents/MacOS").mkdir(parents=True)
+    (app / "Contents/Resources").mkdir()
+    (app / "Contents/Info.plist").write_text(PLIST)
+    shutil.copyfile(PAGE / "icon.icns", app / "Contents/Resources/icon.icns")
+    script = app / "Contents/MacOS/launch"
+    script.write_text(f"""#!/bin/bash
+python={shlex.quote(sys.executable)}
+file={shlex.quote(str(Path(__file__).resolve()))}
+say() {{ /usr/bin/osascript -e 'on run a' -e 'display dialog (item 1 of a) with title "Session Builder" buttons {{"OK"}} default button 1' -e 'end run' "$1"; exit 1; }}
+[ -x "$python" ] || python=/usr/bin/python3
+[ -f "$file" ] || say "I can't find my folder. If you moved it, open Terminal there and run: python3 session_app.py install"
+problem=$("$python" "$file" 2>&1) || say "$(printf '%s' "$problem" | tail -n 3)"
+""")
+    script.chmod(0o755)
+    return app
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    missing = [n for n in ("index.html", "support.js", "icon.icns") if not (PAGE / n).is_file()]
+    if missing:
+        raise SystemExit("The 'app' folder has to sit next to session_app.py. Missing: " + ", ".join(missing))
+    if not hasattr(sb, "leave_out"):
+        raise SystemExit("Your session_builder.py is an older version. Replace it with the newest one first.")
+    if args == ["serve"]:
+        serve()
+    elif args == ["install"]:
+        if not MAC:
+            raise SystemExit("Installing works on a Mac. Here, run: python3 session_app.py")
+        apps = Path("/Applications")
+        if not os.access(apps, os.W_OK):
+            apps = Path.home() / "Applications"
+            apps.mkdir(exist_ok=True)
+        app = make_app(apps)
+        print(f"Made {app}\nOpen it from Applications or Spotlight. Opening it now.")
+        subprocess.run(["open", str(app)], check=False)
+    elif not args:
+        launch()
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

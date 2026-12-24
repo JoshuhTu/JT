@@ -121,7 +121,7 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "start at", "stem lead-in", "click", "cues"}
+            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues"}
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
 
@@ -294,7 +294,8 @@ def read_song(folder, overrides=None):
                 click=get("click", "make").lower(), cues=get("cues", "make").lower(),
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
-                sections=sections, tempos=sorted(tempos.items()), stems=find_stems(folder),
+                sections=sections, tempos=sorted(tempos.items()),
+                stems=leave_out(find_stems(folder), get("leave out"), path),
                 order=order)
 
 
@@ -376,9 +377,17 @@ def kind(name):
     return "click" if found & CLICK_WORDS else "cues" if found & CUE_WORDS else "stem"
 
 
+EDITS = "Edits"     # sets built into a song's own folder; their audio isn't new stems
+
+
+def song_files(folder, pattern="*"):
+    return [p for p in folder.rglob(pattern)
+            if EDITS.lower() not in (part.lower() for part in p.relative_to(folder).parts[:-1])]
+
+
 def find_stems(folder):
     """[(track name, file)], minus any 'Song-Key-BPM-' prefix every file shares."""
-    files = sorted(p for p in folder.rglob("*")
+    files = sorted(p for p in song_files(folder)
                    if p.suffix.lower() in AUDIO and not p.name.startswith("."))
     # Keep '(Live)' out of the name, but show it: 'Drums (Live)' is still drums.
     names = [words(re.sub(r"\(.*?\)", " ", p.stem)) or words(p.stem) for p in files]
@@ -399,6 +408,17 @@ def find_stems(folder):
         seen.add(label)
         stems.append((label, path))
     return stems
+
+
+def leave_out(stems, text, path):
+    """The stems without the ones named, by track or by file: 'Bass; EG 2.wav'."""
+    unwanted = [x.strip().lower() for x in text.split(";") if x.strip()]
+    names = lambda label, file: {label.lower(), file.name.lower(), file.stem.lower()}
+    for name in unwanted:
+        if not any(name in names(*stem) for stem in stems):
+            raise BuildError(f"{path}: 'leave out' names '{name}', but there's no such stem. You have: "
+                             + ", ".join(label for label, _ in stems) + ".")
+    return [stem for stem in stems if not names(*stem) & set(unwanted)]
 
 
 # ------------------------------------------------------------ audio files
@@ -1209,7 +1229,7 @@ def new_song(folder):
     text += " " + " ".join(p.name for p in folder.iterdir())
     found = {float(x) for x in re.findall(r"(\d{2,3}(?:\.\d+)?)\s*bpm", text, re.I)}
     keys = set(re.findall(r"-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm", text))
-    sets = [p for p in sorted(folder.rglob("*.als")) if "Backup" not in p.parts]
+    sets = [p for p in sorted(song_files(folder, "*.als")) if "Backup" not in p.parts]
     pack = next(filter(None, map(read_pack, sets)), None)
     has = {kind(name) for name, _ in stems}
     bpm = pack["bpm"] if pack else f"{found.pop():g}" if len(found) == 1 else ""

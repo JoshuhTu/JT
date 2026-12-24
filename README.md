@@ -95,6 +95,37 @@ python3 session_builder.py build "Songs/Way Maker"
 The set appears in `Builds`, with its audio copied in. Building again makes a new
 numbered copy, so it never overwrites a set you have edited.
 
+## The app
+
+On a Mac you can do all of this in a window instead of Terminal. Keep
+`session_app.py` and the `app` folder next to `session_builder.py`, then run this
+once in that folder:
+
+```bash
+python3 session_app.py install
+```
+
+That puts **Session Builder** in Applications. It lists what's in `Songs`, plays
+it, and saves your changes to `song.txt` and `Setlists`. **Build song** and
+**Build setlist** save the text, build the set and open it in Live. Run the
+install again if you move the folder. New versions of the files need no reinstall.
+
+Song builds go into the song's own folder, under `Edits`, and setlist builds into
+`Setlist Builds`. You can change both in **Settings**. Stems are never read from
+a folder called `Edits`.
+
+It runs on your computer only and needs no internet. It opens in a window of its
+own if you have Chrome, Edge or Brave, or else as a tab in your browser.
+
+## Leaving out tracks
+
+`leave out` in `song.txt` skips stems, by track name or file name. The audio
+stays in the folder:
+
+```text
+leave out: Bass; EG 2.wav
+```
+
 ## Moving sections and fading them
 
 Leave `Sections:` as the song was recorded, and add the order you want to play:

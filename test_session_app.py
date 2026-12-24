@@ -1,0 +1,175 @@
+import gzip
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+from unittest import mock
+
+import session_app as app
+import session_builder as sb
+from test_session_builder import TEMPLATE
+
+
+def tone(path, seconds=1, level=8000):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, 8000, 0, "NONE", ""))
+        w.writeframes((level).to_bytes(2, "little", signed=True) * int(8000 * seconds))
+
+
+class SaveSong(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.song = self.dir / "Song"
+        tone(self.song / "Bass.wav")
+
+    def save(self, text, settings, order=None):
+        (self.song / "song.txt").write_text(text)
+        app.save_song(self.song, settings, order)
+        return (self.song / "song.txt").read_text()
+
+    def test_changes_only_what_it_was_asked_to(self):
+        text = "# mine\nbpm: 70\nkey: E  # low\nplay in:\nafter: stop\n\nSections:\n# note\nVerse 4\n\nTempo changes:\nbar 2 @60\n"
+        got = self.save(text, {"play in": "D", "click": "none"}, ["Verse", "Verse fade in 1 bar"])
+        self.assertEqual(got, "# mine\nbpm: 70\nkey: E  # low\nplay in: D\nafter: stop\nclick: none\n\nSections:\n# note\n"
+                              "Verse 4\n\nTempo changes:\nbar 2 @60\n\nArrangement:\nVerse\nVerse fade in 1 bar\n")
+        song = sb.read_song(self.song)
+        self.assertEqual((song.transpose, song.click, len(song.order)), (-2, "none", 2))
+        # and back again
+        self.assertEqual(app.save_song(self.song, {"play in": ""}, []), self.song / "song.txt")
+        self.assertNotIn("Arrangement", (self.song / "song.txt").read_text())
+        self.assertIn("play in:\n", (self.song / "song.txt").read_text())
+
+    def test_arrangement_in_the_middle_is_replaced(self):
+        got = self.save("bpm: 70\ntranspose: 1\nArrangement:\nVerse\nVerse\nSections:\nVerse 4\n", {"transpose": ""}, ["Verse"])
+        self.assertEqual(got, "bpm: 70\nSections:\nVerse 4\n\nArrangement:\nVerse\n")
+
+    def test_refuses_smuggled_lines(self):
+        for settings, order in (({"after": "stop\ncues: none"}, None), ({"bpm": "9"}, None), ({}, ["Verse\nChorus"])):
+            with self.assertRaises(app.Refused):
+                self.save("bpm: 70\nSections:\nVerse 4\n", settings, order)
+
+    def test_draft_leaves_the_folder_alone(self):
+        text, guessed = app.draft(self.song)
+        self.assertTrue(guessed)
+        self.assertIn("title: Song", text)
+        self.assertEqual([p.name for p in self.song.iterdir()], ["Bass.wav"])
+
+
+class Server(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        patch = mock.patch.object(app, "HOME", self.dir / "home")
+        patch.start()
+        self.addCleanup(patch.stop)
+        tone(self.dir / "Songs/One/Bass.wav", 2)
+        (self.dir / "secret.txt").write_text("no")
+        self.server, self.desk, self.token = app.make_server(self.dir)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def ask(self, what, body=None, **headers):
+        head = {"X-App": self.token, **{k.replace("_", "-"): v for k, v in headers.items()}}
+        r = urllib.request.Request(self.url + what, None if body is None else json.dumps(body).encode(),
+                                   {k: v for k, v in head.items() if v})
+        try:
+            with app.DIRECT.open(r, timeout=10) as got:
+                return got.status, got.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_only_its_own_window_gets_in(self):
+        self.assertEqual(self.ask("/api/library")[0], 200)
+        self.assertEqual(self.ask("/api/library", X_App="")[0], 403)
+        self.assertEqual(self.ask("/api/library", Host="evil.example")[0], 403)
+        self.assertEqual(self.ask("/", Host="evil.example")[0], 403)
+        self.assertEqual(self.ask("/api/forget", {}, Origin="http://evil.example")[0], 403)
+        self.assertEqual(self.ask("/api/lock", {})[0], 404)
+
+    def test_reads_only_song_files(self):
+        song = self.dir / "Songs/One/Bass.wav"
+        code, body = self.ask(f"/api/file?path={song}", Range="bytes=0-3")
+        self.assertEqual((code, body), (206, b"RIFF"))
+        for bad in (self.dir / "secret.txt", f"{self.dir}/Songs/../secret.txt", "/etc/passwd", f"{self.dir}/Songs/One"):
+            self.assertEqual(self.ask(f"/api/file?path={bad}")[0], 404, bad)
+        self.assertEqual(self.ask("/api/open", {"path": "/etc/hosts", "how": "live"})[0], 400)
+
+    def test_peaks(self):
+        info = {"start": 44, "frame": 2, "bits": 16, "frames": 16000, "little": True}
+        code, body = self.ask("/api/peaks", {"path": str(self.dir / "Songs/One/Bass.wav"), "info": info})
+        self.assertEqual(code, 200)
+        self.assertEqual(set(json.loads(body)["peaks"]), {0.244})
+
+    def test_setlists_are_not_overwritten_by_accident(self):
+        save = lambda **x: self.ask("/api/save_set", {"name": "Sunday", "text": "One\n", **x})[0]
+        self.assertEqual(save(), 200)
+        self.assertEqual(save(), 400)
+        self.assertEqual(save(was="Sunday"), 200)
+        self.assertEqual(save(name="../up"), 400)
+
+    def test_a_problem_reaches_the_window(self):
+        (self.dir / "Songs/One/song.txt").write_text("bpm: 70\nSections:\nVerse 4\n")
+        code, body = self.ask("/api/build", {"folder": str(self.dir / "Songs/One")})
+        self.assertEqual(code, 400)
+        self.assertIn("no template", json.loads(body)["error"])
+
+    def test_builds_go_where_settings_say(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder = self.dir / "Songs/One"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        build = lambda **x: json.loads(self.ask("/api/build", x)[1])
+        for name in ("One", "One 2"):                 # the second build must not see the first one's audio
+            made = build(folder=str(folder))
+            self.assertEqual((made["name"], made["where"]), (name, "One/Edits"))
+            self.assertEqual(made["notes"], ["One: no matching track in your template, so I added: Bass."])
+        self.assertEqual([n for n, _ in sb.find_stems(folder)], ["Bass"])
+        self.assertEqual(len(self.desk.library(None)["roots"][0]["files"]), 2)
+        self.assertEqual(build(name="Sun", text="One\n")["where"], "Setlist Builds")
+        away = self.dir / "Away"
+        away.mkdir()
+        with mock.patch.object(app, "pick_folder", return_value=str(away)):
+            self.ask("/api/settings", {"choose": "songs", "own": False})
+            self.ask("/api/settings", {"choose": "sets"})
+        self.assertEqual(app.Desk(self.dir).settings({})["sets"], {"path": str(away), "usual": False})
+        self.assertTrue(build(folder=str(folder))["path"].startswith(str(away)))
+        with mock.patch.object(app, "pick_folder", return_value=str(folder)):
+            self.assertEqual(self.ask("/api/settings", {"choose": "sets"})[0], 400)
+        away.rename(self.dir / "Gone")
+        self.assertIn("isn't there", build(folder=str(folder))["error"])
+        self.ask("/api/settings", {"usual": "songs"})
+        self.assertEqual(build(folder=str(folder))["where"], "Builds")
+
+    def test_added_folders_are_remembered(self):
+        tone(self.dir / "Else/Two/Pad.wav")
+        with mock.patch.object(app, "pick_folder", return_value=str(self.dir / "Else")):
+            self.assertTrue(json.loads(self.ask("/api/choose", {"master": True})[1])["found"])
+        self.assertEqual(len(app.Desk(self.dir).library(None)["roots"]), 2)
+        self.ask("/api/forget", {})
+        self.assertEqual(len(app.Desk(self.dir).library(None)["roots"]), 1)
+
+
+class MacApp(unittest.TestCase):
+    def test_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            made = app.make_app(Path(tmp))
+            made = app.make_app(Path(tmp))                      # again, over the first
+            script = made / "Contents/MacOS/launch"
+            self.assertTrue(os.access(script, os.X_OK))
+            self.assertEqual(os.system(f"bash -n '{script}'"), 0)
+            (made / "Contents/Info.plist").write_text("someone else's")
+            with self.assertRaises(SystemExit):
+                app.make_app(Path(tmp))
+
+
+if __name__ == "__main__":
+    unittest.main()

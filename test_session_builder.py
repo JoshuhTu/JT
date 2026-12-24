@@ -348,6 +348,17 @@ class BuildTests(Case):
         root = self.build(self.song("Last", "bpm: 120\nafter: crossover\nSections:\nA 2\n"), "Last")
         self.assertEqual(self.locators(root)[-1][1], "STOP")
 
+    def test_tracks_can_be_left_out(self):
+        folder = self.song("S", SIMPLE.replace("Sections", "leave out: bass; EG 2.wav\nSections"), ["Bass.wav", "EG 1.wav", "EG 2.wav"])
+        names = [c.find("Name").get("Value") for c in self.build(folder, "S").iter("AudioClip")]
+        self.assertIn("S - Electric Guitar 1", names)
+        self.assertFalse([n for n in names if "Bass" in n or "Guitar 2" in n])
+        self.assertTrue((folder / "Bass.wav").is_file())
+        (folder / "song.txt").write_text(SIMPLE.replace("Sections", "leave out: Tuba\nSections"))
+        code, out = self.run_cli("build", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("'tuba'", out)
+
     def test_same_order_makes_one_clip(self):
         text = "bpm: 120\nSections:\nA 2\nB 2\n"
         plain = self.build(self.song("Plain", text, ("Drums.wav",)), "Plain")
