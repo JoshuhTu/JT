@@ -95,6 +95,32 @@ python3 session_builder.py build "Songs/Way Maker"
 The set appears in `Builds`, with its audio copied in. Building again makes a new
 numbered copy, so it never overwrites a set you have edited.
 
+## Moving sections and fading them
+
+Leave `Sections:` as the song was recorded, and add the order you want to play:
+
+```
+Arrangement:
+Intro
+Verse 1
+Chorus
+Bridge fade in 1 bar
+Bridge #2 fade out 2 beats
+Chorus #3
+Ending
+```
+
+`#3` means the third section with that name. Repeat a line to play a section
+again, and leave a line out to skip it. The stems, click, guide, tempo changes,
+markers and SECTIONS clips all follow the new order.
+
+Where two sections weren't recorded one after the other, the stems fade out over
+the last beat and the next section starts clean. Add `fade out` or `fade in`, in
+beats or bars, to set your own, or `fade out 0 beats` for a hard cut. The click
+and guide never fade. The guide track is cut one bar early, so it calls the
+section that really comes next. If your pack calls sections earlier than that,
+use `cues: make`.
+
 ## Changing the tempo
 
 Add an audio track named `TEMPO` to your template, with its output set to Sends

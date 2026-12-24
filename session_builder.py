@@ -22,7 +22,7 @@ import sys
 import tempfile
 import wave
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg"}
@@ -66,6 +66,7 @@ class Song:
     sections: list
     tempos: list                 # [(beats after the first section starts, bpm)]
     stems: list = field(default_factory=list)
+    order: list = field(default_factory=list)   # [(section number, fade in, fade out)], if rearranged
 
 
 def bar_beats(sig):
@@ -128,6 +129,70 @@ SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
 TEMPO = re.compile(r"(?:bar\s+)?(\d+)(?:\s+beat\s+([\d.]+))?\s+@([\d.]+)", re.I)
 
 
+FADE = re.compile(r"\s+fade\s+(in|out)\s+([\d.]+)\s*(bars?|beats?)\s*$", re.I)
+JUMP_OUT, JUMP_IN = 1.0, 0.01   # beats: fades where two sections weren't recorded together
+
+
+def read_order(path, lines, sections):
+    """[(section number, fade in, fade out)]. A fade nobody wrote is None."""
+    order = []
+    for n, line in lines:
+        fades, name = {}, line
+        while (m := FADE.search(name)):
+            fades[m[1].lower()] = (number(m[2], "A fade", 0, 64), m[3].lower().startswith("bar"))
+            name = name[:m.start()]
+        m = re.fullmatch(r"(.+?)(?:\s+#(\d+))?", name.strip())
+        which = int(m[2] or 1)
+        same = [i for i, s in enumerate(sections) if s.name.lower() == m[1].lower()]
+        if not same:
+            raise BuildError(f"{path}, line {n}: there's no section '{m[1]}' under 'Sections:'.")
+        if not 1 <= which <= len(same):
+            raise BuildError(f"{path}, line {n}: there {'is' if len(same) == 1 else 'are'} only "
+                             f"{len(same)} '{m[1]}', so there's no #{which}.")
+        i = same[which - 1]
+        beats = {k: v * bar_beats(sections[i].sig) if bars else v * 4 / sections[i].sig[1]
+                 for k, (v, bars) in fades.items()}
+        order.append((i, beats.get("in"), beats.get("out")))
+    return order
+
+
+@dataclass
+class Piece:
+    """A run of the recording that plays without a cut, in beats from the first section."""
+    source: float
+    at: float
+    beats: float
+    sig: tuple                  # of its first section
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+
+def rearrange(song):
+    """(the song as it will be played, its pieces of the recording)."""
+    order = song.order or [(i, None, None) for i in range(len(song.sections))]
+    begins = [0.0]
+    for s in song.sections:
+        begins.append(begins[-1] + s.beats)
+    pieces, tempos, at = [], [], 0.0
+    for n, (i, fade_in, fade_out) in enumerate(order):
+        s, source = song.sections[i], begins[i]
+        joined = n > 0 and order[n - 1][0] == i - 1
+        if joined and fade_in is None and order[n - 1][2] is None:
+            pieces[-1].beats += s.beats
+        else:
+            jump = i > 0 if n == 0 else not joined
+            pieces.append(Piece(source, at, s.beats, s.sig,
+                                fade_in if fade_in is not None else JUMP_IN if jump else 0.0))
+        carries_on = i == len(song.sections) - 1 if n == len(order) - 1 else order[n + 1][0] == i + 1
+        pieces[-1].fade_out = fade_out if fade_out is not None else 0.0 if carries_on else JUMP_OUT
+        opening = [bpm for t, bpm in song.tempos if t <= source][-1]
+        inside = [(at, opening)] + [(at + t - source, bpm) for t, bpm in song.tempos
+                                    if source < t < source + s.beats]
+        tempos += [p for k, p in enumerate(inside) if k or not tempos or tempos[-1][1] != p[1]]
+        at += s.beats
+    return replace(song, sections=[song.sections[i] for i, _, _ in order], tempos=tempos), pieces
+
+
 def clean_lines(path):
     for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip()  # "# note", but not "F#"
@@ -140,10 +205,12 @@ def read_song(folder, overrides=None):
     if not path.is_file():
         raise BuildError(f"No song.txt in '{folder}'. Create one with:\n"
                          f'  python3 session_builder.py new "{folder}"')
-    settings, raw, changes, part = {}, [], [], ""
+    settings, raw, changes, order, part = {}, [], [], [], ""
     for n, line in clean_lines(path):
-        if line.lower() in ("sections:", "tempo changes:"):
+        if line.lower() in ("sections:", "tempo changes:", "arrangement:"):
             part = line.lower()
+        elif part == "arrangement:":
+            order.append((n, line))
         elif part == "tempo changes:":
             m = TEMPO.fullmatch(line)
             if not m:
@@ -213,7 +280,8 @@ def read_song(folder, overrides=None):
                 click=get("click", "make").lower(), cues=get("cues", "make").lower(),
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
-                sections=sections, tempos=sorted(tempos.items()), stems=find_stems(folder))
+                sections=sections, tempos=sorted(tempos.items()), stems=find_stems(folder),
+                order=read_order(path, order, sections))
 
 
 def read_setlist(path, songs_dir):
@@ -581,7 +649,7 @@ class LiveSet:
         return self.next_id - 1
 
     def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
-                 leader=False):
+                 leader=False, fades=(0.0, 0.0)):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
         events = self.events(track)
         c = copy.deepcopy(self.clip_pattern)
@@ -598,6 +666,13 @@ class LiveSet:
             "SampleVolume": 1,
         }.items():
             val(c, path, value)
+        # Fades can't cross, so long ones share a short clip.
+        fit = min(1.0, (end - start) / (sum(fades) or 1.0))
+        for side, beats in zip(("In", "Out"), fades):
+            val(c, f"Fades/Fade{side}Length", beats * fit)
+            val(c, f"Fades/IsDefaultFade{side}", not beats)
+        val(c, "Fades/CrossfadeInState", 0)
+        val(c, "Fade", True)
         for path in ("Envelopes/Envelopes", "SavedWarpMarkersForStretched", "Onsets/UserOnsets",
                      "WarpMarkers"):
             for el in c.findall(path):
@@ -769,9 +844,34 @@ def lead_in(song, scale):
     return amount, amount / spb
 
 
+def cuts(pieces, role, lead, first, last, start, begin):
+    """[(arrangement beat, from, to, fades)] for one stem, in beats of its own file.
+
+    The file's music starts at `lead`; only first..last of it can be used.
+    """
+    # A guide calls each section in the bar before it, so cut that track a bar early.
+    early = [bar_beats(p.sig) if role == "cues" else 0.0 for p in pieces]
+    spans = []
+    if pieces[0].source == 0:
+        early[0] = lead - first                     # the recording's own count-in
+    elif role != "stem":
+        spans.append((start - lead + first, first, lead - early[0], (0.0, 0.0)))
+    for i, p in enumerate(pieces):
+        a = lead + p.source - early[i]
+        b = lead + p.source + p.beats - (early[i + 1] if i + 1 < len(pieces) else 0.0)
+        at = start + p.at - early[i]
+        skip = max(0.0, first - a, begin - at)
+        fades = (p.fade_in, p.fade_out) if role == "stem" else (0.0, 0.0)
+        spans.append((at + skip, a + skip, b, fades))
+    # Stop where the file does. A fade past that point is no use.
+    return [(at, a, min(b, last), (f[0], f[1] if b <= last else 0.0))
+            for at, a, b, f in spans if min(b, last) > a + 1e-9]
+
+
 def add_song(live, song, begin, project, cues_dir, notes):
     """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs)."""
     say = lambda text: notes.append(f"{song.title}: {text}")
+    recorded, (song, pieces) = song, rearrange(song)
     first = song.sections[0]
     start = begin + song.count_in * bar_beats(first.sig)
     length = sum(s.beats for s in song.sections)
@@ -828,8 +928,9 @@ def add_song(live, song, begin, project, cues_dir, notes):
     # Stems, following the tempo they were recorded at.
     scale = song.original_bpm / song.bpm
     stretched = abs(scale - 1) > 1e-9
-    lead_sec, lead_beats = lead_in(song, scale)
-    markers = tempo_markers(song.tempos, length, scale, lead_sec, lead_beats)
+    lead_sec, lead_beats = lead_in(recorded, scale)
+    markers = tempo_markers(recorded.tempos, sum(s.beats for s in recorded.sections), scale,
+                            lead_sec, lead_beats)
     if lead_beats > 0 and lead_sec > 0:
         markers.insert(0, (0.0, 0.0))
     total = markers[-1][1]
@@ -847,23 +948,27 @@ def add_song(live, song, begin, project, cues_dir, notes):
         shutil.copy2(path, target)
         audio = audio_info(target)
         reach = content_beat(markers, audio.seconds)
-        clip_end = min(reach, total)
         if role == "stem":
             lengths.append(reach)
-        if clip_end <= clip_start:
+        spans = cuts(pieces, role, lead_beats, clip_start, min(reach, total), start, begin)
+        if not spans:
+            if reach > clip_start and recorded.order:
+                continue         # it only plays in sections you left out
             say(f"'{path.name}' is too short to use, so I left it out.")
             continue
         pitch = 0 if is_unpitched(label) else song.transpose
         # A leader plays at its recorded speed, so it can't lead a song at another bpm.
         leads = role == "click" and leader is None and not stretched \
-            and start - lead_beats + clip_end >= tempos[-1][0]
+            and reach >= lead_beats + recorded.tempos[-1][0]
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken)
         taken.append(track)
-        clip = (audio, rel(target), start - (lead_beats - clip_start), clip_start, clip_end, markers)
-        live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None)
+        clips = [(audio, rel(target), at, a, b, markers) for at, a, b, _ in spans]
+        for clip, (*_, fades) in zip(clips, spans):
+            live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None,
+                          fades)
         if leads:
-            leader = clip
+            leader = clips
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
@@ -881,11 +986,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
         path = folder / name
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
         write_click(path, song, clicks)
-        return audio_info(path), rel(path), begin, 0.0, end - begin, clicks
+        return [(audio_info(path), rel(path), begin, 0.0, end - begin, clicks)]
 
     if song.click == "make":
         leader = made_click("Click.wav")
-        live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader,
+        live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader[0],
                       leader=live.tempo is None)
     elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
         say("'click: pack' is set but I found no click among the stems.")
@@ -904,7 +1009,8 @@ def add_song(live, song, begin, project, cues_dir, notes):
                           [(0.0, 0.0), (32 * 60 / bpm, 32.0)])
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
-        live.add_clip(live.tempo, f"{song.title} - Tempo", *leader, leader=True)
+        for clip in leader:
+            live.add_clip(live.tempo, f"{song.title} - Tempo", *clip, leader=True)
     if leader:
         tempos = tempos[:1]      # the leading clip makes every change after this
     elif len(tempos) > 1:

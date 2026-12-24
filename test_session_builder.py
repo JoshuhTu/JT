@@ -30,7 +30,8 @@ CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value=
 <Color Value="1"/><SampleRef><FileRef><RelativePathType Value="0"/><RelativePath Value=""/><Path Value="/x.wav"/><Type Value="2"/>
 </FileRef><DefaultDuration Value="1"/><DefaultSampleRate Value="1"/></SampleRef><IsWarped Value="false"/>
 <WarpMode Value="0"/><IsSongTempoLeader Value="false"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
-<PitchCoarse Value="0"/></AudioClip>"""
+<Fade Value="false"/><Fades><FadeInLength Value="9"/><FadeOutLength Value="9"/><CrossfadeInState Value="0"/>
+<IsDefaultFadeIn Value="true"/><IsDefaultFadeOut Value="true"/></Fades><PitchCoarse Value="0"/></AudioClip>"""
 
 def midi_track(id, name, session="", clip=""):
     return f"""<MidiTrack Id="{id}"><Name><EffectiveName Value="{name}"/></Name><Color Value="56"/><DeviceChain>
@@ -280,6 +281,57 @@ class BuildTests(Case):
                           [(m.get("SecTime"), m.get("BeatTime")) for m in c.iter("WarpMarker")])
         self.assertEqual((same(lead[0]), same(lead[3])), (same(clicks[0]), same(clicks[2])))
         self.assertEqual([v for _, v in self.events(built, "8", "FloatEvent")], [120, 120, 90, 90, 80, 80, 70])
+
+    def clips(self, root, name):
+        """[(at, to, from, fade in, fade out)] for a track's clips."""
+        get = lambda c, path: float(c.find(path).get("Value"))
+        return [(float(c.get("Time")), get(c, "CurrentEnd"), get(c, "Loop/LoopStart"),
+                 get(c, "Fades/FadeInLength"), get(c, "Fades/FadeOutLength"))
+                for c in self.tracks(root)[name].iter("AudioClip")]
+
+    def test_arrangement_moves_and_fades_sections(self):
+        # 120 bpm, a 1-bar count-off, then A A B C of 2 bars each: 36 beats, 18 s.
+        text = ("bpm: 120\nkey: E\nstem lead-in: 1 bar\nclick: pack\ncues: pack\nSections:\nA 2\nA 2\n"
+                "B 2\nC 2\nTempo changes:\nbar 5 @60\nArrangement:\n")
+        stems = ("Drums.wav", "Click.wav", "Guide.wav")
+        folder = self.song("Moved", text + "B fade in 2 beats\nC\nA #2 fade out 1 bar\nA\nA #2\n", stems, 30)
+        root = self.build(folder, "Moved")
+        jump = sb.JUMP_IN
+        # B C ran together on the recording, and so did A A, so each pair is one clip.
+        self.assertEqual(self.clips(root, "Drums"), [
+            (4, 20, 20, 2, 1), (20, 28, 12, jump, 4), (28, 44, 4, jump, 1)])
+        self.assertEqual(self.clips(root, "Click +CLICK"), [
+            (0, 4, 0, 0, 0), (4, 20, 20, 0, 0), (20, 28, 12, 0, 0), (28, 44, 4, 0, 0)])
+        # The guide is cut a bar early, so it calls the section that really comes next.
+        self.assertEqual([c[:3] for c in self.clips(root, "Cues +GUIDE")], [
+            (0, 16, 16), (16, 24, 8), (24, 44, 0)])
+        self.assertEqual([n for _, n in self.locators(root)][1:], ["> B", "> C", "> A", "> A", "> A", "STOP"])
+        self.assertEqual(len(self.leaders(root)), 4)
+
+        # A new click follows the new order: 60 bpm for B and C, then 120.
+        folder = self.song("Made", text.replace("click: pack", "click: make") + "B\nA\n", stems, 30)
+        root = self.build(folder, "Made")
+        warp = next(self.tracks(root)["Click +CLICK"].iter("AudioClip")).iter("WarpMarker")
+        self.assertEqual([(float(w.get("SecTime")), float(w.get("BeatTime"))) for w in warp],
+                         [(0, 0), (12, 12), (16, 20)])
+
+    def test_same_order_makes_one_clip(self):
+        text = "bpm: 120\nSections:\nA 2\nB 2\n"
+        plain = self.build(self.song("Plain", text, ("Drums.wav",)), "Plain")
+        same = self.build(self.song("Same", text + "Arrangement:\nA\nB\n", ("Drums.wav",)), "Same")
+        self.assertEqual(self.clips(plain, "Drums"), self.clips(same, "Drums"))
+        self.assertEqual(len(self.clips(same, "Drums")), 1)
+
+    def test_long_fades_share_the_clip(self):
+        text = "bpm: 120\nSections:\nA 1\nB 1\nArrangement:\nB fade in 2 bars fade out 2 bars\nA\n"
+        root = self.build(self.song("Short", text, ("Drums.wav",)), "Short")
+        self.assertEqual(self.clips(root, "Drums")[0][3:], (2, 2))
+
+    def test_arrangement_errors(self):
+        for line, says in (("Z", "no section 'Z'"), ("A #2", "only 1 'A'")):
+            folder = self.song("Bad" + line[-1], f"bpm: 120\nSections:\nA 2\nArrangement:\n{line}\n")
+            with self.assertRaisesRegex(sb.BuildError, says):
+                sb.read_song(folder)
 
     def test_new_track_joins_a_related_group(self):
         live = sb.LiveSet(self.dir / "template.als")
