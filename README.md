@@ -111,6 +111,9 @@ it, and saves your changes to `song.txt` and `Setlists`. **Build song** and
 **Build setlist** save the text, build the set and open it in Live. Run the
 install again if you move the folder. New versions of the files need no reinstall.
 
+If the folder is somewhere macOS keeps apps out of, such as Dropbox, the app opens
+through Terminal instead. You can close that Terminal window once it's open.
+
 Song builds go into the song's own folder, under `Edits`, and setlist builds into
 `Setlist Builds`. You can change both in **Settings**. Stems are never read from
 a folder called `Edits`.

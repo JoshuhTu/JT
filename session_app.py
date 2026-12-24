@@ -671,6 +671,11 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleExecutable</key><string>launch</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>LSUIElement</key><true/>
+<key>NSFileProviderDomainUsageDescription</key><string>Your songs and sets are in this folder.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Your songs and sets are in this folder.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Your songs and sets are in this folder.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Your songs and sets are in this folder.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Your songs and sets are on this drive.</string>
 </dict></plist>
 """
 
@@ -693,9 +698,21 @@ file={shlex.quote(str(Path(__file__).resolve()))}
 say() {{ /usr/bin/osascript -e 'on run a' -e 'display dialog (item 1 of a) with title "Session Builder" buttons {{"OK"}} default button 1' -e 'end run' "$1"; exit 1; }}
 [ -x "$python" ] || python=/usr/bin/python3
 [ -f "$file" ] || say "I can't find my folder. If you moved it, open Terminal there and run: python3 session_app.py install"
-problem=$("$python" "$file" 2>&1) || say "$(printf '%s' "$problem" | tail -n 3)"
+problem=$("$python" "$file" 2>&1) && exit
+case "$problem" in   # macOS keeps apps out of Dropbox and the like, but lets Terminal in
+  *"not permitted"*|*"ermission denied"*) open -a Terminal "$(dirname "$0")/../Resources/open.command" && exit ;;
+esac
+say "$(printf '%s' "$problem" | tail -n 3)"
+""")
+    helper = app / "Contents/Resources/open.command"
+    helper.write_text(f"""#!/bin/bash
+clear
+python={shlex.quote(sys.executable)}
+[ -x "$python" ] || python=/usr/bin/python3
+"$python" {shlex.quote(str(Path(__file__).resolve()))} && echo "Session Builder is open. You can close this window."
 """)
     script.chmod(0o755)
+    helper.chmod(0o755)
     return app
 
 

@@ -202,6 +202,10 @@ class MacApp(unittest.TestCase):
             script = made / "Contents/MacOS/launch"
             self.assertTrue(os.access(script, os.X_OK))
             self.assertEqual(os.system(f"bash -n '{script}'"), 0)
+            helper = made / "Contents/Resources/open.command"   # for folders macOS keeps apps out of
+            self.assertTrue(os.access(helper, os.X_OK))
+            self.assertEqual(os.system(f"bash -n '{helper}'"), 0)
+            self.assertIn("open.command", script.read_text())
             (made / "Contents/Info.plist").write_text("someone else's")
             with self.assertRaises(SystemExit):
                 app.make_app(Path(tmp))
