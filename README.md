@@ -121,6 +121,22 @@ and guide never fade. The guide track is cut one bar early, so it calls the
 section that really comes next. If your pack calls sections earlier than that,
 use `cues: make`.
 
+## Crossing over into the next song
+
+In a setlist, end a song with `after: crossover`. Its stems fade out while the
+next song's click, guide and count-in play over its last bars, and then the next
+song comes in. Use `start at` to pick the section it comes in on, and `count-in`
+to set how many bars the crossover lasts:
+
+```
+Way Maker | after: crossover
+Gratitude | start at: Chorus #2 | count-in: 4
+```
+
+The crossover plays at the next song's tempo, so the count-in is right and the
+last bars of the first song stretch to match. The next song's AbleSet marker sits
+where the crossover starts.
+
 ## Changing the tempo
 
 Add an audio track named `TEMPO` to your template, with its output set to Sends

@@ -121,7 +121,7 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "stem lead-in", "click", "cues"}
+            "count-in", "gap", "after", "start at", "stem lead-in", "click", "cues"}
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
 
@@ -133,6 +133,19 @@ FADE = re.compile(r"\s+fade\s+(in|out)\s+([\d.]+)\s*(bars?|beats?)\s*$", re.I)
 JUMP_OUT, JUMP_IN = 1.0, 0.01   # beats: fades where two sections weren't recorded together
 
 
+def find_section(text, sections, where):
+    """The number of the section called 'Chorus', or 'Chorus #2' for the second one."""
+    m = re.fullmatch(r"(.+?)(?:\s+#(\d+))?", text.strip())
+    which = int(m[2] or 1)
+    same = [i for i, s in enumerate(sections) if s.name.lower() == m[1].lower()]
+    if not same:
+        raise BuildError(f"{where}: there's no section '{m[1]}' under 'Sections:'.")
+    if not 1 <= which <= len(same):
+        raise BuildError(f"{where}: there {'is' if len(same) == 1 else 'are'} only "
+                         f"{len(same)} '{m[1]}', so there's no #{which}.")
+    return same[which - 1]
+
+
 def read_order(path, lines, sections):
     """[(section number, fade in, fade out)]. A fade nobody wrote is None."""
     order = []
@@ -141,15 +154,7 @@ def read_order(path, lines, sections):
         while (m := FADE.search(name)):
             fades[m[1].lower()] = (number(m[2], "A fade", 0, 64), m[3].lower().startswith("bar"))
             name = name[:m.start()]
-        m = re.fullmatch(r"(.+?)(?:\s+#(\d+))?", name.strip())
-        which = int(m[2] or 1)
-        same = [i for i, s in enumerate(sections) if s.name.lower() == m[1].lower()]
-        if not same:
-            raise BuildError(f"{path}, line {n}: there's no section '{m[1]}' under 'Sections:'.")
-        if not 1 <= which <= len(same):
-            raise BuildError(f"{path}, line {n}: there {'is' if len(same) == 1 else 'are'} only "
-                             f"{len(same)} '{m[1]}', so there's no #{which}.")
-        i = same[which - 1]
+        i = find_section(name, sections, f"{path}, line {n}")
         beats = {k: v * bar_beats(sections[i].sig) if bars else v * 4 / sections[i].sig[1]
                  for k, (v, bars) in fades.items()}
         order.append((i, beats.get("in"), beats.get("out")))
@@ -245,7 +250,7 @@ def read_song(folder, overrides=None):
         transpose = key_shift(get("key"), get("play in"))
     else:
         transpose = 0
-    for name, allowed in (("after", ("stop", "continue")), ("click", ("make", "pack", "none")),
+    for name, allowed in (("after", ("stop", "continue", "crossover")), ("click", ("make", "pack", "none")),
                           ("cues", ("make", "pack", "none"))):
         if get(name, allowed[0]).lower() not in allowed:
             raise BuildError(f"{path}: '{name}' should be {' or '.join(allowed)}.")
@@ -271,6 +276,15 @@ def read_song(folder, overrides=None):
         if when < at:
             tempos[when] = number(m[3], "A tempo", 20, 999)
 
+    order = read_order(path, order, sections)
+    if get("start at"):
+        i = find_section(get("start at"), sections, f"{path}, 'start at'")
+        order = order or [(k, None, None) for k in range(len(sections))]
+        skip = next((k for k, x in enumerate(order) if x[0] == i), None)
+        if skip is None:
+            raise BuildError(f"{path}: 'start at' is '{get('start at')}', but your Arrangement leaves it out.")
+        order = order[skip:]
+
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -281,7 +295,7 @@ def read_song(folder, overrides=None):
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()), stems=find_stems(folder),
-                order=read_order(path, order, sections))
+                order=order)
 
 
 def read_setlist(path, songs_dir):
@@ -863,13 +877,17 @@ def cuts(pieces, role, lead, first, last, start, begin):
         skip = max(0.0, first - a, begin - at)
         fades = (p.fade_in, p.fade_out) if role == "stem" else (0.0, 0.0)
         spans.append((at + skip, a + skip, b, fades))
-    # Stop where the file does. A fade past that point is no use.
-    return [(at, a, min(b, last), (f[0], f[1] if b <= last else 0.0))
+    # Stop where the file does, and be faded out by then.
+    return [(at, a, min(b, last), (f[0], max(0.0, f[1] - max(0.0, b - last))))
             for at, a, b, f in spans if min(b, last) > a + 1e-9]
 
 
-def add_song(live, song, begin, project, cues_dir, notes):
-    """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs)."""
+def add_song(live, song, begin, project, cues_dir, notes, overlap=0.0, joined=False):
+    """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs).
+
+    The next song's count-in plays over the last `overlap` beats of this one, and
+    `joined` says the song before did the same to this one's count-in.
+    """
     say = lambda text: notes.append(f"{song.title}: {text}")
     recorded, (song, pieces) = song, rearrange(song)
     first = song.sections[0]
@@ -877,12 +895,23 @@ def add_song(live, song, begin, project, cues_dir, notes):
     length = sum(s.beats for s in song.sections)
     end = start + length
     limit = end + song.gap * bar_beats(song.sections[-1].sig)
+    # Click, guide, tempo and markers all pass to the next song here. The stems play on to `end`.
+    handover = end - overlap
+    if overlap:
+        limit = handover
+        if handover <= start:
+            raise BuildError(f"{song.title}: it's shorter than the next song's count-in, so they can't cross over.")
+        if not recorded.order or recorded.order[-1][2] is None:
+            pieces[-1].fade_out = overlap
 
     about = ", ".join(filter(None, [song.key, f"{song.bpm:g} BPM"]))   # shown in AbleSet's setlist
     locators, tempos, sigs = [(begin, f"{song.title} {{{about}}}")], [], [(begin, first.sig)]
     at, starts = start, []
     for s in song.sections:
         starts.append(at)
+        if at >= handover:
+            at += s.beats
+            continue
         if at > begin:
             locators.append((at, f"> {s.name}"))
         else:
@@ -890,11 +919,13 @@ def add_song(live, song, begin, project, cues_dir, notes):
         if s.sig != sigs[-1][1]:
             sigs.append((at, s.sig))
         if live.sections is not None and live.midi_pattern is not None:
-            live.add_section(s.name, at, s.beats, s.sig)
+            live.add_section(s.name, at, min(s.beats, handover - at), s.sig)
         at += s.beats
     # The count-in runs at the opening tempo.
     tempos = [(begin, song.tempos[0][1])] + [(start + at, bpm) for at, bpm in song.tempos[1:]]
-    locators.append((end, "STOP" if song.after == "stop" else "SONG END"))
+    tempos = [t for t in tempos if t[0] < handover]
+    if not overlap:
+        locators.append((end, "SONG END" if song.after == "continue" else "STOP"))
 
     safe = re.sub(r'[<>:"/\\|?*]', "_", song.title).strip(" .") or "Song"
     folder, n = project / "Samples" / "Imported" / safe, 2
@@ -950,7 +981,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
         reach = content_beat(markers, audio.seconds)
         if role == "stem":
             lengths.append(reach)
-        spans = cuts(pieces, role, lead_beats, clip_start, min(reach, total), start, begin)
+        # In a crossover the last song still has the stem tracks during this count-in.
+        opening = lead_beats if joined and role == "stem" else clip_start
+        spans = cuts(pieces, role, lead_beats, opening, min(reach, total), start, begin)
+        if role != "stem":
+            spans = [(at, a, min(b, a + handover - at), f) for at, a, b, f in spans if at < handover]
         if not spans:
             if reach > clip_start and recorded.order:
                 continue         # it only plays in sections you left out
@@ -986,7 +1021,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
         path = folder / name
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
         write_click(path, song, clicks)
-        return [(audio_info(path), rel(path), begin, 0.0, end - begin, clicks)]
+        return [(audio_info(path), rel(path), begin, 0.0, handover - begin, clicks)]
 
     if song.click == "make":
         leader = made_click("Click.wav")
@@ -1000,7 +1035,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
         for i, (s, at) in enumerate(zip(song.sections, starts)):
             before = song.sections[i - 1] if i else first
             when = at - bar_beats(before.sig)
-            if s.name in cue_files and when >= begin:
+            if s.name in cue_files and begin <= when < handover:
                 bpm = [b for t, b in tempos if t <= when][-1]
                 times.append((when, bpm, cue_files[s.name], s.name))
         for (when, bpm, audio, name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
@@ -1015,7 +1050,7 @@ def add_song(live, song, begin, project, cues_dir, notes):
         tempos = tempos[:1]      # the leading clip makes every change after this
     elif len(tempos) > 1:
         say("no click clip can lead the tempo here, so its changes are automation on the Main track.")
-    return limit, locators, tempos, sigs
+    return limit, locators, tempos, [x for x in sigs if x[0] < handover]
 
 
 def build(songs, name, template, cues_dir, out_dir):
@@ -1037,8 +1072,22 @@ def build(songs, name, template, cues_dir, out_dir):
         project = Path(tmp) / f"{label} Project"
         (project / "Ableton Project Info").mkdir(parents=True)
         at, locators, tempos, sigs = 0.0, [], [], []
-        for song in songs:
-            at, a, b, c = add_song(live, song, at, project, cues_dir, notes)
+        joined = False
+        for song, after in zip(songs, songs[1:] + [None]):
+            overlap = 0.0
+            if song.after == "crossover" and after:
+                opening = rearrange(after)[0]
+                overlap = opening.count_in * bar_beats(opening.sections[0].sig)
+                if not overlap:
+                    notes.append(f"{song.title}: {after.title} has no count-in, so it starts right after "
+                                 "instead of crossing over.")
+                elif opening.tempos[0][1] != rearrange(song)[0].tempos[-1][1]:
+                    notes.append(f"{song.title}: the crossover plays at {after.title}'s "
+                                 f"{opening.tempos[0][1]:g} BPM, so the count-in is right.")
+            elif song.after == "crossover":
+                notes.append(f"{song.title}: no song comes after it to cross over to, so it ends with STOP.")
+            at, a, b, c = add_song(live, song, at, project, cues_dir, notes, overlap, joined)
+            joined = bool(overlap)
             locators += a
             tempos += b
             sigs += c

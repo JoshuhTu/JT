@@ -315,6 +315,39 @@ class BuildTests(Case):
         self.assertEqual([(float(w.get("SecTime")), float(w.get("BeatTime"))) for w in warp],
                          [(0, 0), (12, 12), (16, 20)])
 
+    def crossover(self, first="", second="count-in: 2"):
+        stems = ("Drums.wav", "Click.wav", "Guide.wav")
+        body = "\nkey: E\nstem lead-in: 1 bar\nclick: pack\ncues: pack\nSections:\n"
+        self.song("One", "bpm: 120" + body + "A 4\nB 4\nTempo changes:\nbar 8 @100\n", stems, 40)
+        self.song("Two", "bpm: 60" + body + "Intro 2\nVerse 2\nChorus 2\n", stems, 40)
+        sets = self.dir / "Setlists"
+        sets.mkdir(exist_ok=True)
+        (sets / "Joined.txt").write_text(f"One | after: crossover {first}\nTwo | start at: Chorus | {second}\n")
+        return self.build(sets / "Joined.txt", "Joined")
+
+    def test_crossover_counts_in_over_the_ending(self):
+        # One: count-in 0-4, A 4-20, B 20-36. Two counts in for 2 bars over the end of B, 28-36.
+        root = self.crossover()
+        self.assertEqual([(t, n) for t, n in self.locators(root)], [
+            (0, "One {E, 120 BPM}"), (4, "> A"), (20, "> B"), (28, "Two {E, 60 BPM}"), (36, "> Chorus"),
+            (44, "STOP")])
+        self.assertEqual([c[:2] + c[3:] for c in self.clips(root, "Drums")], [
+            (0, 36, 0, 8), (36, 44, sb.JUMP_IN, 0)])
+        clicks = self.clips(root, "Click +CLICK")
+        self.assertEqual([c[:2] for c in clicks if c[0] < 28], [(0, 28)])
+        self.assertTrue(all(c[1] <= d[0] for c, d in zip(clicks, clicks[1:])))
+        # Tempo change at bar 8 of One falls after the handover, so it's Two's 60 bpm by then.
+        self.assertEqual(self.events(root, "8", "FloatEvent")[-1], (28, 60))
+
+    def test_crossover_edges(self):
+        root = self.crossover(second="count-in: 0")
+        self.assertIn("> B", [n for _, n in self.locators(root)])
+        with self.assertRaisesRegex(sb.BuildError, "leaves it out"):
+            folder = self.song("Gone", "bpm: 120\nstart at: B\nSections:\nA 2\nB 2\nArrangement:\nA\n")
+            sb.read_song(folder)
+        root = self.build(self.song("Last", "bpm: 120\nafter: crossover\nSections:\nA 2\n"), "Last")
+        self.assertEqual(self.locators(root)[-1][1], "STOP")
+
     def test_same_order_makes_one_clip(self):
         text = "bpm: 120\nSections:\nA 2\nB 2\n"
         plain = self.build(self.song("Plain", text, ("Drums.wav",)), "Plain")
