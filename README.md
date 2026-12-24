@@ -281,6 +281,11 @@ Goodness of God | after: continue
 python3 session_builder.py build "Setlists/Sunday.txt"
 ```
 
+In the app, the Setlist tab works like the Songs tab. Click a group to open it and
+mute or solo single tracks. Click a track, then **Remove** it from the selected song
+or from every song. **Play in** and **Click** change the selected song. All of this
+only changes the setlist, and mute and solo only change what you hear in the app.
+
 ## Voice cues
 
 Cues use your computer's built-in voice. To use your own recordings, put them in
