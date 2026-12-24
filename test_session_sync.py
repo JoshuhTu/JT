@@ -15,10 +15,10 @@ import session_sync as sync
 from test_session_builder import CLIP, TEMPLATE, Case, track
 
 SONGS = {
-    "Ant": ("bpm: 120\nkey: C\nSections:\nIntro 2\nVerse 4\nChorus 4\nOutro 2\n", ("Bass.wav", "Keys.wav", "Drums.wav")),
-    "Bee": ("bpm: 90\nkey: E\nclick: pack\nSections:\nVerse 4\nChorus 4 @96\nVerse 4\nEnd 2\n",
+    "Ant": ("loop: 4 bars\nbpm: 120\nkey: C\nSections:\nIntro 2\nVerse 4\nChorus 4\nOutro 2\n", ("Bass.wav", "Keys.wav", "Drums.wav")),
+    "Bee": ("loop: none\nbpm: 90\nkey: E\nclick: pack\nSections:\nVerse 4\nChorus 4 @96\nVerse 4\nEnd 2\n",
             ("Bass.wav", "Drums.wav", "Click.wav")),
-    "Cat": ("bpm: 70\ntime: 6/8\nkey: Am\ncount-in: 2\ntranspose: 1\nSections:\nVerse 4\nBridge 2 4/4\nChorus 4\n",
+    "Cat": ("loop: none\nbpm: 70\ntime: 6/8\nkey: Am\ncount-in: 2\ntranspose: 1\nSections:\nVerse 4\nBridge 2 4/4\nChorus 4\n",
             ("Bass.wav", "Loop.wav", "Guide.wav")),
 }
 
@@ -63,7 +63,7 @@ class Base(Case):
         out, live = {}, sb.LiveSet(als, self.template)
         for p in sync.pieces_in(live):
             file = p.rel.rsplit("/", 1)[-1]
-            data = (als.parent / p.rel).read_bytes() if p.rel and p.name.endswith((" - Click", " - Tempo")) else file
+            data = (als.parent / p.rel).read_bytes() if p.rel and p.name.endswith((" - Click", " - Tempo", " - Loop click", " - Loop tempo")) else file
             out.setdefault(live.name(p.track), []).append(
                 (round(p.at, 4), round(p.until, 4), round(p.start, 4), p.name, hash(data), p.pitch, p.leader,
                  *(round(f, 4) for f in p.fades), len(p.markers)))
@@ -103,6 +103,8 @@ def random_line(rng):
         parts.append("count-in: " + rng.choice(["0", "1", "2"]))
     if rng.random() < .2:
         parts.append("leave out: Bass")
+    if rng.random() < .3:
+        parts.append("loop: " + rng.choice(["none", "2 bars"]))
     parts.append("after: " + rng.choice(["stop", "continue", "crossover"]))
     return " | ".join(parts)
 
@@ -277,7 +279,7 @@ class Edited(Base):
         text = sync.compare(self.read(als), self.two, self.dir / "Songs")[1]
         self.assertEqual(text, "Ant | after: stop | arrangement: Intro; Chorus; Outro\nBee | after: stop\n")
         self.assertIn("notes", self.sync(als, "\n".join(reversed(text.splitlines()))))
-        self.assertEqual([n for _, n in self.marks(als)][-5:], ["Ant {C, 120 BPM}", "> Intro", "> Chorus", "> Outro", "STOP"])
+        self.assertEqual([n for _, n in self.marks(als)][-6:], ["Ant {C, 120 BPM}", "> Intro", "> Chorus", "> Outro", "> Ant +LOOP", "STOP"])
 
     def test_a_song_i_cannot_write_down_stays_whole(self):
         als = self.make(self.two)
@@ -334,6 +336,32 @@ class Edited(Base):
         self.assertIn("notes", self.sync(als, "Bee | after: stop\nAnt | after: stop\n"))
         self.assertEqual([n for _, n in self.marks(als) if ">" not in n and n != "STOP"],
                          ["Bee {E, 90 BPM}", "Ant {C, 120 BPM}", "Offering"])
+
+    def test_the_loop_changed_in_live(self):
+        als = self.make(self.two)
+        end = next(t for t, n in self.marks(als) if n == "> Ant +LOOP")
+        def cut(root):                               # no loop after Ant: its marker is gone and the clicks too
+            for box in root.iter("Events"):
+                for el in list(box):
+                    if el.tag.endswith("Clip") and "+LOOP" in el.find("Name").get("Value") or "Loop " in str(sync.value(el, "Name")):
+                        box.remove(el)
+            box = root.find("LiveSet/Locators/Locators")
+            box.remove(next(m for m in box if m.find("Name").get("Value") == "> Ant +LOOP"))
+        old = als.read_bytes()
+        self.edit(als, cut)
+        now = self.read(als)
+        self.assertEqual((now.text(), now.songs[0].frozen), ("Ant | after: stop | loop: none\nBee | after: stop\n", ""))
+        self.assertIn("notes", self.sync(als, now.text() + "Cat | after: stop\n"))
+        self.assertEqual([n for _, n in self.marks(als)][:7], ["Ant {C, 120 BPM}", "> Intro", "> Verse", "> Chorus", "> Outro",
+                                                               "STOP", "Bee {E, 90 BPM}"])
+        als.write_bytes(old)
+        self.count += 1
+        als = self.make(self.two)
+        def longer(root):
+            stop = [m for m in root.iter("Locator") if m.find("Name").get("Value") == "STOP"][0]
+            stop.find("Time").set("Value", str(end + 20))
+        self.edit(als, longer)
+        self.assertEqual(self.read(als).text(), "Ant | after: stop | loop: 5 bars\nBee | after: stop\n")
 
     def test_both_changed(self):
         als = self.make(self.two)

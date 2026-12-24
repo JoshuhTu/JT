@@ -9,6 +9,7 @@ window that talks to it. Keep this file and the 'app' folder next to
 session_builder.py. Needs Python 3.8+ and nothing else.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -28,7 +29,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import session_builder as sb
+try:
+    import session_builder as sb
+    import session_scenes as scenes
+    import session_sync as sync
+except ImportError as e:
+    raise SystemExit(f"{e.name}.py has to sit next to session_app.py. Copy it into this folder, then try again.")
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "app"
@@ -39,7 +45,7 @@ HOME = Path(os.environ.get("SESSION_APP_HOME") or
 IDLE = 300                       # seconds without a window before the server stops
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
-SAVED = {"play in", "transpose", "click", "after", "leave out"}      # settings the app may change
+SAVED = {"play in", "transpose", "click", "after", "leave out", "loop"}     # settings the app may change
 
 
 class Refused(Exception):
@@ -176,6 +182,8 @@ class Desk:
         self.seen = time.time()
         self.busy = 0
         self.built = set()                           # the sets this window may open
+        self.reading = threading.Lock()
+        self.last = (None, None)                     # the set read last: (what it looked like, the set)
         try:
             self.added = [x for x in json.loads((HOME / "folders.json").read_text())
                           if isinstance(x.get("path"), str)]
@@ -299,19 +307,125 @@ class Desk:
             raise Refused("That isn't an audio file.")
         return {"peaks": peaks(path, ask["info"])}
 
-    def save_set(self, ask):
-        name = plain(ask["name"], "name", 80)
+    def free_name(self, name, was=None):
+        name = plain(name, "name", 80)
         if not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("."):
             raise Refused("Give the setlist a name without any of these: / \\ : * ? \" < > |")
-        path = self.base / "Setlists" / f"{name}.txt"
-        if path.exists() and ask.get("was") != name:
+        if (self.base / "Setlists" / f"{name}.txt").exists() and was != name:
             raise Refused(f"You already have a setlist called '{name}'. Open that one, or pick another name.")
+        return name
+
+    def save_set(self, ask):
+        name = self.free_name(ask["name"], ask.get("was"))
+        path = self.base / "Setlists" / f"{name}.txt"
         path.parent.mkdir(exist_ok=True)
         text = ask["text"]
         if not isinstance(text, str) or len(text) > 100000:
             raise Refused("That setlist is too long.")
         write(path, text)
         return {"name": name, "path": str(path)}
+
+    # ---- a setlist and the Ableton set built from it
+
+    def linked(self, name):
+        """The newest Ableton set built from this setlist, or None."""
+        found = []
+        with contextlib.suppress(Refused):
+            for place in {self.place("sets"), self.usual("sets")}:
+                for path in place.glob("*/Session Builder/*.json"):
+                    als = path.parent.parent / f"{path.stem}.als"
+                    with contextlib.suppress(OSError, ValueError, AttributeError):
+                        if als.is_file() and json.loads(path.read_text(encoding="utf-8")).get("setlist") == name:
+                            found.append((path.stat().st_mtime, als))
+        return max(found)[1] if found else None
+
+    def look(self, als):
+        """(what the files look like now, the set as Ableton last saved it)"""
+        shape = lambda: tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size)
+                              for p in (als, sync.record_path(als), self.base / "template.als"))
+        with self.reading:
+            now = shape()
+            if self.last[0] != now:
+                try:
+                    self.last = (now, sync.read(als, self.base / "template.als"))
+                except sb.BuildError:
+                    if shape() == now:               # not just Ableton in the middle of saving
+                        raise
+                    raise Refused("Ableton is saving that set. Try again in a moment.")
+            return hashlib.sha256(repr(now).encode()).hexdigest()[:16], self.last[1]
+
+    def state(self, ask):
+        """How the setlist in the window compares with its Ableton set."""
+        als = self.linked(plain(ask["name"], "name", 80))
+        if als is None:
+            return {}
+        self.built.add(als)
+        found = {"path": str(als), "name": als.stem, "saved": als.stat().st_mtime}
+        try:
+            seen, now = self.look(als)
+            who, theirs, stale, undone = sync.compare(now, ask["text"], self.songs)
+        except (sb.BuildError, Refused) as e:
+            return {**found, "status": "unreadable", "why": str(e)}
+        return {**found, "seen": seen, "status": who, "text": theirs, "stale": stale, "undone": undone, "songs": now.summary()}
+
+    def adopt(self, ask):
+        """The window took over Ableton's version."""
+        name = plain(ask["name"], "name", 80)
+        with self.lock:
+            als = self.linked(name)
+            if als is None or self.look(als)[0] != ask["seen"]:
+                raise Refused("Ableton saved that set again just now. Give it a moment.")
+            theirs = self.last[1].text()
+            self.save_set({"name": name, "text": ask["text"], "was": name})
+            sync.adopt(als, ask["text"], theirs)
+        return {}
+
+    def sync(self, ask):
+        """Put the window's version into the Ableton set, or with `new` into another set beside it."""
+        name, new = plain(ask["name"], "name", 80), ask.get("new")
+        with self.lock:
+            self.busy += 1
+            try:
+                als = self.linked(name)
+                if als is None:
+                    raise Refused("I can't find the Ableton set for this setlist any more. Build it again.")
+                seen, now = self.look(als)
+                who = sync.compare(now, ask["text"], self.songs)[0]
+                if seen != ask["seen"] or not ask.get("mine") and who in ("both", "theirs"):
+                    raise Refused("Ableton saved changes to that set just now. Look at them first, then sync.")
+                to = None
+                if new is not None:
+                    new = self.free_name(new)
+                    to = als.parent / f"{new}.als"
+                    if to.exists():
+                        raise Refused(f"There's already an Ableton set called '{new}' in that project. Pick another name.")
+                got = sync.sync(als, ask["text"], new or name, self.songs, self.base / "template.als", self.base / "Cues",
+                                to=to, sure=bool(ask.get("sure")))
+                if "losses" in got:
+                    return got
+                self.save_set({"name": new or name, "text": ask["text"], "was": None if new else name})
+                self.built.add(to or als)
+            finally:
+                self.busy -= 1
+        return {"path": str(to or als), "name": (to or als).stem, "notes": got["notes"], "where": self.where(als.parent)}
+
+    def session(self, ask):
+        """A Session View version of the setlist's Ableton set, as it was last saved."""
+        with self.lock:
+            self.busy += 1
+            try:
+                als = self.linked(plain(ask["name"], "name", 80))
+                if als is None:
+                    raise Refused("Build this setlist first. The Session View version is made from that set.")
+                path, notes = scenes.build(als, self.base / "template.als")
+                self.built.add(path)
+            finally:
+                self.busy -= 1
+        return {"path": str(path), "name": path.stem, "notes": notes, "where": self.where(als.parent)}
+
+    def where(self, out):
+        home = self.songs if self.songs in out.parents else self.base
+        return out.relative_to(home).as_posix() if home in out.parents else str(out)
 
     def build(self, ask):
         with self.lock:
@@ -323,13 +437,14 @@ class Desk:
                 else:
                     path = Path(self.save_set(ask)["path"])
                     songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
-                als, notes = sb.build(songs, name, self.base / "template.als", self.base / "Cues", out)
+                log = {}
+                als, notes = sb.build(songs, name, self.base / "template.als", self.base / "Cues", out, log)
+                if not ask.get("folder"):
+                    sync.remember(als, name, ask["text"], songs, log)
                 self.built.add(als)
             finally:
                 self.busy -= 1
-        home = self.songs if self.songs in out.parents else self.base
-        where = out.relative_to(home).as_posix() if home in out.parents else str(out)
-        return {"path": str(als), "name": als.stem, "notes": notes, "where": where}
+        return {"path": str(als), "name": als.stem, "notes": notes, "where": self.where(out)}
 
     def open(self, ask):
         path, how = Path(os.path.abspath(plain(ask["path"], "path", 4000))), ask.get("how")
@@ -436,7 +551,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
-        if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings"):
+        if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
+                        "state", "adopt", "sync", "session"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -459,7 +575,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def stamp():
-    files = [Path(__file__).resolve(), HERE / "session_builder.py", PAGE / "index.html", PAGE / "support.js"]
+    files = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py",
+             HERE / "session_scenes.py", PAGE / "index.html", PAGE / "support.js"]
     return f"{HERE}|" + "|".join(str(f.stat().st_mtime_ns) for f in files)
 
 
@@ -587,7 +704,7 @@ def main(argv=None):
     missing = [n for n in ("index.html", "support.js", "icon.icns") if not (PAGE / n).is_file()]
     if missing:
         raise SystemExit("The 'app' folder has to sit next to session_app.py. Missing: " + ", ".join(missing))
-    if not hasattr(sb, "leave_out"):
+    if not hasattr(sb, "LOOP_BARS"):
         raise SystemExit("Your session_builder.py is an older version. Replace it with the newest one first.")
     if args == ["serve"]:
         serve()

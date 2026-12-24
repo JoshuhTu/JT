@@ -72,9 +72,10 @@ class Case(unittest.TestCase):
         def speak(text, path):
             write_wav(path, 0.5)
             return True
-        patch = mock.patch.object(sb, "speak", speak)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for what, value in (("speak", speak), ("LOOP_BARS", "none")):     # most tests are about the song itself
+            patch = mock.patch.object(sb, what, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def song(self, name, text, stems=(), seconds=16):
         folder = self.dir / "Songs" / name
@@ -398,6 +399,25 @@ class BuildTests(Case):
         self.assertEqual(get(clips[2], ".//Numerator") + get(clips[2], ".//Denominator"), "68")
         self.assertEqual(len(list(track.iter("KeyTrack"))), 0)
         self.assertEqual(len(list(root.iter("KeyTrack"))), 1)      # other clips keep their notes
+
+    def test_the_click_loops_after_the_song(self):
+        text = "bpm: 120\ntime: 6/8\nSections:\nVerse 2\nEnd 2 @90\n"
+        self.song("Plain", "loop: 2 bars\n" + text, ["Bass.wav"], seconds=30)
+        self.song("Usual", "loop: 4 bars\n" + text, ["Bass.wav"], seconds=30)
+        (self.dir / "Setlists").mkdir()
+        (self.dir / "Setlists/Two.txt").write_text("Plain | after: continue\nUsual | after: crossover\nPlain\nPlain | click: none\n")
+        root = self.build(self.dir / "Setlists/Two.txt", "Two")
+        marks = self.locators(root)
+        self.assertEqual(marks[2:5], [(9.0, "> End"), (15.0, "> Plain +LOOP"), (21.0, "SONG END")])
+        self.assertEqual([n for _, n in marks].count("> Usual +LOOP"), 0)     # it goes straight on
+        self.assertEqual([n for _, n in marks].count("> Plain +LOOP"), 2)     # and one has no click to loop
+        clips = [(t, c) for t, el in self.tracks(root).items() for c in el.iter("AudioClip")
+                 if 15 <= float(c.find("CurrentStart").get("Value")) < 21]
+        self.assertEqual([t for t, _ in clips], ["Click +CLICK"])
+        first, last = [(float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clips[0][1].iter("WarpMarker")]
+        self.assertAlmostEqual((last[1] - first[1]) / (last[0] - first[0]) * 60, 90)
+        (self.dir / "Setlists/Two.txt").write_text("Plain | loop: always\n")
+        self.assertIn("'loop' should be", self.run_cli("build", self.dir / "Setlists/Two.txt")[1])
 
     def test_no_count_in(self):
         self.build(self.song("One", "count-in: 0\n" + SIMPLE), "One")

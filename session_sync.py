@@ -25,6 +25,7 @@ FOREVER = float("inf")
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 MADE = ("Click", "Cues", "Tempo")
 HOLD = "hold"
+FLOW = -1                        # the section number of the click that loops after a song
 
 
 # ------------------------------------------------------------ setlist text
@@ -108,6 +109,8 @@ def describe(name, changes, song, laid):
     for s in song.sections:
         recorded.append([s.name, source, s.beats])
         source += s.beats
+    ends = [(t, n) for t, n in laid["locators"] if is_flow(n) or is_end(n)]
+    flow = ends if len(ends) == 2 else None
     count = song.count_in * sb.bar_beats(song.sections[order[0][0]].sig)
     at, sections = count, []
     for i, fade_in, fade_out in order:
@@ -115,10 +118,15 @@ def describe(name, changes, song, laid):
         sections.append({"name": s.name, "at": at, "beats": s.beats, "i": i, "in": fade_in, "out": fade_out,
                          "sig": list(s.sig)})
         at += s.beats
+    song_end = at
+    if flow:                                         # the looping click counts as its last section
+        sections.append({"name": flow[0][1][2:], "at": at, "beats": flow[1][0] - flow[0][0], "i": FLOW, "in": None,
+                         "out": None, "sig": list(song.sections[order[-1][0]].sig)})
+        at += sections[-1]["beats"]
     clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None}) for c in laid["clips"]]
     return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": song.tempos[0][1],
             "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "stamp": stamp(song.folder),
-            "count": count, "sections": sections, "end": at, "recorded": recorded,
+            "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
             "locators": [[t - begin, n] for t, n in laid["locators"]], "clips": clips,
@@ -139,6 +147,10 @@ def remember(als, name, text, songs, log):
 def value(el, path, default=""):
     found = el.find(path)
     return default if found is None else found.get("Value", default)
+
+
+def is_flow(name):
+    return re.match(r"\s*>.*\+LOOP(FULL)?(:\d+)?\s*$", name, re.I) is not None
 
 
 def is_end(name):
@@ -358,9 +370,11 @@ class Ableton:
     def rearranged(self, now, spots, ends, crossing):
         """Sections were moved, repeated or removed in Live: say so as an Arrangement, or leave the song alone."""
         b, recorded = now.base, now.base["recorded"]
+        spots, ends = self.looping(now, spots, ends)
         stems = {c.rel for c in b["clips"] if c.label not in MADE}
         if b["count"] == 0 and (not spots or spots[0][0] > EPS):
             spots = [(0.0, b["sections"][0]["name"])] + spots
+        base_sections = [s for s in b["sections"] if s["i"] != FLOW]
         order, trouble = [], not spots
         for k, (t, name) in enumerate(spots):
             until = spots[k + 1][0] if k + 1 < len(spots) else ends[0][0] if ends else None
@@ -378,7 +392,7 @@ class Ableton:
                 break
             order.append(i)
         if not trouble and crossing:                 # its last sections play under the next song
-            hidden = [s for s in b["sections"] if s["at"] >= b["end"] - b["overlap"] - EPS]
+            hidden = [s for s in base_sections if s["at"] >= b["end"] - b["overlap"] - EPS]
             order += [s["i"] for s in hidden]
             length = now.stop - now.begin
             trouble = abs(spots[0][0] + sum(recorded[i][2] for i in order) - b["overlap"] - length) > EPS
@@ -388,11 +402,11 @@ class Ableton:
             now.sections = self.as_marked(now, spots, ends)
             now.frozen = "its sections were changed in Ableton in a way I can't write down"
             return
-        if order != [s["i"] for s in b["sections"]]:
+        if order != [s["i"] for s in base_sections]:
             fades = {}                               # keep the ones you chose, where the section is still there
-            old = [s["i"] for s in b["sections"]]
+            old = [s["i"] for s in base_sections]
             for x, y, n in difflib.SequenceMatcher(None, old, order, autojunk=False).get_matching_blocks():
-                fades.update({y + k: b["sections"][x + k] for k in range(n)})
+                fades.update({y + k: base_sections[x + k] for k in range(n)})
             now.changes.pop("start at", None)
             now.changes["arrangement"] = "; ".join(self.section_text(b, i, fades.get(k)) for k, i in enumerate(order))
         if abs(spots[0][0] - b["count"]) > EPS:
@@ -401,7 +415,34 @@ class Ableton:
         for k, i in enumerate(order):
             now.sections.append({"name": recorded[i][0], "at": at, "beats": recorded[i][2], "i": i})
             at += recorded[i][2]
+        if now.flow:
+            now.sections.append({**now.flow, "at": at})
+            at += now.flow["beats"]
         now.count, now.end = spots[0][0], at
+
+    def looping(self, now, spots, ends):
+        """Take the click that loops after the song off the end, and say if it was changed."""
+        b = now.base
+        was = next((s for s in b["sections"] if s["i"] == FLOW), None)
+        here = spots and is_flow("> " + spots[-1][1]) and (
+            was if was and abs(spots[-1][0] - was["at"]) < EPS else spots[-1][1].lower().startswith(b["title"].lower() + " +"))
+        now.flow = None
+        if not here:
+            if was and ends and abs(ends[0][0] - b["end"]) < EPS and (not spots or spots[-1][0] < was["at"] - EPS):
+                ends = [(was["at"], ends[0][1])]     # only its marker went
+            if was and ends:
+                now.changes["loop"] = "none"
+            return spots, ends
+        at, name = spots[-1]
+        until = ends[0][0] if ends else at + (was["beats"] if was else 16.0)
+        bars = (until - at) / sb.bar_beats(b["sections"][-1]["sig"])
+        if was and abs(until - at - was["beats"]) < EPS:
+            now.flow = {**was, "at": at, "name": name}
+        elif abs(bars - round(bars)) < EPS and 1 <= round(bars) <= 64:
+            if round(bars) != b["loop"]:             # it may be back after a crossover was undone
+                now.changes["loop"] = f"{round(bars)} bars"
+            now.flow = {"name": name, "at": at, "beats": until - at, "i": FLOW}
+        return spots[:-1], [(at, ends[0][1] if ends else "STOP")]
 
     @staticmethod
     def section_text(b, i, was):
@@ -472,7 +513,7 @@ class Ableton:
     def summary(self):
         """For the window: every song in the set, with what is special about it."""
         return [{"name": s.name, "guest": s.guest, "frozen": s.frozen, "count": s.count,
-                 "sections": [[x["name"], x["beats"]] for x in s.sections]} for s in self.songs]
+                 "sections": [[x["name"], x["beats"]] for x in s.sections if x.get("i") != FLOW]} for s in self.songs]
 
 
 def read(als, template):
@@ -492,19 +533,20 @@ def compare(set_now, text, songs_dir):
                 stale.append(name)
         except OSError:
             pass
-    if same(text, theirs):
+    if same(text, theirs) or same(text, data["seen"]) and same(theirs, data.get("live", data["seen"])) \
+            and not same(theirs, data["text"]):
         return ("mine" if stale else "same"), theirs, stale, False
     # Live saved the version from before the last sync over it.
     undone = bool(data["before"]) and same(theirs, data["before"]) and not same(theirs, data["text"])
-    mine, live = not same(text, data["seen"]), not same(theirs, data["seen"])
+    mine, live = not same(text, data["seen"]), not same(theirs, data.get("live", data["seen"]))
     return ("both" if undone or (mine and live) else "theirs" if live else "mine"), theirs, stale, undone
 
 
-def adopt(als, text):
-    """The window now shows this version of the set."""
+def adopt(als, text, theirs):
+    """The window now shows this version of the set. It may write the same thing with other words."""
     data = load(als)
     if data:
-        data["seen"] = text
+        data.update(seen=text, live=theirs, before="")
         store(als, data)
 
 

@@ -149,6 +149,42 @@ class Server(unittest.TestCase):
         self.ask("/api/settings", {"usual": "songs"})
         self.assertEqual(build(folder=str(folder))["where"], "Builds")
 
+    def test_a_setlist_stays_in_step_with_ableton(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        (self.dir / "Songs/One/song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        def ask(what, **x):
+            code, body = self.ask(f"/api/{what}", {"name": "Sun", **x})
+            return json.loads(body)
+        one, two = "One | after: stop\n", "One | after: continue\nOne | after: stop\n"
+        self.assertEqual(ask("state", text=one), {})
+        als = Path(ask("build", text=one)["path"])
+        got = ask("state", text=one)
+        self.assertEqual((got["status"], got["path"], [s["name"] for s in got["songs"]]), ("same", str(als), ["One"]))
+        self.assertEqual(ask("state", text=two)["status"], "mine")
+        self.assertIn("just now", ask("sync", text=two, seen="old")["error"])
+        self.assertEqual(ask("sync", text=two, seen=got["seen"])["path"], str(als))
+        self.assertEqual((self.dir / "Setlists/Sun.txt").read_text(), two)
+        self.assertEqual(len(list((als.parent / "Backup").iterdir())), 1)
+        got = ask("state", text=two)
+        self.assertEqual(got["status"], "same")
+
+        root = gzip.decompress(als.read_bytes()).decode()        # Live: the first song now ends with a stop
+        als.write_bytes(gzip.compress(root.replace("SONG END", "STOP").encode()))
+        got = ask("state", text=two)
+        self.assertEqual(got["status"], "theirs")
+        self.assertEqual(ask("state", text=one)["status"], "both")
+        self.assertIn("Look at them first", ask("sync", text=one, seen=got["seen"])["error"])
+        mine = "# theirs, in the window's words\nOne | count-in: 1 | after: stop\nOne | after: stop\n"
+        self.assertEqual(ask("adopt", text=mine, seen=got["seen"]), {})
+        got = ask("state", text=mine)
+        self.assertEqual(got["status"], "same")
+
+        self.assertIn("already have", ask("sync", text=mine, seen=got["seen"], new="Sun")["error"])
+        new = Path(ask("sync", text=mine, seen=got["seen"], new="Late")["path"])
+        self.assertEqual((new.name, new.parent), ("Late.als", als.parent))
+        self.assertEqual([ask("state", name=n, text=mine)["path"] for n in ("Sun", "Late")], [str(als), str(new)])
+        self.assertIn("no scenes", ask("session")["error"])
+
     def test_added_folders_are_remembered(self):
         tone(self.dir / "Else/Two/Pad.wav")
         with mock.patch.object(app, "pick_folder", return_value=str(self.dir / "Else")):

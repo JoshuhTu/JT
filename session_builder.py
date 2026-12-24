@@ -72,6 +72,12 @@ class Song:
     order: list = field(default_factory=list)   # [(section number, fade in, fade out)], if rearranged
     recorded_key: str = ""       # the key the stems are in
     left_out: str = ""           # stems that 'leave out' names
+    loop: int = 4                # bars of click to loop after the song
+
+    @property
+    def flow(self):
+        """Bars of click that loop after the song. A crossover goes straight on, so it has none."""
+        return self.loop if self.after != "crossover" and self.click != "none" else 0
 
 
 def bar_beats(sig):
@@ -126,7 +132,7 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues"}
+            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
@@ -136,6 +142,7 @@ TEMPO = re.compile(r"(?:bar\s+)?(\d+)(?:\s+beat\s+([\d.]+))?\s+@([\d.]+)", re.I)
 
 
 FADE = re.compile(r"\s+fade\s+(in|out)\s+([\d.]+)\s*(bars?|beats?)\s*$", re.I)
+LOOP_BARS = "4 bars"     # of click after each song, unless it says otherwise
 JUMP_OUT, JUMP_IN = 1.0, 0.01   # beats: fades where two sections weren't recorded together
 
 
@@ -257,6 +264,9 @@ def read_song(folder, overrides=None):
         transpose = key_shift(get("key"), get("play in"))
     else:
         transpose = 0
+    loops = re.fullmatch(r"(\d+)(?:\s*bars?)?|none", get("loop", LOOP_BARS).strip(), re.I)
+    if not loops or int(loops[1] or 0) > 64:
+        raise BuildError(f"{path}: 'loop' should be a number of bars, like '4 bars', or none.")
     for name, allowed in (("after", ("stop", "continue", "crossover")), ("click", ("make", "pack", "none")),
                           ("cues", ("make", "pack", "none"))):
         if get(name, allowed[0]).lower() not in allowed:
@@ -305,7 +315,8 @@ def read_song(folder, overrides=None):
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
                 stems=leave_out(find_stems(folder), get("leave out"), path),
-                order=order, recorded_key=get("key"), left_out=get("leave out"))
+                order=order, recorded_key=get("key"), left_out=get("leave out"),
+                loop=int(loops[1] or 0))
 
 
 def read_setlist(path, songs_dir, text=None):
@@ -1073,6 +1084,9 @@ class Shelf:
         return self.make(safe + ".wav", lambda path: speak(name, path))
 
 
+LOOP = "+LOOP"            # makes AbleSet loop from this locator to the next one
+
+
 def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=False):
     """Lay a song out from beat `begin`. Returns (next begin, locators, tempos, sigs).
 
@@ -1085,7 +1099,9 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     start = begin + song.count_in * bar_beats(first.sig)
     length = sum(s.beats for s in song.sections)
     end = start + length
-    limit = end + song.gap * bar_beats(song.sections[-1].sig)
+    # Then only the click, looping until you move on.
+    flow = 0.0 if overlap else song.flow * bar_beats(song.sections[-1].sig)
+    limit = end + flow + song.gap * bar_beats(song.sections[-1].sig)
     # Click, guide, tempo and markers all pass to the next song here. The stems play on to `end`.
     handover = end - overlap
     if overlap:
@@ -1115,8 +1131,12 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     # The count-in runs at the opening tempo.
     tempos = [(begin, song.tempos[0][1])] + [(start + at, bpm) for at, bpm in song.tempos[1:]]
     tempos = [t for t in tempos if t[0] < handover]
+    if flow:
+        locators.append((end, f"> {song.title} {LOOP}"))
+        if live.sections is not None and live.midi_pattern is not None:
+            live.add_section(f"{song.title} {LOOP}", end, flow, song.sections[-1].sig)
     if not overlap:
-        locators.append((end, "SONG END" if song.after == "continue" else "STOP"))
+        locators.append((end + flow, "SONG END" if song.after == "continue" else "STOP"))
 
     shelf.open(song)
     # Spoken cues: one per section, on the bar before it.
@@ -1147,7 +1167,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         markers.insert(0, (0.0, 0.0))
     total = markers[-1][1]
     clip_start = max(0.0, lead_beats - (start - begin))
-    lengths, taken, added, leader = [], [], len(live.added), None
+    lengths, taken, added, leader, click_track = [], [], len(live.added), None, None
     # Exact names choose first, so 'Drums 1' can't take the track 'Drums' needs.
     exact = [words(live.name(t)) for t in live.originals + live.added]
     for label, path in sorted(song.stems, key=lambda x: (words(x[0]) not in exact, len(words(x[0])))):
@@ -1181,6 +1201,8 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
                           fades, name)
         if leads:
             leader = clips
+        if role == "click":
+            click_track = track
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
@@ -1222,6 +1244,17 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         leader = leader or made_click("Tempo.wav")
         for clip in leader:
             live.add_clip(live.tempo, f"{song.title} - Tempo", *clip, leader=True, label="Tempo")
+    if flow:
+        sig, bpm = song.sections[-1].sig, tempos[-1][1]
+        bars = replace(song, count_in=0, sections=[Section("", song.flow, sig)])
+        beats = tempo_markers([(0.0, bpm)], flow)
+        audio, rel = shelf.make("Loop.wav", lambda path: write_click(path, bars, beats))
+        if click_track is None:
+            click_track = live.track("Click", "+CLICK")
+        lead = leader is not None and live.tempo is None
+        live.add_clip(click_track, f"{song.title} - Loop click", audio, rel, end, 0.0, flow, beats, leader=lead, label="Click")
+        if live.tempo is not None:
+            live.add_clip(live.tempo, f"{song.title} - Loop tempo", audio, rel, end, 0.0, flow, beats, leader=True, label="Tempo")
     if leader:
         tempos = tempos[:1]      # the leading clip makes every change after this
     elif len(tempos) > 1:
