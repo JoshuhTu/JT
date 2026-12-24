@@ -998,9 +998,13 @@ class Sync:
                 self.put(p.box, p.at, p.until, p, True)
         self.marks += [m for m in self.now.marks if m[0] < first - EPS]
         for now in self.gone:
-            rels = {c.rel for c in now.base["clips"]}
-            mine = {p.name or "a clip without a name" for p in now.pieces
-                    if p.lane or (p.rel not in rels and p.track is not self.live.sections)}
+            placed = {(c.name, c.rel) for c in now.base["clips"]}
+            tracks = {}                              # a copy on another track is yours too
+            for p in now.pieces:
+                tracks.setdefault((p.name, p.rel), []).append(id(p.track))
+            mine = {p.name or "a clip without a name" for p in now.pieces if p.track is not self.live.sections and (
+                p.lane or (p.name, p.rel) not in placed
+                or id(p.track) != max(tracks[p.name, p.rel], key=tracks[p.name, p.rel].count))}
             if mine:
                 self.losses.append(f"{now.name} is coming out, along with clips you added on it: {', '.join(sorted(mine))}.")
 

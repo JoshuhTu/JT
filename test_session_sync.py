@@ -337,6 +337,16 @@ class Edited(Base):
         self.assertEqual([n for _, n in self.marks(als) if ">" not in n and n != "STOP"],
                          ["Bee {E, 90 BPM}", "Ant {C, 120 BPM}", "Offering"])
 
+    def test_a_copy_of_an_app_clip_counts_as_mine(self):
+        for name in ("My idea", "Bee - Bass"):
+            als = self.make(self.two)
+            def copy_bass(root):
+                clip = ET.fromstring(ET.tostring(list(named(root, "Bass").iter("AudioClip"))[-1]))
+                sb.val(clip, "Name", name)
+                sb.LiveSet.events(named(root, "loop")).append(clip)
+            self.edit(als, copy_bass)
+            self.assertIn(name, self.sync(als, "Ant | after: stop\n")["losses"][0])
+
     def test_the_loop_changed_in_live(self):
         als = self.make(self.two)
         end = next(t for t, n in self.marks(als) if n == "> Ant +LOOP")

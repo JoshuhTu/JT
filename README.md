@@ -82,7 +82,8 @@ With no stems, you get the markers, click and cues only.
 | `original bpm` | Tempo the stems were recorded at, if not `bpm` | Same as `bpm` |
 | `stem lead-in` | Time in the stems before the first section: `2 bars` or `1.5 s` | `0 bars` |
 | `count-in` | Bars of click before the first section | `1` |
-| `gap` | Empty bars after the song | `2` |
+| `loop` | Bars of click that AbleSet loops after the song, or `none` | `4 bars` |
+| `gap` | Empty bars after that | `2` |
 | `after` | `stop`, or `continue` to the next song | `stop` |
 | `click`, `cues` | `make` new ones, use the ones in the `pack`, or `none` | `make` |
 
@@ -98,8 +99,8 @@ numbered copy, so it never overwrites a set you have edited.
 ## The app
 
 On a Mac you can do all of this in a window instead of Terminal. Keep
-`session_app.py` and the `app` folder next to `session_builder.py`, then run this
-once in that folder:
+`session_app.py`, `session_sync.py`, `session_scenes.py` and the `app` folder next
+to `session_builder.py`, then run this once in that folder:
 
 ```bash
 python3 session_app.py install
@@ -116,6 +117,53 @@ a folder called `Edits`.
 
 It runs on your computer only and needs no internet. It opens in a window of its
 own if you have Chrome, Edge or Brave, or else as a tab in your browser.
+
+## Keeping a setlist and Ableton in step
+
+Once you've built a setlist, the app stays linked to that Ableton set:
+
+- **You change something in Ableton and save.** The app picks it up within a few
+  seconds: song order, sections moved or removed, tempo, key, stops and loops.
+- **You change something in the app.** Save the set in Ableton first, then press
+  **Sync**. It updates the same project. Your mix, plugins, routing, extra tracks,
+  clips and automation stay, and move along with their song.
+- **You changed both.** The app asks which version to keep.
+- **Save as new…** makes another set in the same project, sharing its audio.
+
+If the set is open while you sync and Ableton asks to save it, choose **Don't
+Save**, or it writes the old version over the new one. The version from before
+each sync is in the project's `Backup` folder. If a sync would drop something you
+made, it lists it and asks first. A song changed in a way that can't be written in
+a setlist moves as one piece, and a song you only added in Ableton stays there.
+
+Setlists built before this existed need building once more.
+
+## The click after each song
+
+Every song that ends in `stop` or `continue` is followed by a section with only
+the click, marked with the song's name and `+LOOP`. AbleSet repeats it until you
+move on. It plays at the song's last tempo. `loop: 8 bars` changes its length and
+`loop: none` turns it off, in `song.txt` or on a setlist line. A crossover has
+none, because it goes straight into the next song, and nor does a song without a
+click.
+
+## A Session View version
+
+**Make Session View set** turns a setlist's Ableton set, as you last saved it,
+into scenes in a second set next to it, called `<name> - Session`:
+
+- Each count-in and section is a scene with its tempo, and starts the next one
+  after its own length.
+- After the song comes a `FLOW` scene with only the click, which repeats.
+- The scenes your template already has stay, below the new ones. Tracks the songs
+  don't use, like pads, keep playing when a scene starts.
+
+A scene has one tempo, so a section that slows down plays at an even one. Fades
+and joined clips are written to new audio files. Automation you drew stays in the
+arrangement. AbleSet keeps using the arrangement set, which isn't changed.
+
+**Show** in the Setlist tab switches between the tracks as they play in the
+Arrangement, in Session, or both.
 
 ## Leaving out tracks
 
