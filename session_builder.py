@@ -131,7 +131,7 @@ def parse_sig(text):
     return int(m[1]), int(m[2])
 
 
-SETTINGS = {"title", "bpm", "original bpm", "time", "key", "play in", "transpose",
+SETTINGS = {"title", "audio from", "bpm", "original bpm", "time", "key", "play in", "transpose",
             "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
@@ -304,6 +304,9 @@ def read_song(folder, overrides=None):
             raise BuildError(f"{path}: 'start at' is '{get('start at')}', but your Arrangement leaves it out.")
         order = order[skip:]
 
+    view = get("audio from", "arrangement").lower()
+    if view not in ("arrangement", "session"):
+        raise BuildError(f"{path}: 'audio from' has to be 'arrangement' or 'session'.")
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -314,7 +317,8 @@ def read_song(folder, overrides=None):
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
-                stems=leave_out(find_stems(folder), get("leave out"), path),
+                stems=leave_out(find_stems(from_session().audio(folder) if view == "session" else folder),
+                                get("leave out"), path),
                 order=order, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0))
 
@@ -405,10 +409,25 @@ def song_files(folder, pattern="*"):
             if EDITS.lower() not in (part.lower() for part in p.relative_to(folder).parts[:-1])]
 
 
-def find_stems(folder):
-    """[(track name, file)], minus any 'Song-Key-BPM-' prefix every file shares."""
+def from_session():
+    try:
+        import session_import
+    except ImportError as e:
+        raise BuildError("This needs session_import.py and session_scenes.py next to session_builder.py.") from e
+    return session_import
+
+
+def long_stems(folder):
+    """The files the Arrangement plays: not the pieces Live makes when you consolidate, if there are others."""
     files = sorted(p for p in song_files(folder)
                    if p.suffix.lower() in AUDIO and not p.name.startswith("."))
+    whole = [p for p in files if "samples/processed/" not in p.relative_to(folder).as_posix().lower()]
+    return whole or files
+
+
+def find_stems(folder):
+    """[(track name, file)], minus any 'Song-Key-BPM-' prefix every file shares."""
+    files = long_stems(folder)
     # Keep '(Live)' out of the name, but show it: 'Drums (Live)' is still drums.
     names = [words(re.sub(r"\(.*?\)", " ", p.stem)) or words(p.stem) for p in files]
     skip = 0
@@ -428,6 +447,17 @@ def find_stems(folder):
         seen.add(label)
         stems.append((label, path))
     return stems
+
+
+def audio_view(path):
+    """'session' if this song.txt takes its audio from Session View."""
+    for _, line in clean_lines(path):
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "audio from":
+            return value.strip().lower() or "arrangement"
+        if line.lower() in ("sections:", "tempo changes:", "arrangement:"):
+            break
+    return "arrangement"
 
 
 def leave_out(stems, text, path):
@@ -1375,6 +1405,30 @@ def read_pack(path):
     names = [m for m in marks[:-1]]
     if marks[-1][1] and not re.fullmatch(r"end|stop|song end", marks[-1][1], re.I):
         return None                                  # no marker says where the song ends
+    # Steps stay as they are. A ramp becomes one step per beat, timed to match.
+    steps = {}
+    for (t0, v0), (t1, v1) in zip(tempo, tempo[1:] + [(math.inf, tempo[-1][1])]):
+        if t1 <= t0:
+            continue
+        if v0 == v1:
+            steps[t0] = v0
+            continue
+        at = t0
+        while at < t1 - 1e-9:
+            to = min(t1, at + 1)
+            a, b = (v0 + (v1 - v0) * (x - t0) / (t1 - t0) for x in (at, to))
+            steps[at] = (b - a) / math.log(b / a)
+            at = to
+    return section_text(names, sigs, steps, lead, end)
+
+
+def pack_text(names, sigs, steps, end):
+    """The same for scenes: [(beat, name)], with any count-off in front."""
+    lead = names[1][0] if len(names) > 1 and re.search(r"count|click", names[0][1], re.I) else 0.0
+    return section_text([n for n in names if n[0] >= lead], sigs, steps, lead, end)
+
+
+def section_text(names, sigs, steps, lead, end):
     sig_at = lambda t: [s for at, s in sigs if at <= t][-1]
     cuts = sorted({t for t, _ in names} | {t for t, _ in sigs if lead < t < end}) + [end]
     first_sig = now = sig_at(lead)
@@ -1392,20 +1446,6 @@ def read_pack(path):
                 lines.append(f"{name} {bars}" + (f" {s[0]}/{s[1]}" if s != now else ""))
                 now = s
 
-    # Steps stay as they are. A ramp becomes one step per beat, timed to match.
-    steps = {}
-    for (t0, v0), (t1, v1) in zip(tempo, tempo[1:] + [(math.inf, tempo[-1][1])]):
-        if t1 <= t0:
-            continue
-        if v0 == v1:
-            steps[t0] = v0
-            continue
-        at = t0
-        while at < t1 - 1e-9:
-            to = min(t1, at + 1)
-            a, b = (v0 + (v1 - v0) * (x - t0) / (t1 - t0) for x in (at, to))
-            steps[at] = (b - a) / math.log(b / a)
-            at = to
     bpm = [v for t, v in sorted(steps.items()) if t <= lead][-1]
     starts, changes, last = bar_starts(sections), [], bpm
     for t, v in sorted(steps.items()):
@@ -1425,23 +1465,41 @@ def seconds_before(steps, beat):
     return sum((b - a) * 60 / steps[a] for a, b in zip(times, times[1:] + [beat]))
 
 
-def new_song(folder):
+def song_title(name):
+    """'Way Maker' from a pack's folder name: 'Way Maker-Better Word-E-68.00bpm'."""
+    m = re.fullmatch(r"(.+)(?<! )-(?! )[^-]*-[A-G][#b]?m?-[\d.]+\s*bpm", name, re.I)
+    return m[1].strip() if m else name
+
+
+def new_song(folder, view=None):
+    """Draft song.txt. `view` says which of the pack's views the audio comes from."""
     path = folder / "song.txt"
     if path.exists():
         raise BuildError(f"'{path}' already exists, so I left it alone. "
                          "To start it again, delete or rename it first.")
     folder.mkdir(parents=True, exist_ok=True)
-    stems = find_stems(folder)
+    stems, scenes = find_stems(folder), None
+    pieces = bool(stems) and all("samples/processed/" in p.relative_to(folder).as_posix().lower() for _, p in stems)
+    if view == "session" or view is None and pieces:       # only Session View has audio
+        scenes = from_session().find(folder)
+        if scenes is None and view:
+            raise BuildError(f"The Ableton set in '{folder.name}' has no clips in Session View.")
     # Packs put these in file or folder names: 'Song-Artist-E-68.00bpm'.
     text = " ".join(str(p.relative_to(folder)) for _, p in stems)
-    text += " " + " ".join(p.name for p in folder.iterdir())
+    text += " " + " ".join(p.name for p in [folder, *folder.iterdir()])
     found = {float(x) for x in re.findall(r"(\d{2,3}(?:\.\d+)?)\s*bpm", text, re.I)}
     keys = set(re.findall(r"-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm", text))
     sets = [p for p in sorted(song_files(folder, "*.als")) if "Backup" not in p.parts]
-    pack = next(filter(None, map(read_pack, sets)), None)
-    has = {kind(name) for name, _ in stems}
+    pack = scenes.text() if scenes else next(filter(None, map(read_pack, sets)), None)
+    if scenes and pack is None:
+        raise BuildError(f"I couldn't work out the bars of the scenes in '{folder.name}'.")
+    has = {kind(name) for name, _ in (scenes.audio if scenes else stems)}
     bpm = pack["bpm"] if pack else f"{found.pop():g}" if len(found) == 1 else ""
-    lines = [f"title: {folder.name}", f"bpm: {bpm}", f"time: {pack['time'] if pack else '4/4'}",
+    lines = [f"title: {song_title(folder.name)}"] + (["audio from: session"] if scenes else [])
+    if scenes and not pack["changes"] and scenes.bpm and abs(scenes.bpm / float(bpm) - 1) > 0.001:
+        lines.append(f"original bpm: {bpm}")            # the set plays the files at another tempo
+        bpm = f"{scenes.bpm:.8g}"
+    lines += [f"bpm: {bpm}", f"time: {pack['time'] if pack else '4/4'}",
              f"key: {keys.pop() if len(keys) == 1 else ''}", "play in:",
              f"count-in: {max(1, pack['count']) if pack else 1}", "after: stop"]
     if pack:
@@ -1474,13 +1532,17 @@ def main(argv=None):
     p.add_argument("--cues", type=Path, default=here / "Cues")
     p.add_argument("--out", type=Path, default=here / "Builds")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("new", help="draft a song.txt for a folder of stems").add_argument("path", type=Path)
+    sub.add_parser("new", help="draft a song.txt for a folder of stems")
+    new = sub.choices["new"]
+    new.add_argument("path", type=Path)
+    new.add_argument("--from", dest="view", choices=("arrangement", "session"),
+                     help="which view of the pack's Ableton set the audio comes from")
     sub.add_parser("build", help="build a song folder or a setlist file").add_argument("path", type=Path)
     sub.add_parser("check", help="check your template")
     args = p.parse_args(argv)
     try:
         if args.command == "new":
-            new_song(args.path)
+            new_song(args.path, args.view)
         elif args.command == "check":
             live = LiveSet(args.template)
             names = ", ".join(live.name(t) for t in live.originals) or "none"
@@ -1503,4 +1565,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import session_builder                  # the same copy its helpers use
+    sys.exit(session_builder.main())

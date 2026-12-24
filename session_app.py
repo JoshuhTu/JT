@@ -31,6 +31,7 @@ from pathlib import Path
 
 try:
     import session_builder as sb
+    import session_import as pieces
     import session_scenes as scenes
     import session_sync as sync
 except ImportError as e:
@@ -60,7 +61,7 @@ def plain(text, what, limit=200):
 
 # ------------------------------------------------------------ song files
 
-def draft(folder):
+def draft(folder, view=None):
     """(the song.txt that 'new' would write, whether its sections are placeholders). Writes nothing there."""
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / folder.name
@@ -73,7 +74,7 @@ def draft(folder):
                 spot.parent.mkdir(parents=True, exist_ok=True)
                 spot.symlink_to(path)
         with contextlib.redirect_stdout(io.StringIO()):
-            sb.new_song(copy)
+            sb.new_song(copy, view)
         text = (copy / "song.txt").read_text(encoding="utf-8")
     return text, "# Name and number of bars." in text
 
@@ -112,6 +113,45 @@ def save_song(folder, settings, order=None):
         rest = kept + (["", "Arrangement:"] + names if names else [])
     write(path, "\n".join(top + rest) + "\n")
     return path
+
+
+def settings_in(text):
+    """{name: value} for the settings above a song.txt's sections."""
+    found = {}
+    for line in text.splitlines():
+        name, colon, value = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip().partition(":")
+        if (name + colon).lower() in PARTS and not value:
+            break
+        if colon:
+            found[name.strip().lower()] = value.strip()
+    return found
+
+
+def switch(folder, view):
+    """Take a song's audio from the other view of its Ableton set. Each view keeps its own sections."""
+    path = folder / "song.txt"
+    old = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    now = sb.audio_view(path) if old else None
+    if now == view:
+        return
+    spare = lambda v: folder / f"song from {v}.txt"
+    new = spare(view).read_text(encoding="utf-8-sig") if spare(view).exists() else draft(folder, view)[0]
+    if view == "session" and settings_in(new).get("audio from", "").lower() != "session":
+        new = "audio from: session\n" + new
+    stems = sb.find_stems(pieces.audio(folder) if view == "session" else folder)      # before anything changes
+    was, own = settings_in(old), settings_in(new)
+    if old:
+        write(spare(now), old)
+    for name in ("title", "key"):
+        if was.get(name) and not own.get(name):
+            new = re.sub(rf"(?im)^{name}\s*:.*\n", "", new)
+            new = f"{name}: {was[name]}\n{new}"
+    write(path, new)
+    if old:                                          # what you chose for the song goes with it
+        names = {n.lower() for label, p in stems for n in (label, p.name, p.stem)}
+        out = [x.strip() for x in was.get("leave out", "").split(";") if x.strip().lower() in names]
+        keep = {k: was.get(k, "") for k in ("play in", "transpose", "after", "loop")}
+        save_song(folder, {**keep, "leave out": "; ".join(out)})
 
 
 def write(path, text):
@@ -179,11 +219,13 @@ class Desk:
     def __init__(self, base):
         self.base, self.songs = base, base / "Songs"
         self.lock = threading.Lock()
-        self.seen = time.time()
+        self.seen = 0                                # when a window last asked for something
         self.busy = 0
         self.built = set()                           # the sets this window may open
-        self.reading = threading.Lock()
+        self.reading, self.joining = threading.Lock(), threading.Lock()
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
+        self.url, self.menu = "", None               # this app's address, and its menu bar icon
+        self.unsaved, self.latest = False, None      # what the window says, and the set built last
         try:
             self.added = [x for x in json.loads((HOME / "folders.json").read_text())
                           if isinstance(x.get("path"), str)]
@@ -232,7 +274,12 @@ class Desk:
                 **{w: {"path": str(places.get(w) or self.usual(w)), "usual": w not in places}
                    for w in ("songs", "sets")}}
 
-    # Only files under the song folders can be read, whatever the window asks for.
+    # Only files under the song folders can be read, whatever the window asks for,
+    # and the ones joined from their Session View clips.
+    def readable(self, text):
+        path, joined = Path(os.path.abspath(plain(text, "path", 4000))), pieces.CACHE / "Session audio"
+        return path if joined in path.parents and path.suffix.lower() == ".wav" else self.allowed(text)
+
     def allowed(self, text):
         path = Path(os.path.abspath(plain(text, "path", 4000)))
         for root in [self.songs] + [Path(x["path"]) for x in self.added]:
@@ -295,6 +342,36 @@ class Desk:
         text, guessed = draft(self.folder(ask["folder"]))
         return {"text": text, "guessed": guessed}
 
+    def views(self, ask):
+        """What the song's Ableton set has in each view, and with `joined` the files made from Session View."""
+        folder = self.folder(ask["folder"])
+        scenes = pieces.find(folder)
+        got = {"scenes": len(scenes.rows) if scenes else 0,
+               "arrangement": any("samples/processed/" not in p.relative_to(folder).as_posix().lower()
+                                  for p in sb.long_stems(folder)) or not scenes}
+        if ask.get("joined"):
+            with self.joining:
+                self.busy += 1
+                try:
+                    out = pieces.audio(folder)
+                finally:
+                    self.busy -= 1
+            got.update(root=str(out), files=[[p.name, p.stat().st_size] for p in sorted(out.glob("*.wav"))])
+        return got
+
+    def view(self, ask):
+        """Take the song's audio from 'arrangement' or 'session'."""
+        folder = self.folder(ask["folder"])
+        if ask["view"] not in ("arrangement", "session"):
+            raise Refused("I don't know that view.")
+        with self.lock, self.joining:
+            self.busy += 1
+            try:
+                switch(folder, ask["view"])
+            finally:
+                self.busy -= 1
+        return {}
+
     def save(self, ask):
         folder = self.folder(ask["folder"])
         with self.lock:
@@ -302,7 +379,7 @@ class Desk:
         return {"path": str(path), "size": path.stat().st_size}
 
     def peaks(self, ask):
-        path = self.allowed(ask["path"])
+        path = self.readable(ask["path"])
         if path.suffix.lower() not in sb.AUDIO:
             raise Refused("That isn't an audio file.")
         return {"peaks": peaks(path, ask["info"])}
@@ -337,6 +414,15 @@ class Desk:
                     with contextlib.suppress(OSError, ValueError, AttributeError):
                         if als.is_file() and json.loads(path.read_text(encoding="utf-8")).get("setlist") == name:
                             found.append((path.stat().st_mtime, als))
+        return max(found)[1] if found else None
+
+    def newest(self, folder):
+        """The Ableton set of a song that was saved last, or None."""
+        out, found = self.place("songs", folder), []
+        for als in out.glob("*/*.als"):
+            shared = out != folder / sb.EDITS and not re.fullmatch(re.escape(folder.name) + r"( \d+)? Project", als.parent.name)
+            if not shared and not als.name.startswith(".") and not re.search(r" - Session( \d+)?$", als.stem):
+                found.append((als.stat().st_mtime, als))
         return max(found)[1] if found else None
 
     def look(self, als):
@@ -404,24 +490,60 @@ class Desk:
                 if "losses" in got:
                     return got
                 self.save_set({"name": new or name, "text": ask["text"], "was": None if new else name})
-                self.built.add(to or als)
+                self.finished(to or als)
             finally:
                 self.busy -= 1
         return {"path": str(to or als), "name": (to or als).stem, "notes": got["notes"], "where": self.where(als.parent)}
 
     def session(self, ask):
-        """A Session View version of the setlist's Ableton set, as it was last saved."""
+        """A Session View version of a setlist's or a song's Ableton set, as it was last saved."""
         with self.lock:
             self.busy += 1
             try:
-                als = self.linked(plain(ask["name"], "name", 80))
+                folder = self.folder(ask["folder"]) if ask.get("folder") else None
+                als = self.newest(folder) if folder else self.linked(plain(ask["name"], "name", 80))
                 if als is None:
-                    raise Refused("Build this setlist first. The Session View version is made from that set.")
+                    raise Refused(f"Build this {'song' if folder else 'setlist'} first. "
+                                  "The Session View version is made from that set.")
                 path, notes = scenes.build(als, self.base / "template.als")
-                self.built.add(path)
+                if folder:
+                    notes = [f"It's made from {als.stem}, as you last saved it in Ableton.", *notes]
+                self.finished(path)
             finally:
                 self.busy -= 1
         return {"path": str(path), "name": path.stem, "notes": notes, "where": self.where(als.parent)}
+
+    def finished(self, als):
+        self.built.add(als)
+        self.latest = als
+        self.tell()
+
+    # ---- the menu bar icon
+
+    def tell(self):
+        """What the menu bar panel shows."""
+        if self.menu:
+            with contextlib.suppress(OSError, ValueError):
+                self.menu.stdin.write(json.dumps({"last": self.latest.stem if self.latest else "",
+                                                  "unsaved": self.unsaved and self.open_now()}) + "\n")
+                self.menu.stdin.flush()
+
+    def open_now(self):
+        """Whether a window has been in touch. A hidden one may only do that once a minute."""
+        return time.time() - self.seen < 75
+
+    def heard(self, word):
+        """Someone used the menu bar panel. False means quit."""
+        if word in ("open", "settings"):
+            bring(self.url + ("#settings" if word == "settings" else ""), self.open_now())
+        elif word == "live" and self.latest and self.latest.exists():
+            show(self.latest, "live")
+        return word != "quit"
+
+    def window(self, _):
+        """The app was opened again."""
+        threading.Thread(target=self.heard, args=("open",), daemon=True).start()
+        return {}
 
     def where(self, out):
         home = self.songs if self.songs in out.parents else self.base
@@ -441,7 +563,7 @@ class Desk:
                 als, notes = sb.build(songs, name, self.base / "template.als", self.base / "Cues", out, log)
                 if not ask.get("folder"):
                     sync.remember(als, name, ask["text"], songs, log)
-                self.built.add(als)
+                self.finished(als)
             finally:
                 self.busy -= 1
         return {"path": str(als), "name": als.stem, "notes": notes, "where": self.where(out)}
@@ -512,9 +634,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, page.encode(), "text/html; charset=utf-8")
         if not self.trusted():
             return self.reply(403, {"error": "No."})
-        self.desk.seen = time.time()
         if url.path == "/api/hello":
+            told = urllib.parse.parse_qs(url.query).get("unsaved")
+            if told:                                 # only the window says this
+                self.desk.seen, self.desk.unsaved = time.time(), told == ["1"]
+                self.desk.tell()
             return self.reply(200, {"stamp": self.stamp})
+        self.desk.seen = time.time()
         if url.path == "/api/file":
             return self.file(urllib.parse.parse_qs(url.query).get("path", [""])[0])
         if url.path == "/api/library":
@@ -525,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def file(self, text):
         try:
-            path = self.desk.allowed(text)
+            path = self.desk.readable(text)
             if path.suffix.lower() not in READABLE:
                 raise Refused("I don't read that kind of file.")
             size = path.stat().st_size
@@ -545,14 +671,16 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(403, {"error": "No."})
         body = self.rfile.read(size)
-        self.desk.seen = time.time()
         what = self.path[5:] if self.path.startswith("/api/") else ""
         if what == "quit":
             self.reply(200, {})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if what == "window":
+            return self.work(self.desk.window, None)
+        self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session"):
+                        "state", "adopt", "sync", "session", "views", "view"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -576,7 +704,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def stamp():
     files = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py",
-             HERE / "session_scenes.py", PAGE / "index.html", PAGE / "support.js"]
+             PAGE / "menu.js", HERE / "session_scenes.py", HERE / "session_import.py", PAGE / "index.html", PAGE / "support.js"]
     return f"{HERE}|" + "|".join(str(f.stat().st_mtime_ns) for f in files)
 
 
@@ -585,6 +713,7 @@ def make_server(base=HERE, port=0):
     handler = type("Bound", (Handler,), {"desk": desk, "token": token, "stamp": stamp()})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
+    desk.url = f"http://127.0.0.1:{server.server_address[1]}/"
     return server, desk, token
 
 
@@ -596,12 +725,28 @@ def serve():
     with os.fdopen(fd, "w") as f:
         json.dump({"port": server.server_address[1], "token": token}, f)
 
-    def watch():
-        while time.time() - desk.seen < IDLE or desk.busy:
+    def watch():                                     # without the icon, it stops once no window is left
+        start = time.time()
+        while desk.menu or time.time() - max(start, desk.seen) < IDLE or desk.busy:
             time.sleep(5)
         server.shutdown()
+
+    def listen(menu):
+        for line in menu.stdout:
+            if not desk.heard(line.strip()):
+                return server.shutdown()
+        desk.menu = None
+
+    if MAC:
+        desk.menu = subprocess.Popen(["/usr/bin/osascript", "-l", "JavaScript", str(PAGE / "menu.js")], text=True,
+                                     encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        desk.tell()
+        threading.Thread(target=listen, args=(desk.menu,), daemon=True).start()
     threading.Thread(target=watch, daemon=True).start()
     server.serve_forever()
+    if desk.menu:
+        with contextlib.suppress(OSError):
+            desk.menu.terminate()
 
 
 # ------------------------------------------------------------ the window
@@ -642,18 +787,58 @@ def launch():
                 break
         else:
             raise SystemExit(f"Session Builder didn't start. See {HOME / 'log.txt'}")
-    window(up[0] + "/")
+    if MAC:
+        DIRECT.open(urllib.request.Request(up[0] + "/api/window", b"{}", {"X-App": up[2]}), timeout=5).close()
+    else:
+        window(up[0] + "/")
+
+
+BROWSERS = ("Google Chrome", "Microsoft Edge", "Brave Browser")
+FIND = """on run a
+  tell application "%s"
+    if not running then return "no"
+    repeat with w in windows
+      if URL of active tab of w starts with (item 1 of a) then
+        if (count of a) > 1 then set URL of active tab of w to (item 2 of a)
+        set index of w to 1
+        activate
+        return "yes"
+      end if
+    end repeat
+  end tell
+  return "no"
+end run"""
+
+
+def browser():
+    """(name, where it is) of a browser that can open a window without tabs, or None."""
+    for name in BROWSERS:
+        for apps in (Path("/Applications"), Path.home() / "Applications"):
+            if (apps / f"{name}.app").is_dir():
+                return name, apps / f"{name}.app"
+    return None
+
+
+def bring(url, there):
+    """Put the window in front, or open one."""
+    name = (browser() or [None])[0]
+    if there and name:
+        home, _, part = url.partition("#")
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            got = subprocess.run(["osascript", "-e", FIND % name, home] + ([url] if part else []),
+                                 capture_output=True, text=True, timeout=60)
+            if got.stdout.strip() == "yes":
+                return
+    window(url)
 
 
 def window(url):
     """A window of its own if there's a browser that can do that, else a tab."""
     if MAC:
-        for name in ("Google Chrome", "Microsoft Edge", "Brave Browser"):
-            for apps in (Path("/Applications"), Path.home() / "Applications"):
-                if (apps / f"{name}.app").is_dir():
-                    if subprocess.run(["open", "-na", str(apps / f"{name}.app"), "--args", f"--app={url}",
-                                       "--window-size=1360,900"], check=False).returncode == 0:
-                        return
+        found = browser()
+        if found and subprocess.run(["open", "-na", str(found[1]), "--args", f"--app={url}",
+                                     "--window-size=1360,900"], check=False).returncode == 0:
+            return
         subprocess.run(["open", url], check=False)
     else:
         print(f"Open {url} in your browser.")
@@ -671,6 +856,7 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleExecutable</key><string>launch</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>LSUIElement</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>To bring the Session Builder window to the front.</string>
 <key>NSFileProviderDomainUsageDescription</key><string>Your songs and sets are in this folder.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Your songs and sets are in this folder.</string>
 <key>NSDesktopFolderUsageDescription</key><string>Your songs and sets are in this folder.</string>
@@ -718,7 +904,7 @@ python={shlex.quote(sys.executable)}
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
-    missing = [n for n in ("index.html", "support.js", "icon.icns") if not (PAGE / n).is_file()]
+    missing = [n for n in ("index.html", "support.js", "menu.js", "icon.icns") if not (PAGE / n).is_file()]
     if missing:
         raise SystemExit("The 'app' folder has to sit next to session_app.py. Missing: " + ", ".join(missing))
     if not hasattr(sb, "LOOP_BARS"):

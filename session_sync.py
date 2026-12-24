@@ -58,7 +58,8 @@ def apart(changes):
 def stamp(folder):
     """Changes when the song's own text or stems do."""
     text = (folder / "song.txt").read_text(encoding="utf-8-sig")
-    stems = [(label, path.name, path.stat().st_size) for label, path in sb.find_stems(folder)]
+    stems = sb.from_session().look(folder)[2] if sb.audio_view(folder / "song.txt") == "session" else \
+        [(label, path.name, path.stat().st_size) for label, path in sb.find_stems(folder)]
     return hashlib.sha256(json.dumps([text, stems]).encode()).hexdigest()[:16]
 
 
@@ -531,7 +532,7 @@ def compare(set_now, text, songs_dir):
         try:
             if stamp(songs_dir / name) != song["stamp"]:
                 stale.append(name)
-        except OSError:
+        except (OSError, sb.BuildError):
             pass
     if same(text, theirs) or same(text, data["seen"]) and same(theirs, data.get("live", data["seen"])) \
             and not same(theirs, data["text"]):

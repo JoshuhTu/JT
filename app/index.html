@@ -57,9 +57,12 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <button onClick="{{ playInto }}" disabled="{{ noInto }}" title="Starts two bars before the selected section" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ intoLabel }}</button>
 <span style="font-weight: 600; font-variant-numeric: tabular-nums"><span id="clock">0:00</span> / {{ playLength }}</span>
 <label style="display: flex; align-items: center; gap: 6px">Volume<input id="volume" type="range" min="0" max="1" step="0.01" value="{{ volume }}" onChange="{{ setVolume }}" style="width: 100px; accent-color: #0b57c2"></label>
+<sc-if value="{{ picksView }}" hint-placeholder-val="{{ false }}"><div role="group" aria-label="Import audio from" style="display: flex; align-items: center">Import audio from<span style="width: 6px"></span><sc-for list="{{ sources }}" as="k" hint-placeholder-count="2"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ k.off }}" title="{{ k.tip }}" style="min-height: 28px; padding: 0 10px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ k.bg }}">{{ k.label }}</button></sc-for></div></sc-if>
+<div role="group" aria-label="Show tracks from" style="display: flex; align-items: center">Show<span style="width: 6px"></span><sc-for list="{{ looks }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" style="min-height: 28px; padding: 0 10px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ k.bg }}">{{ k.label }}</button></sc-for></div>
+<sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><sc-if value="{{ songScenes }}" hint-placeholder-val="{{ false }}"><button onClick="{{ songSession }}" disabled="{{ build.running }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Make Session View set</button></sc-if></sc-if>
 <span role="status" style="flex: 1 1 220px; color: #2e2e2e">{{ playNote }}</span>
 </section>
-<section aria-label="Arrangement" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 auto; overflow-x: auto">
+<sc-if value="{{ showArr }}" hint-placeholder-val="{{ true }}"><section aria-label="Arrangement" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 auto; overflow-x: auto">
 <div style="min-width: {{ zoomW }}; position: relative">
 <div aria-hidden="true" style="position: absolute; top: 24px; bottom: 0; left: 0; right: 182px">
 <div style="position: absolute; top: 0; bottom: 0; left: {{ sel.left }}; width: {{ sel.width }}; background: #b4d3e6"></div>
@@ -85,7 +88,13 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 </div></sc-for>
 <div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: 0; right: 182px; z-index: 1; pointer-events: none; overflow: hidden"><div id="playhead" style="position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #111111"></div></div>
 </div>
-</section>
+</section></sc-if>
+<sc-if value="{{ showSes }}" hint-placeholder-val="{{ false }}"><section aria-label="Session View scenes" class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1 1 200px; overflow: auto">
+<div role="table" aria-label="Scenes and the tracks that play in them" style="min-width: {{ songW }}">
+<div role="row" style="position: sticky; top: 0; z-index: 2; display: flex; height: 26px; align-items: center; background: #c4c4c4; font-weight: 600"><span role="columnheader" style="flex: 0 0 170px; padding-left: 10px; box-sizing: border-box">Scene</span><span role="columnheader" style="flex: 0 0 76px; padding-left: 6px; box-sizing: border-box">Tempo</span><span role="columnheader" style="flex: 0 0 64px">Length</span><span role="columnheader" style="flex: 0 0 78px">Then</span><sc-for list="{{ songCols }}" as="c" hint-placeholder-count="5"><span role="columnheader" style="flex: 1 0 66px; padding-left: 4px; box-sizing: border-box; white-space: nowrap; overflow: hidden">{{ c.name }}</span></sc-for></div>
+<sc-for list="{{ songRows }}" as="g" hint-placeholder-count="8"><div role="row" style="display: flex; align-items: stretch; min-height: 26px; border-top: 1px solid {{ g.line }}; background: {{ g.bg }}"><span role="cell" style="flex: 0 0 170px"><button onClick="{{ g.pick }}" style="width: 100%; height: 100%; min-height: 26px; padding: 0 4px 0 10px; border: 0; background: {{ g.tint }}; text-align: left; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden">{{ g.name }}</button></span><span role="cell" style="flex: 0 0 76px; padding-left: 6px; box-sizing: border-box; align-self: center">{{ g.bpm }}</span><span role="cell" style="flex: 0 0 64px; align-self: center">{{ g.bars }}</span><span role="cell" style="flex: 0 0 78px; align-self: center">{{ g.then }}</span><sc-for list="{{ g.cells }}" as="c" hint-placeholder-count="5"><span role="cell" aria-label="{{ c.aria }}" style="flex: 1 0 66px; margin: 2px 1px; background: {{ c.bg }}"></span></sc-for></div></sc-for>
+</div>
+</section></sc-if>
 
 <sc-if value="{{ anyOut }}" hint-placeholder-val="{{ false }}"><section aria-label="Removed tracks" style="flex: none; background: #d4d4d4; border-radius: 3px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px"><span style="font-weight: 600; margin-right: 4px">Removed tracks</span><sc-for list="{{ outs }}" as="o" hint-placeholder-count="1"><button onClick="{{ o.back }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Bring back {{ o.name }}</button></sc-for></section></sc-if>
 <sc-if value="{{ trackOn }}" hint-placeholder-val="{{ false }}"><section aria-label="Selected track" aria-live="polite" style="flex: none; background: #d4d4d4; border-radius: 3px; display: flex; flex-wrap: wrap; align-items: stretch; overflow: hidden">
@@ -141,7 +150,7 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; padding-right: 4px; justify-content: space-between; background: #c4c4c4">Zoom<span style="display: flex; gap: 2px"><button onClick="{{ zoomOut }}" aria-label="Zoom out" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">−</button><button onClick="{{ zoomIn }}" aria-label="Zoom in" style="width: 30px; height: 22px; padding: 0; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9">+</button></span></div></div>
 <div style="position: relative; display: flex; height: 46px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ setSongs }}" as="g" hint-placeholder-count="3"><button onClick="{{ g.pick }}" aria-pressed="{{ g.on }}" style="position: absolute; top: 0; height: 46px; min-height: 0; left: {{ g.left }}; width: {{ g.width }}; box-sizing: border-box; padding: 0 6px; border: 0; border-left: 1px solid #111111; border-radius: 0; background: {{ g.bg }}; color: #111111; text-align: left; font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden"><strong style="display: block">{{ g.title }}</strong>{{ g.info }}</button></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #c4c4c4; font-weight: 600">Songs</div></div>
 <div style="position: relative; display: flex; height: 40px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ joins }}" as="g" hint-placeholder-count="3"><select id="{{ g.id }}" aria-label="{{ g.aria }}" value="{{ g.after }}" onChange="{{ g.set }}" style="position: absolute; top: 6px; height: 28px; min-height: 0!important; width: 108px; left: {{ g.left }}; padding: 0 4px; border: 1px solid #6e6e6e; border-radius: 2px; font-size: 13px; font-weight: 600; background: {{ g.bg }}"><option value="stop">Stop</option><option value="continue">Next song</option><option value="crossover" disabled="{{ g.last }}">Crossover</option></select></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #c4c4c4; font-weight: 600">Between songs</div></div>
-<div style="position: relative; display: flex; height: 30px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ setSecs }}" as="g" hint-placeholder-count="20"><button onClick="{{ g.pick }}" aria-label="{{ g.aria }}" title="{{ g.name }}" style="position: absolute; top: 0; height: 30px; min-height: 0!important; left: {{ g.left }}; width: {{ g.width }}; box-sizing: border-box; padding: 0 0 0 3px; border: 0; border-left: 1px solid #d4d4d4; border-radius: 0; background: {{ g.bg }}; color: {{ g.fg }}; text-align: left; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden">{{ g.short }}</button></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #af3333; color: #ffffff; font-weight: 600">SECTIONS</div></div>
+<div style="position: relative; display: flex; height: 30px; border-bottom: 1px solid #a2a2a2"><div id="setstrip" onPointerDown="{{ grabSet }}" style="flex: 1; min-width: 0; position: relative; touch-action: pan-y; user-select: none"><sc-for list="{{ setSecs }}" as="g" hint-placeholder-count="20"><button onClick="{{ g.pick }}" aria-label="{{ g.aria }}" aria-pressed="{{ g.on }}" title="{{ g.name }}" style="cursor: {{ g.cursor }}; opacity: {{ g.fade }}; position: absolute; top: 0; height: 30px; min-height: 0!important; left: {{ g.left }}; width: {{ g.width }}; box-sizing: border-box; padding: 0 0 0 3px; border: 0; border-left: 1px solid #d4d4d4; border-radius: 0; background: {{ g.bg }}; color: {{ g.fg }}; text-align: left; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden">{{ g.short }}</button></sc-for><sc-if value="{{ setDragging }}" hint-placeholder-val="{{ false }}"><div style="position: absolute; top: 0; height: 30px; width: 4px; margin-left: -2px; left: {{ setDrop }}; background: #ffad56; border: 1px solid #111111; box-sizing: border-box; pointer-events: none"></div></sc-if></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: #af3333; color: #ffffff; font-weight: 600">SECTIONS</div></div>
 <div style="position: relative; display: flex; height: 44px; border-bottom: 1px solid #a2a2a2"><svg role="img" aria-label="Tempo across the whole setlist" viewBox="{{ setBox }}" preserveAspectRatio="none" style="flex: 1; min-width: 0; height: 44px"><path d="{{ setTempo }}" fill="none" stroke="#c41414" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; flex-direction: column; align-items: flex-start; justify-content: center; background: #c4c4c4"><strong style="font-weight: 600">Tempo</strong><span>{{ setRange }}</span></div></div>
 <sc-for list="{{ lanes }}" as="r" hint-placeholder-count="8"><div style="position: relative; display: flex; height: 34px; border-bottom: 1px solid #a2a2a2"><div style="flex: 1; min-width: 0; position: relative"><sc-for list="{{ r.clips }}" as="c" hint-placeholder-count="3"><div style="position: absolute; top: 0; bottom: 0; left: {{ c.left }}; width: {{ c.width }}; box-sizing: border-box; border-left: 1px solid #111111; background: {{ r.color }}; overflow: hidden"><div style="position: absolute; left: 0; right: 0; bottom: 0; height: 17px; background: rgba(255,255,255,0.45)"></div><span style="position: absolute; top: 0; left: 4px; line-height: 17px; font-weight: 500; white-space: nowrap">{{ c.name }}</span><svg aria-hidden="true" viewBox="{{ c.box }}" preserveAspectRatio="none" style="position: absolute; left: 0; bottom: 0; width: 100%; height: 17px"><path d="{{ c.wave }}" fill="#111111" fill-opacity="0.75"></path><path d="{{ c.shade }}" fill="#555555" fill-opacity="0.6"></path><path d="{{ c.line }}" fill="none" stroke="#111111" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div></sc-for></div><div style="position: sticky; right: 0; z-index: 2; flex: 0 0 182px; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; background: {{ r.color }}; font-weight: 600"><span style="flex: 1; min-width: 0">{{ r.name }}</span><sc-if value="{{ r.mixes }}" hint-placeholder-val="{{ true }}"><span style="display: flex; flex: none"><button onClick="{{ r.mute }}" aria-pressed="{{ r.muted }}" aria-label="{{ r.muteAria }}" title="Mute" style="flex: none; width: 23px; height: 20px; min-height: 0; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.muteBg }}; color: #111111">M</button><button onClick="{{ r.solo }}" aria-pressed="{{ r.soloed }}" aria-label="{{ r.soloAria }}" title="Solo" style="flex: none; width: 23px; height: 20px; min-height: 0; margin-left: 2px; padding: 0; border: 1px solid #111111; border-radius: 2px; font-size: 13px; font-weight: 700; line-height: 1; background: {{ r.soloBg }}; color: {{ r.soloInk }}">S</button></span></sc-if></div></div></sc-for>
 <div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: 0; right: 182px; z-index: 1; pointer-events: none; overflow: hidden"><div id="playhead" style="position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #111111"></div></div>
@@ -162,6 +171,7 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <sc-if value="{{ me.canLoop }}" hint-placeholder-val="{{ true }}"><label style="display: flex; align-items: center; gap: 6px"><input id="setloop" type="checkbox" checked="{{ me.loops }}" onChange="{{ me.setLoop }}" style="width: 16px; height: 16px; accent-color: #0b57c2">Loop the click after</label></sc-if>
 <div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><sc-if value="{{ me.changed }}" hint-placeholder-val="{{ false }}"><button onClick="{{ me.reset }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Use the song’s own settings</button></sc-if><button onClick="{{ me.open }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open song</button><button onClick="{{ me.remove }}" disabled="{{ me.alone }}" aria-label="{{ me.removeAria }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove</button><button onClick="{{ toggleText }}" aria-expanded="{{ showText }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Setlist text</button></div>
 </div></div>
+<div role="group" aria-label="Selected section" style="border-top: 1px solid #a2a2a2; display: flex; flex-wrap: wrap; align-items: stretch"><div style="flex: 0 1 200px; box-sizing: border-box; padding: 8px 10px; background: {{ sec.bg }}; color: {{ sec.fg }}"><div style="font-size: 15px; font-weight: 700">{{ sec.name }}</div>{{ sec.info }}</div><div style="flex: 1 1 340px; box-sizing: border-box; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><sc-if value="{{ sec.none }}" hint-placeholder-val="{{ true }}"><span style="flex: 1 1 200px">Click a section above to change it, or drag it to move it. It only changes in this setlist.</span></sc-if><sc-if value="{{ sec.on }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><label style="display: flex; align-items: center; gap: 6px">Fade in<select id="setfadein" value="{{ sec.fi }}" onChange="{{ sec.setIn }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ sec.ins }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label><label style="display: flex; align-items: center; gap: 6px">Fade out<select id="setfadeout" value="{{ sec.fo }}" onChange="{{ sec.setOut }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ sec.outs }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label><div style="display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ sec.earlier }}" disabled="{{ sec.noEarlier }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move earlier</button><button onClick="{{ sec.later }}" disabled="{{ sec.noLater }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move later</button><button onClick="{{ sec.copy }}" disabled="{{ sec.none }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Duplicate</button><button onClick="{{ sec.drop }}" disabled="{{ sec.only }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove section</button></div></div></sc-if><div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ undoSet }}" disabled="{{ noUndoSet }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Undo</button><button onClick="{{ sec.own }}" disabled="{{ sec.isOwn }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Song’s own order</button></div></div></div>
 <p style="margin: 0; padding: 8px 10px; border-top: 1px solid #a2a2a2">{{ me.says }}</p>
 <sc-if value="{{ showText }}" hint-placeholder-val="{{ false }}"><div style="padding: 0 10px 10px"><label for="settext" style="display: block; padding-bottom: 4px">{{ setNote }}</label><textarea id="settext" readonly rows="4" value="{{ setText }}" onFocus="{{ selectAll }}" style="display: block; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; color: #111111; font: 13px/1.4 Menlo, Consolas, monospace; resize: vertical"></textarea></div></sc-if>
 </section>
@@ -298,11 +308,13 @@ const findSongs = (files, master) => {
   }
   const all = (d) => [...d.files, ...[...d.kids.values()].flatMap(all)];
   const song = (d) => {
-    const every = all(d), audio = every.filter((f) => AUDIO.test(f.name)).sort((a, b) => a.webkitRelativePath < b.webkitRelativePath ? -1 : 1);
+    // Live puts the pieces it consolidates in Samples/Processed. They aren't stems, unless there's nothing else.
+    const every = all(d), found = every.filter((f) => AUDIO.test(f.name)).sort((a, b) => a.webkitRelativePath < b.webkitRelativePath ? -1 : 1), whole = found.filter((f) => !/samples\/processed\//i.test(f.webkitRelativePath)), audio = whole.length ? whole : found;
+    const stems = whole.length ? whole.length : new Set(found.map((f) => f.name.replace(/\s*\[\d{4}-\d\d-\d\d \d+\].*$/, ''))).size;
     const text = every.map((f) => f.webkitRelativePath).join(' ');
     const bpms = new Set([...text.matchAll(/(\d{2,3}(?:\.\d+)?)\s*bpm/gi)].map((m) => +m[1])), keys = new Set([...text.matchAll(/-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm/g)].map((m) => m[1]));
     const bpm = bpms.size === 1 ? [...bpms][0] : null, key = keys.size === 1 ? [...keys][0] : '';
-    return { id: root.name + d.path, place: d.path, title: d.name, files: every, audio, bpm, key, info: [key, bpm && tidy(bpm) + ' BPM', audio.length + (audio.length === 1 ? ' stem' : ' stems')].filter(Boolean).join(', ') };
+    return { id: root.name + d.path, place: d.path, title: d.name, files: every, audio, bpm, key, info: [key, bpm && tidy(bpm) + ' BPM', stems + (stems === 1 ? ' stem' : ' stems')].filter(Boolean).join(', ') };
   };
   const walk = (d) => {
     if (!d.audio) return [];
@@ -346,7 +358,7 @@ const readText = (text) => {
     for (const q of asked) x[q[1].toLowerCase() === 'in' ? 'fi' : 'fo'] = String(q[2] * (/^bar/i.test(q[3]) ? g[0] : 1) * 4 / g[1]);
     arr.push({ s: i + 1, ...x });
   }
-  return { bpm, key: set.key || '', playIn: set.transpose ? '' : set['play in'] || '', shift: +set.transpose || 0, out: (set['leave out'] || '').split(';').map((x) => x.trim().toLowerCase()).filter(Boolean), click: (set.click || 'make').toLowerCase(), after: set.after || 'stop', loop: loopBars(set.loop), title: set.title, lead: set['stem lead-in'] || '', recorded: +set['original bpm'] || null, sig: sections[0][2], count: set['count-in'] ? +set['count-in'] : 1, sections, tempo, arr };
+  return { bpm, view: (set['audio from'] || '').toLowerCase() === 'session' ? 'session' : 'arrangement', key: set.key || '', playIn: set.transpose ? '' : set['play in'] || '', shift: +set.transpose || 0, out: (set['leave out'] || '').split(';').map((x) => x.trim().toLowerCase()).filter(Boolean), click: (set.click || 'make').toLowerCase(), after: set.after || 'stop', loop: loopBars(set.loop), title: set.title, lead: set['stem lead-in'] || '', recorded: +set['original bpm'] || null, sig: sections[0][2], count: set['count-in'] ? +set['count-in'] : 1, sections, tempo, arr };
 };
 const readPack = async (file) => {
   const xml = await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text();
@@ -373,7 +385,7 @@ const readPack = async (file) => {
   return { bpm: at(tempo, lead), key: '', playIn: '', click: 'pack', after: 'stop', lead: secondsAt([[0, tempo[0][1]], ...tempo.filter(([t]) => t > 0)], lead) + ' s', sig, count: Math.max(1, Math.ceil(lead / (sig[0] * 4 / sig[1]))), sections, tempo: tempo.filter(([t]) => t > lead && t < end).map(([t, v]) => [t - lead, v]), arr: [] };
 };
 const GUESS = [['Intro', 4], ['Verse 1', 8], ['Chorus 1', 8], ['Verse 2', 8], ['Chorus 2', 8], ['Outro', 4]];
-const loadSong = async (song) => {
+const loadSong = async (song, busy) => {
   const text = song.files.find((f) => f.name.toLowerCase() === 'song.txt'); let got = null, from = 'song.txt', problem = '';
   if (APP && !text) { const x = await api('draft', { folder: song.dir }); from = x.guessed ? 'guess' : 'pack'; got = readText(x.text); }
   if (text) { try { got = readText(await text.text()); } catch (e) { problem = e.name === 'Error' ? e.message : 'I couldn’t read song.txt. If it’s online-only in Dropbox, make it available offline first.'; } }
@@ -382,14 +394,22 @@ const loadSong = async (song) => {
     for (const f of song.files.filter((q) => /\.als$/i.test(q.name)).slice(0, 4)) { try { got = await readPack(f); } catch (e) { got = null; } if (got) break; }
   }
   if (!got) { from = 'guess'; got = { bpm: song.bpm, sig: [4, 4], count: 1, tempo: [], arr: [], after: 'stop', sections: GUESS.map(([n, b]) => [n, b * 4, [4, 4]]) }; }
-  const one = got.sig[0] * 4 / got.sig[1], names = stemNames(song.audio), { rows, hasClick } = trackRows(names), count = got.count || 0, bpm = got.bpm || song.bpm;
+  let views = null, audio = song.audio;
+  if (APP) {
+    try {
+      const joined = got.view === 'session'; if (joined && busy) busy();
+      views = await api('views', { folder: song.dir, joined });
+      if (joined) audio = views.files.map(([rel, size]) => new DiskFile(views.root, rel, size));
+    } catch (e) { problem = problem || e.message; if (got.view === 'session') audio = []; }
+  }
+  const one = got.sig[0] * 4 / got.sig[1], names = stemNames(audio), { rows, hasClick } = trackRows(names), count = got.count || 0, bpm = got.bpm || song.bpm;
   const m = /^([\d.]+)\s*(b|s)/i.exec(got.lead || ''), scale = got.recorded && bpm ? got.recorded / bpm : 1, lead = !m ? 0 : /b/i.test(m[2]) ? m[1] * one * 60 / ((bpm || 120) * scale) : +m[1];
-  const sound = song.audio.map((file, i) => { const n = names[i], role = isClick(n) ? 'click' : isGuide(n) ? 'guide' : 'stem'; return { id: file.name, name: role === 'click' ? 'Click Track' : role === 'guide' ? 'Guide' : n, group: role === 'stem' ? groupOf(n) : '', role, file }; });
+  const sound = audio.map((file, i) => { const n = names[i], role = isClick(n) ? 'click' : isGuide(n) ? 'guide' : 'stem'; return { id: file.name, name: role === 'click' ? 'Click Track' : role === 'guide' ? 'Guide' : n, group: role === 'stem' ? groupOf(n) : '', role, file }; });
   for (const row of rows) if (row[2]) { const mine = sound.filter((x) => x.group === row[0]); row[2] = row[2].map((k, i) => [k[0], k[1], mine[i].id]); }
   const out = [...new Set(sound.filter((x) => x.role === 'stem' && (got.out || []).some((n) => [x.name.toLowerCase(), x.id.toLowerCase(), x.id.toLowerCase().replace(/\.[^.]+$/, '')].includes(n))).map((x) => x.id))];
   let rate = 48000; for (const x of sound) { try { const info = await pcmInfo(x.file); if (info) { rate = info.rate; break; } } catch (e) { /* it says so when you press Play */ } }
   // Bars are counted in the opening time signature.
-  return { ...song, title: got.title || song.title, bpm, key: got.key || song.key, playIn: got.playIn || '', sig: got.sig, from, problem, hasText: !!text, textKey: !!got.key, shift: got.shift || 0, out, tracks: rows, sound, rate, scale, lead, hasClick, after: got.after, loop: got.loop === undefined ? 4 : got.loop, clickMode: got.click,
+  return { ...song, views, source: got.view || 'arrangement', title: got.title || song.title, bpm, key: got.key || song.key, playIn: got.playIn || '', sig: got.sig, from, problem, hasText: !!text, textKey: !!got.key, shift: got.shift || 0, out, tracks: rows, sound, rate, scale, lead, hasClick, after: got.after, loop: got.loop === undefined ? 4 : got.loop, clickMode: got.click,
     sections: [['Count-off', count], ...got.sections.map(([n, b]) => [n, b / one])],
     tempo: [[0, bpm || 120], ...got.tempo.map(([t, v]) => [t + count * one, v]).sort((a, b) => a[0] - b[0])], arr: got.arr.length ? [{ s: 0, fi: 'auto', fo: 'auto' }, ...got.arr] : null };
 };
@@ -429,20 +449,29 @@ const dress = (x, song) => {
   }
   return { ...x, song: full };
 };
+// Puts another section order on a setlist line. `null` goes back to the song's own.
+const ordered = (x, arr) => {
+  const { own, ...song } = x.song, extra = (x.extra || []).filter((q) => !/^arrangement\s*:/i.test(q));
+  return arr ? { ...x, extra: [...extra, 'arrangement: ' + orderLines(song, arr).join('; ')], song: { ...song, own: arr } } : { ...x, extra, song };
+};
+// `auto` says what Auto does.
+const fadeChoices = (auto, now) => [{ v: 'auto', label: 'Auto (' + auto + ')' }, ...[...new Set([0, BEAT, 2 * BEAT, BB, 2 * BB, ...(now === 'auto' ? [] : [+now])])].sort((x, z) => x - z).map((v) => ({ v: String(v), label: v ? said(v) : 'None' }))];
+// Whether playing goes somewhere else after section k than the recording does.
+const cutsAfter = (arr, k, sections) => k < arr.length - 1 ? arr[k + 1].s !== arr[k].s + 1 : arr[k].s !== sections.length - 1;
 const GAP = 2;                                              // bars the builder leaves after a stop
 // Lays the whole set on one timeline, in beats, the way the builder does.
 const layOut = (list, arrOf) => {
   let begin = 0, clock = 0;
   const songs = list.map((x, i) => {
     const { song } = x, bb = song.sig[0] * 4 / song.sig[1], secs = setSections(song, arrOf(song)), k = Math.max(0, secs.findIndex((q) => q[2] === x.start));
-    return { x, song, bb, all: secs, secs: secs.slice(k), joined: i > 0 && list[i - 1].after === 'crossover' };
+    return { x, song, bb, skip: k, all: secs, secs: secs.slice(k), joined: i > 0 && list[i - 1].after === 'crossover' };
   });
   songs.forEach((g, i) => {
     const next = songs[i + 1], cross = next && g.x.after === 'crossover';
     g.count = g.joined ? g.x.count : g.song.sections[0][1];
     g.begin = begin; g.start = begin + g.count * g.bb;
     let at = g.start; const own = (t) => g.song.tempo.filter((q) => q[0] <= t + 1e-9).pop()[1];
-    g.parts = g.secs.map(([name, bars, label, s]) => { const from = g.song.sections.slice(0, s).reduce((a, q) => a + q[1], 0) * g.bb, part = { name, label, at, end: at + bars * g.bb, from }; at = part.end; return part; });
+    g.parts = g.secs.map(([name, bars, label, s], n) => { const from = g.song.sections.slice(0, s).reduce((a, q) => a + q[1], 0) * g.bb, part = { name, label, bars, k: g.skip + n + 1, at, end: at + bars * g.bb, from }; at = part.end; return part; });
     g.end = at;
     g.overlap = cross ? Math.min(next.x.count * next.bb, g.end - g.start - g.bb) : 0;
     g.hand = g.end - Math.max(0, g.overlap);
@@ -733,14 +762,16 @@ class Component extends DCLogic {
     this.kept = new Map(); this.at = 0; this.setAt = 0;
     this.player = new Player((what, bad) => this.told(what, bad));
     this.base = new Map(); this.peaks = new Map(); this.saved = { name: '', text: '' }; this.lib = { setlists: [], roots: [], template: { checks: [], groups: [] }, settings: { own: true, songs: { path: '', usual: true }, sets: { path: '', usual: true } } };
-    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
+    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', setPick: null, setPast: [], link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
       now: 0, list: [item(SAMPLE, 'crossover'), item(example('Goodness of God', 63, 'Ab', ['Drums', 'Bass', 'AG 1', 'EG 1', 'Keys', 'Vocals']), 'continue', 'Chorus'), item(example('Gratitude', 78, 'B', ['Bass', 'AG 1', 'Piano', 'Pad', 'Choir']), 'stop')] };
     if (APP) { this.state.link = null; this.state.list = [item(SAMPLE, 'stop')]; this.state.folder = 'Reading your Songs folder'; }
   }
+  hello() { this.lastTold = this.unsaved(); return api('hello?unsaved=' + (this.lastTold ? 1 : 0)).catch((e) => this.setState({ failed: e.message })); }
   componentDidMount() {
     this.paint(); if (!APP) return;
-    this.load(); this.beat = setInterval(() => api('hello').catch((e) => this.setState({ failed: e.message })), 20000);
-    this.looking = setInterval(() => this.check(), 2500);
+    this.load(); this.hello(); this.beat = setInterval(() => this.hello(), 20000);
+    this.turned = () => { if (location.hash === '#settings') { this.halt(); this.setState({ view: 'settings' }); history.replaceState(null, '', location.pathname); } }; this.turned(); window.addEventListener('hashchange', this.turned);
+    this.looking = setInterval(() => { if (this.unsaved() !== this.lastTold) this.hello(); this.check(); }, 2500);
     this.leaving = (e) => { if (this.unsaved()) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('beforeunload', this.leaving);
   }
@@ -777,7 +808,7 @@ class Component extends DCLogic {
       const list = [];
       for (const x of was) { const song = songs.find((q) => q.id === x.song.id); if (song) { try { list.push(dress(x, await loadSong(song))); } catch (e) { this.setState({ failed: song.title + ': ' + e.message }); } } }
       if (!list.length) list.push(item(this.state.song, this.state.song.after === 'continue' ? 'continue' : 'stop'));
-      this.setState({ list, now: Math.min(this.state.now, list.length - 1) }); list.forEach((x) => this.draw(x.song));
+      this.setState({ list, now: Math.min(this.state.now, list.length - 1), setPick: null, setPast: [] }); list.forEach((x) => this.draw(x.song));
     } catch (e) { this.setState({ failed: e.message, folder: 'Couldn’t read your songs' }); }
   }
   // Asks before anything that would drop unsaved changes. False means stop.
@@ -794,6 +825,23 @@ class Component extends DCLogic {
       if (!r.found) { this.setState({ folder: 'No audio files in that folder, so nothing changed.' }); return; }
       await this.load(master ? '' : r.path);
     } catch (e) { this.setState({ failed: e.message }); }
+  }
+  // Takes the song's audio from the other view of its Ableton set. Each view has its own sections.
+  async takeFrom(view) {
+    const { song } = this.state;
+    if (this.taking || this.making || view === song.source || !await this.settle()) return;
+    this.taking = true; this.halt(0); this.setState({ loading: true, failed: '', step: -1, folder: view === 'session' ? 'Joining the Session View clips. This can take a minute.' : 'Reading the Arrangement' });
+    try {
+      await api('view', { folder: song.dir, view });
+      await this.load(song.id);
+      this.setState({ look: view === 'session' ? 'ses' : 'arr' });
+      // Setlist lines that name sections this view doesn't have go back to the song's own order.
+      let lost = false;
+      const fits = (x) => { const names = setSections(x.song, fresh(x.song)).map((q) => q[2].toLowerCase()), asked = (x.extra || []).filter((q) => /^arrangement\s*:/i.test(q)).flatMap((q) => q.slice(q.indexOf(':') + 1).split(';')).map((q) => q.replace(/(\s+fade\s+(in|out)\s+[\d.]+\s*(bars?|beats?))+\s*$/i, '').replace(/\s+#1$/, '').trim().toLowerCase()).filter(Boolean); return [...asked, ...(x.start ? [x.start.toLowerCase()] : [])].every((n) => names.includes(n)); };
+      const list = this.state.list.map((x) => { if (x.song.id !== song.id || fits(x)) return x; lost = true; return { ...ordered(x, null), start: '' }; });
+      if (lost) { this.relist(list); this.setState({ failed: song.title + ' went back to its own section order in your setlist, because this view has other sections.' }); }
+    } catch (e) { this.setState({ failed: e.message, folder: this.state.songs.length + (this.state.songs.length === 1 ? ' song' : ' songs') }); }
+    this.taking = false; this.setState({ loading: false });
   }
   async saveSong(song) {
     const x = this.now(song.id) || start(song), was = this.base.has(song.id) ? JSON.parse(this.base.get(song.id)) : [x.arr, x.key, x.click, x.after, x.out, x.loop], set = {};
@@ -870,7 +918,7 @@ class Component extends DCLogic {
     try {
       const { list, head } = await this.listFrom(file.text);
       this.saved = { name, text: '', head }; this.setAt = 0;
-      this.setState({ list, now: 0, setTitle: name, step: -1, sent: false, failed: '', link: null, losses: null, news: '' }, () => { this.saved.text = this.setText(); this.setState({}); this.check(); });
+      this.setState({ list, now: 0, setTitle: name, step: -1, sent: false, failed: '', link: null, losses: null, news: '', setPick: null, setPast: [] }, () => { this.saved.text = this.setText(); this.setState({}); this.check(); });
       list.forEach((x) => this.draw(x.song));
     } catch (e) { this.setState({ failed: e.message }); }
   }
@@ -892,7 +940,7 @@ class Component extends DCLogic {
     const name = this.saved.name, { list, head } = await this.listFrom(link.text);
     if (name !== this.saved.name) return;
     this.halt(); this.saved.head = head;
-    await new Promise((done) => this.setState({ list, now: Math.min(this.state.now, list.length - 1), step: -1, sent: false, failed: '', losses: null }, done));
+    await new Promise((done) => this.setState({ list, now: Math.min(this.state.now, list.length - 1), setPick: null, setPast: [], step: -1, sent: false, failed: '', losses: null }, done));
     const text = this.setText(); list.forEach((x) => this.draw(x.song));
     await api('adopt', { name, text, seen: link.seen });
     this.saved.text = text; this.lib.setlists = this.lib.setlists.map((x) => x.name === name ? { name, text } : x);
@@ -922,7 +970,7 @@ class Component extends DCLogic {
     if (this.making) return;
     if (!APP) { this.setState({ look: 'ses' }); return; }
     this.making = true; this.halt(); this.setState({ step: 0, sent: false, failed: '', job: 'session' });
-    try { this.result = await api('session', { name: this.saved.name }); this.setState({ step: STEPS.length, look: this.state.look === 'arr' ? 'ses' : this.state.look }); await this.openLive('The Session View set is ready, but Ableton Live didn’t open it: '); } catch (e) { this.setState({ step: -1, failed: e.message }); }
+    try { this.result = await api('session', this.state.view === 'set' ? { name: this.saved.name } : { folder: this.state.song.dir }); this.setState({ step: STEPS.length, look: this.state.look === 'arr' ? 'ses' : this.state.look }); await this.openLive('The Session View set is ready, but Ableton Live didn’t open it: '); } catch (e) { this.setState({ step: -1, failed: e.message }); }
     this.making = false;
   }
   async openLive(sorry) { try { await api('open', { path: this.result.path, how: 'live' }); this.setState({ sent: true }); } catch (e) { this.setState({ failed: sorry + e.message }); } }
@@ -942,7 +990,7 @@ class Component extends DCLogic {
   newSet() {
     if (this.setDirty() && !window.confirm('Close this setlist without saving it?')) return;
     this.halt(); this.saved = { name: '', text: '' }; this.setAt = 0;
-    this.setState({ list: [item(this.state.song, 'stop')], now: 0, setTitle: 'New setlist', step: -1, sent: false, failed: '', link: null, losses: null, news: '' });
+    this.setState({ list: [item(this.state.song, 'stop')], now: 0, setTitle: 'New setlist', step: -1, sent: false, failed: '', link: null, losses: null, news: '', setPick: null, setPast: [] });
   }
   // Reads how loud each stem is, for the waveforms.
   async draw(song) {
@@ -966,7 +1014,7 @@ class Component extends DCLogic {
   setList() { return this.state.list.map((x, i, all) => ({ ...x, flow: this.loopOf(x, i === all.length - 1), song: without(x.song, this.outOf(x.song)) })); }
   drop(id) { const { arr, pick, out } = this.state; this.change(arr, pick, [...out, id]); this.setState({ track: null }); }
   componentDidUpdate() { this.paint(); }
-  componentWillUnmount() { clearInterval(this.beat); clearInterval(this.looking); window.removeEventListener('beforeunload', this.leaving); this.player.stop(); cancelAnimationFrame(this.frame); clearTimeout(this.timer); this.release && this.release(); this.input && this.input.remove(); }
+  componentWillUnmount() { clearInterval(this.beat); clearInterval(this.looking); window.removeEventListener('beforeunload', this.leaving); window.removeEventListener('hashchange', this.turned); this.player.stop(); cancelAnimationFrame(this.frame); clearTimeout(this.timer); this.release && this.release(); this.input && this.input.remove(); }
   // Asks for a folder. The files stay on the computer: this page reads them there and sends nothing.
   open(master) {
     if (APP) { this.choose(master); return; }
@@ -998,7 +1046,8 @@ class Component extends DCLogic {
     if (was && (was.song.sample || was.song.files === song.files)) { this.setState({ ...was, ...clear }); return; }
     this.setState({ loading: true });
     try {
-      const full = song.sample ? song : await loadSong(song);
+      const full = song.sample ? song : await loadSong(song, () => { if (turn === this.turn) this.setState({ folder: 'Joining the Session View clips of ' + song.title + '…' }); });
+      if (/^Joining/.test(this.state.folder)) this.setState({ folder: this.state.songs.length + (this.state.songs.length === 1 ? ' song' : ' songs') });
       if (turn === this.turn) { const first = start(full); this.base.set(song.id, snap(first)); this.setState({ song: full, ...first, ...clear }); this.draw(full); }
     } catch (e) {
       if (turn === this.turn) this.setState({ loading: false, folder: song.title + ': ' + (e.name === 'Error' ? e.message : 'I couldn’t read this folder. If it’s online-only in Dropbox, make it available offline first.') });
@@ -1048,13 +1097,14 @@ class Component extends DCLogic {
   // Moves the playhead and the clock without redrawing the page.
   paint() {
     cancelAnimationFrame(this.frame);
-    const line = document.getElementById('playhead'), text = document.getElementById('clock'); if (!line || !text || (this.state.loading && this.state.view !== 'set')) return;
-    const { clock, beat, all } = this.line(), box = line.closest('.scroll');
+    const line = document.getElementById('playhead'), text = document.getElementById('clock'); if (!text || (this.state.loading && this.state.view !== 'set')) return;
+    const { clock, beat, all } = this.line(), box = line && line.closest('.scroll');
     const draw = () => {
       const on = !!this.player.run, at = on ? beat(this.run, this.player.position()) : Math.min(all, this.head), part = Math.min(1, at / all);
-      line.style.left = part * 100 + '%';
+      if (line) line.style.left = part * 100 + '%';
       const now = clockText(Math.floor(clock(at) + 0.001)); if (text.textContent !== now) text.textContent = now;
       if (!on) return;
+      if (!line) { this.frame = requestAnimationFrame(draw); return; }
       const x = part * line.parentNode.clientWidth, wide = box.clientWidth - 182;
       if (line.parentNode.clientWidth > wide + 1 && (x < box.scrollLeft || x > box.scrollLeft + wide - 8)) box.scrollLeft = x - 24;
       this.frame = requestAnimationFrame(draw);
@@ -1074,14 +1124,15 @@ class Component extends DCLogic {
     if (e.button || this.release) return;
     const strip = e.currentTarget, x0 = e.clientX, id = e.pointerId;
     const spots = () => [...strip.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
-    const from = spots().findIndex((r) => x0 >= r.left && x0 < r.right);
-    if (from < 1) return;                                   // the count-off stays first
+    const from = spots().findIndex((r) => x0 >= r.left && x0 < r.right), inSet = strip.id === 'setstrip', at = this.setSpots, me = inSet && at[from];
+    if (inSet ? !me || !me.k : from < 1) return;            // the count-off stays first
+    const first = inSet ? at.findIndex((q) => q.i === me.i && q.k) : 1, after = inSet ? at.filter((q) => q.i === me.i && q.k).length + first : Infinity;
     let live = false, to = from;
     const onMove = (ev) => {
       if (ev.pointerId !== id || (!live && Math.abs(ev.clientX - x0) < 6)) return;
       live = true;
       const r = spots();
-      to = Math.max(1, r.filter((q) => ev.clientX > q.left + q.width / 2).length);
+      to = Math.min(after, Math.max(first, r.filter((q) => ev.clientX > q.left + q.width / 2).length));
       this.setState({ drag: { from, to } });
     };
     const stop = (ev) => {
@@ -1090,7 +1141,7 @@ class Component extends DCLogic {
       if (!live) return;
       this.dragged = true; setTimeout(() => { this.dragged = false; }, 0);   // swallow the click that follows
       this.setState({ drag: null });
-      if (ev.type === 'pointerup') this.move(from, to);
+      if (ev.type === 'pointerup') { if (inSet) this.shiftSection(me.i, me.k, me.k + to - from); else this.move(from, to); }
     };
     const on = [['pointermove', onMove], ['pointerup', stop], ['pointercancel', stop], ['keydown', stop]];
     this.release = () => { on.forEach(([n, f]) => window.removeEventListener(n, f)); this.release = null; };
@@ -1100,7 +1151,31 @@ class Component extends DCLogic {
     this.setState({ step });
     if (step < STEPS.length) this.timer = setTimeout(() => this.run(step + 1), 700);
   }
-  relist(list) { this.halt(); this.setState({ list, step: -1, sent: false, failed: '', losses: null, news: '', ...(APP ? {} : { link: { ...this.state.link, status: 'mine' } }) }, () => this.check()); }
+  // `pick` is the section to keep selected. Every change can be undone.
+  relist(list, pick = null) { this.halt(); const was = this.state; this.setState({ list, setPick: pick, setPast: [...was.setPast, { list: was.list, now: was.now, setPick: was.setPick }].slice(-100), step: -1, sent: false, failed: '', losses: null, news: '', ...(APP ? {} : { link: { ...this.state.link, status: 'mine' } }) }, () => this.check()); }
+  undoSet() {
+    const past = this.state.setPast, was = past[past.length - 1];
+    if (was) { this.relist(was.list, was.setPick); this.setState({ now: was.now, setPast: past.slice(0, -1) }); }
+  }
+  // Another order for one song, in this setlist only. `arr` is the whole order and `pick` the section to select.
+  reorder(i, arr, pick) {
+    const x = this.state.list[i], was = this.arrOf(x.song), names = setSections(x.song, was), skip = Math.max(0, names.findIndex((q) => q[2] === x.start));
+    const text = orderLines(x.song, arr).join('');
+    if (/[|;]/.test(text)) { this.setState({ failed: 'A section name with | or ; in it can’t go in a setlist. Rename it in song.txt first.' }); return; }
+    let start = x.start;
+    if (start) {                                             // it still starts on the section you see first
+      const now = setSections(x.song, arr); start = now[skip][2];
+      if (now.findIndex((q) => q[2] === start) !== skip) { arr = [arr[0], ...arr.slice(1 + skip)]; pick -= skip; start = ''; }
+    }
+    const { own, ...song } = x.song, plain = JSON.stringify(arr) === JSON.stringify(this.arrOf(song));
+    this.relist(this.state.list.map((q, j) => j === i ? { ...ordered(x, plain ? null : arr), start } : q), pick);
+    this.setState({ now: i });
+  }
+  shiftSection(i, from, to) {
+    if (to === from || to === from + 1) return;
+    const arr = this.arrOf(this.state.list[i].song).slice(), [x] = arr.splice(from, 1), at = to > from ? to - 1 : to;
+    arr.splice(at, 0, x); this.reorder(i, arr, at);
+  }
   swap(i, j) {
     const list = this.state.list.slice();
     [list[i], list[j]] = [list[j], list[i]];
@@ -1114,8 +1189,29 @@ class Component extends DCLogic {
       this.setState({ now: this.state.list.length }); this.relist([...this.state.list, item(full, 'stop')]);
     } catch (e) { this.setState({ folder: song.title + ': I couldn’t read this folder.' }); }
   }
+  // The scenes the Session View set gets, one row each.
+  sceneVals(set, cols, pick, bg, tint) {
+    const last = set.songs.length - 1, white = ['Click Track', 'Guide'];
+    const rows = set.songs.flatMap((q, i) => {
+      const rows = [...(q.start > q.begin ? [[q.song.title, q.begin, q.start]] : []), ...q.parts.filter((z) => z.at < q.hand).map((z) => [z.name, z.at, Math.min(z.end, q.hand), z]), ...(q.flow ? [[q.song.title + ' FLOW', q.end, q.end + q.flow]] : [])];
+      return rows.map(([name, a, b, z], n) => ({ name, pick: pick(i, Math.min(a, q.end - 0.01), z), bg: bg(i, z), tint: a === q.begin ? tint(i) : 'transparent', line: a === q.begin ? '#111111' : '#bcbcbc',
+        bpm: tidy((q.tempo.filter((t) => t[0] <= a + 1e-6).pop() || q.tempo[0])[1]), bars: tidy((b - a) / q.bb) + ((b - a) / q.bb === 1 ? ' bar' : ' bars'),
+        then: n + 1 < rows.length ? 'Next' : q.flow ? 'Repeats' : i < last && q.x.after !== 'stop' ? 'Next' : 'Stops',
+        cells: cols.map((c) => { const on = c.clips.some((x) => x.from < b - 1e-6 && x.to > a + 1e-6); return { bg: on ? white.includes(c.name) ? '#ffffff' : c.color : 'transparent', aria: on ? c.name + ' plays' : c.name + ' is silent' }; }) }));
+    });
+    return { rows, wide: 390 + cols.length * 66 + 'px' };
+  }
+  // The same for the song on the Songs tab.
+  songVals(sections) {
+    const st = this.state, { song } = st, flow = st.loop && st.click !== 'none' ? song.loop || 4 : 0, set = layOut([{ ...item(song, 'stop'), flow, song: without(song, st.out) }], () => st.arr), [g] = set.songs;
+    const early = g.parts[0].from <= g.song.sections[0][1] * g.bb ? g.begin : g.start, looped = g.flow ? [{ from: g.end, to: g.end + g.flow }] : [];
+    const cols = g.song.tracks.filter(([name]) => name !== 'TEMPO' && (name !== 'Click Track' || st.click !== 'none')).map(([name, color, kids]) => ({ name, color, clips: [{ from: kids ? early : g.begin, to: g.end }, ...(name === 'Click Track' ? looped : [])] }));
+    const { rows, wide } = this.sceneVals(set, cols, (_, at, z) => () => { if (z) sections[z.k].pick(); else this.seek(at); }, (_, z) => z && z.k === st.pick ? '#ffffff' : 'transparent', () => '#b9d9ee');
+    return { songRows: rows, songCols: cols.map((z) => ({ name: z.name })), songW: wide, songScenes: st.look !== 'arr', songSession: () => this.session(),
+      picksView: APP ? !!song.views && song.views.scenes > 0 : !!song.sample, sources: [['arrangement', 'Arrangement', 'The long stems in Arrangement View, with the sections from its locators'], ['session', 'Session', 'The clips in Session View. Each scene is a section']].map(([v, label, tip]) => ({ label, tip, on: (song.source || 'arrangement') === v, bg: (song.source || 'arrangement') === v ? '#ffad56' : '#e9e9e9', off: st.loading || (APP && v === 'arrangement' && !song.views.arrangement), go: () => APP ? this.takeFrom(v) : this.setState({ look: v === 'session' ? 'ses' : 'arr' }) })) };
+  }
   setVals(set, now, put, pcs) {
-    const st = this.state, last = set.songs.length - 1, tint = ['#ffc98f', '#b9d9ee', '#fff27a', '#c9e7b5'], pick = (i, at) => () => { this.setState({ now: i }); this.seek(at === undefined ? set.songs[i].begin : at); };
+    const st = this.state, last = set.songs.length - 1, tint = ['#ffc98f', '#b9d9ee', '#fff27a', '#c9e7b5'], pick = (i, at, k = null) => () => { if (this.dragged) return; this.setState({ now: i, setPick: k }); this.seek(at === undefined ? set.songs[i].begin : at); };
     const bpms = set.songs.flatMap((g) => g.tempo.map((q) => q[1])), lo = Math.min(...bpms), hi = Math.max(...bpms), y = (v) => (22 - (v - (lo + hi) / 2) * Math.min(1.9, 34 / (hi - lo || 1))).toFixed(1);
     const steps = set.songs.flatMap((g) => g.tempo);
     const heardAt = (g) => (beat) => { const q = g.parts.find((z) => beat < z.end) || g.parts[g.parts.length - 1]; if (beat >= g.start) return q.from + beat - q.at; const b = g.song.sections[0][1] * g.bb - (g.start - beat); return b < 0 ? null : b; };
@@ -1140,21 +1236,27 @@ class Component extends DCLogic {
     const says = flows ? g.song.title + ' ends, then only the click loops until you move on. ' + then : crosses ? g.song.title + ' fades out while ' + next.song.title + ' counts in, then it goes straight into ' + into + '.'
       : after === 'stop' ? g.song.title + ' ends and playback stops' + (next ? '. Start ' + next.song.title + ' when you are ready.' : '.')
       : next ? g.song.title + ' ends, then ' + next.song.title + ' starts with its count-in, going into ' + into + '.' : g.song.title + ' is the last song, so there is nothing to go on to yet.', also = (g.x.extra || []).length ? ' In this setlist: ' + g.x.extra.join(', ') + '.' : '';
-    const cols = lanes.filter((z) => z.name !== 'TEMPO'), scene = (q, i, name, a, b, then) => ({ name, a, pick: pick(i, Math.min(a, q.end - 0.01)), bpm: tidy((q.tempo.filter((z) => z[0] <= a + 1e-6).pop() || q.tempo[0])[1]), bars: tidy((b - a) / q.bb) + ((b - a) / q.bb === 1 ? ' bar' : ' bars'), then, tint: a === q.begin ? tint[(i + 1) % 4] : 'transparent', bg: i === now ? '#e4e4e4' : 'transparent', line: a === q.begin ? '#111111' : '#bcbcbc',
-      cells: cols.map((z) => { const on = z.clips.some((c) => c.from < b - 1e-6 && c.to > a + 1e-6); return { bg: on ? z.name === 'Click Track' || z.name === 'Guide' ? '#ffffff' : z.color : 'transparent', aria: on ? z.name + ' plays' : z.name + ' is silent' }; }) });
-    const sceneRows = set.songs.flatMap((q, i) => {
-      const rows = [...(q.start > q.begin ? [[q.song.title, q.begin, q.start]] : []), ...q.parts.filter((z) => z.at < q.hand).map((z) => [z.name, z.at, Math.min(z.end, q.hand)]), ...(q.flow ? [[q.song.title + ' FLOW', q.end, q.end + q.flow]] : [])];
-      return rows.map(([name, a, b], k) => scene(q, i, name, a, b, k + 1 < rows.length ? 'Next' : q.flow ? 'Repeats' : i < last && q.x.after !== 'stop' ? 'Next' : 'Stops'));
-    });
+    const cols = lanes.filter((z) => z.name !== 'TEMPO'), secs = g.parts, sec = st.setPick === null ? -1 : secs.findIndex((z) => z.k === st.setPick), order = this.arrOf(g.song), mine = sec >= 0 ? order[secs[sec].k] : { fi: 'auto', fo: 'auto' }, k = sec >= 0 ? secs[sec].k : 0;
+    use(g.song);
+    const setFade = (side) => (e) => this.reorder(now, order.map((q, j) => j === k ? { ...q, [side]: e.target.value } : q), k);
+    const section = { on: sec >= 0, none: sec < 0, bg: sec >= 0 ? '#af3333' : '#c4c4c4', fg: sec >= 0 ? '#ffffff' : '#111111', name: sec >= 0 ? secs[sec].name : 'Sections', info: sec >= 0 ? tidy(secs[sec].bars) + (secs[sec].bars === 1 ? ' bar' : ' bars') : g.song.title,
+      fi: mine.fi, fo: mine.fo, setIn: setFade('fi'), setOut: setFade('fo'), ins: fadeChoices('none', mine.fi), outs: fadeChoices(sec >= 0 && cutsAfter(order, k, g.song.sections) ? said(1) : 'none', mine.fo),
+      earlier: () => this.shiftSection(now, k, k - 1), later: () => this.shiftSection(now, k, k + 2), noEarlier: sec < 1, noLater: sec === secs.length - 1,
+      copy: () => this.reorder(now, [...order.slice(0, k + 1), { ...mine }, ...order.slice(k + 1)], k + 1), drop: () => this.reorder(now, order.filter((_, j) => j !== k), sec === secs.length - 1 ? k - 1 : k), only: secs.length < 2,
+      own: () => this.relist(st.list.map((q, j) => j === now ? { ...ordered(q, null), start: '' } : q)), isOwn: !g.song.own };
+    use(st.song);
+    const spots = this.setSpots = set.songs.flatMap((q, i) => [...q.parts.filter((z) => z.at < q.hand).map((z) => ({ i, k: z.k, at: z.at, end: Math.min(z.end, q.hand) })), ...(q.flow ? [{ i }] : [])]), drag = st.view === 'set' && st.drag;
+    const { rows: sceneRows, wide: sceneW } = this.sceneVals(set, cols, (i, at, z) => pick(i, at, z ? z.k : null), (i, z) => i !== now ? 'transparent' : z && z.k === st.setPick ? '#ffffff' : '#e4e4e4', (i) => tint[(i + 1) % 4]);
     return {
-      looks: [['arr', 'Arrangement'], ['ses', 'Session'], ['both', 'Both']].map(([v, label]) => ({ label, on: st.look === v, bg: st.look === v ? '#ffad56' : '#e9e9e9', go: () => this.setState({ look: v }) })), showArr: st.look !== 'ses', showSes: st.look !== 'arr', sceneRows, sceneCols: cols.map((z) => ({ name: z.name })), sceneW: 390 + cols.length * 66 + 'px',
+      looks: [['arr', 'Arrangement'], ['ses', 'Session'], ['both', 'Both']].map(([v, label]) => ({ label, on: st.look === v, bg: st.look === v ? '#ffad56' : '#e9e9e9', go: () => this.setState({ look: v }) })), showArr: st.look !== 'ses', showSes: st.look !== 'arr', sceneRows, sceneCols: cols.map((z) => ({ name: z.name })), sceneW, sec: section, undoSet: () => this.undoSet(), noUndoSet: !st.setPast.length, grabSet: (e) => this.grab(e),
+      setDragging: !!drag, setDrop: drag ? pcs(drag.to < spots.length && spots[drag.to].i === spots[drag.from].i && spots[drag.to].k ? spots[drag.to].at : spots[drag.to - 1].end) : '0%',
       playJoin: () => this.play(Math.max(g.begin, (crosses ? g.hand : g.end) - 4 * g.bb)), noJoin: !next || after === 'stop', joinLabel: crosses ? 'Play the crossover' : 'Play the change', setLength: st.view === 'set' ? clockText(this.line().seconds) : '',
       setW: Math.max(780, set.songs.length * 230 + 182) * st.zoom + 'px', lanes, overlaps: set.songs.filter((q) => q.overlap > 0).map((q) => ({ left: pcs(q.hand), width: pcs(q.end - q.hand) })),
       setBox: '0 0 ' + set.total + ' 44', setTempo: steps.map(([t, v], i) => (i ? 'H' + t + 'V' : 'M' + t + ' ') + y(v)).join('') + 'H' + set.total, setRange: tidy(lo) + ' to ' + tidy(hi) + ' BPM',
       setSongs: set.songs.map((q, i) => ({ title: q.song.title, info: [q.song.key, q.song.bpm && tidy(q.song.bpm) + ' BPM'].filter(Boolean).join(', '), time: clockText(q.clock), left: pcs(q.begin), width: pcs(q.hand - q.begin), on: i === now, bg: i === now ? '#ffad56' : tint[(i + 1) % 4], pick: pick(i) })),
       joins: set.songs.map((q, i) => ({ id: 'join' + i, last: i === last, after: i === last && q.x.after === 'crossover' ? 'stop' : q.x.after, aria: 'After ' + q.song.title, set: (e) => { this.setState({ now: i }); put(i, { after: e.target.value }); },
         left: i === last ? 'calc(100% - 110px)' : 'max(0px, calc(' + pcs(q.overlap ? (q.hand + q.end) / 2 : (q.end + q.flow + q.next) / 2) + ' - 54px))', bg: q.x.after === 'crossover' && i !== last ? '#a9cfe8' : q.x.after === 'continue' ? '#c9e7b5' : '#e9e9e9' })),
-      setSecs: set.songs.flatMap((q, i) => q.parts.filter((z) => z.at < q.hand).map((z) => { const w = Math.min(z.end, q.hand) - z.at, room = w / set.total * 780 * st.zoom; return { name: z.name, short: room > z.name.length * 9 ? z.name : z.name[0] + (z.name.match(/\d/) || [''])[0], aria: q.song.title + ', ' + z.label, left: pcs(z.at), width: pcs(w), bg: i === now ? '#af3333' : '#7d4a4a', fg: '#ffffff', pick: pick(i, z.at) }; }).concat(q.flow ? [{ name: 'Click loops', short: q.flow / set.total * 780 * st.zoom > 36 ? 'Loop' : 'L', aria: q.song.title + ', the click loops', left: pcs(q.end), width: pcs(q.flow), bg: '#ffffff', fg: '#111111', pick: pick(i) }] : [])),
+      setSecs: set.songs.flatMap((q, i) => q.parts.filter((z) => z.at < q.hand).map((z) => { const w = Math.min(z.end, q.hand) - z.at, room = w / set.total * 780 * st.zoom; const on = i === now && z.k === st.setPick; return { name: z.name, on, cursor: 'grab', fade: drag && spots[drag.from].i === i && spots[drag.from].k === z.k ? 0.5 : 1, short: room > z.name.length * 9 ? z.name : z.name[0] + (z.name.match(/\d/) || [''])[0], aria: q.song.title + ', ' + z.label, left: pcs(z.at), width: pcs(w), bg: on ? '#ffffff' : i === now ? '#af3333' : '#7d4a4a', fg: on ? '#111111' : '#ffffff', pick: pick(i, z.at, z.k) }; }).concat(q.flow ? [{ name: 'Click loops', on: false, cursor: 'pointer', fade: 1, short: q.flow / set.total * 780 * st.zoom > 36 ? 'Loop' : 'L', aria: q.song.title + ', the click loops', left: pcs(q.end), width: pcs(q.flow), bg: '#ffffff', fg: '#111111', pick: pick(i) }] : [])),
       setlist: set.songs.map((q, i) => ({ n: i + 1, title: q.song.title, info: q.song.info || '', on: i === now, bg: i === now ? '#ffad56' : 'transparent', first: i === 0, last: i === last, pick: pick(i), upAria: 'Move ' + q.song.title + ' up', downAria: 'Move ' + q.song.title + ' down', up: () => i && this.swap(i, i - 1), down: () => i < last && this.swap(i, i + 1) })),
       me: { title: g.song.title, info: g.song.info || '', start: g.secs.length < g.all.length ? g.x.start : '', starts: [{ v: '', label: 'The beginning' }, ...g.all.slice(1).filter((q, i, a) => a.findIndex((z) => z[2] === q[2]) === i).map((q) => ({ v: q[2], label: q[2] }))], setStart: (e) => put(now, { start: e.target.value }),
         choices: [['stop', 'Stop'], ['continue', 'Next song'], ['crossover', 'Crossover']].map(([v, label]) => ({ label, on: after === v, off: v === 'crossover' && !next, bg: after === v ? '#ffad56' : '#e9e9e9', go: () => put(now, { after: v }) })),
@@ -1202,8 +1304,7 @@ class Component extends DCLogic {
     const orderText = (st.out.length ? 'leave out: ' + st.out.join('; ') + '\n\n' : '') + 'Arrangement:\n' + orderLines(song, arr).join('\n') + '\n';
     const me = arr[st.pick], last = arr.length - 1;
     const setFade = (side) => (e) => this.change(arr.map((x, i) => i === st.pick ? { ...x, [side]: e.target.value } : x), st.pick);
-    const jumpOut = st.pick < last ? arr[st.pick + 1].s !== me.s + 1 : me.s !== SECTIONS.length - 1;
-    const fadeList = (auto, now) => [{ v: 'auto', label: 'Auto (' + auto + ')' }, ...[...new Set([0, BEAT, 2 * BEAT, BB, 2 * BB, ...(now === 'auto' ? [] : [+now])])].sort((x, z) => x - z).map((v) => ({ v: String(v), label: v ? said(v) : 'None' }))];
+    const jumpOut = cutsAfter(arr, st.pick, SECTIONS);
     const shift = KEYS.find((k) => k[0] === st.key)[1];
     const all_ = song.tracks.flatMap(([group, color, kids]) => (kids || []).map(([n, c, id]) => ({ id: id || n, name: n, group, color: c || color }))), stemCount = all_.length - st.out.length, picked = all_.find((x) => x.id === st.track && !st.out.includes(x.id));
     const mixer = (key, name) => ({ mixes: name !== 'TEMPO', mute: () => this.mix('mute', key), solo: () => this.mix('solo', key), muted: !!st.mute[key], soloed: !!st.solo[key], muteAria: 'Mute ' + name, soloAria: 'Solo ' + name,
@@ -1226,7 +1327,7 @@ class Component extends DCLogic {
     const put = (at, change) => this.relist(st.list.map((x, j) => j === at ? { ...x, ...change } : x));
     const setText = this.setText();
     const setView = st.view === 'set', real = !APP && !song.sample && !setView && st.view === 'song';
-    const source = song.problem ? song.problem.replace(/\.?$/, '. ') : song.from === 'song.txt' ? 'Sections from song.txt. ' : song.from === 'pack' ? 'Sections from the pack’s Ableton set. ' : song.from === 'guess' ? 'Placeholder sections: this folder has no song.txt or readable Ableton set. ' : '';
+    const source = song.problem ? song.problem.replace(/\.?$/, '. ') : song.source === 'session' ? 'Audio and sections from Session View. ' : song.from === 'song.txt' ? 'Sections from song.txt. ' : song.from === 'pack' ? 'Sections from the pack’s Ableton set. ' : song.from === 'guess' ? 'Placeholder sections: this folder has no song.txt or readable Ableton set. ' : '';
     const build = {
       running, done, pct: Math.min(100, (st.step + 1) * 25) + '%',
       title: st.view === 'template' ? 'Template checked' : running ? STEPS[st.step] : done ? (st.sent ? 'Opened in Ableton Live' : 'Your set is ready') : setView ? st.list.length + ' songs ready to build' : st.loading ? 'Reading the song folder' : 'Ready to build',
@@ -1286,7 +1387,7 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       playInto: () => this.play(a - 2 * BB), noInto: !st.pick, intoLabel: 'Play into ' + (st.pick ? p.name : 'section'), playLength: clockText(secondsAt(tempo, all) / (song.scale || 1)),
       volume: st.volume, setVolume: (e) => { const v = +e.target.value; this.player.volume(v); this.setState({ volume: v }); },
       seekTo: (e) => { const r = e.currentTarget.getBoundingClientRect(), bars = Math.floor((e.clientX - r.left) / r.width * total + 0.001); this.seek(Math.max(0, bars) * BB); },
-      fadeIns: fadeList('none', me.fi), fadeOuts: fadeList(jumpOut ? said(1) : 'none', me.fo),
+      fadeIns: fadeChoices('none', me.fi), fadeOuts: fadeChoices(jumpOut ? said(1) : 'none', me.fo),
       earlier: () => this.move(st.pick, st.pick - 1), later: () => this.move(st.pick, st.pick + 2), noEarlier: st.pick < 2, noLater: st.pick === last,
       copy: () => this.change([...arr.slice(0, st.pick + 1), { ...me }, ...arr.slice(st.pick + 1)], st.pick + 1),
       drop: () => this.change(arr.filter((_, i) => i !== st.pick), Math.min(st.pick, last - 1)), only: last < 2,
@@ -1300,7 +1401,7 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       sel: { left: pc(p.from - 1), width: pc(p.bars), name: p.name, gets: st.pick ? 'Drag it to move it' : 'Always first' },
       addSong: (e) => { this.addToSet(e.target.value); e.target.value = ''; }, addable: st.songs.map((x) => ({ v: x.id, label: x.title })),
       setNote: APP ? 'This is what Save writes to your Setlists folder.' : 'Save this as a .txt file in the Setlists folder, then build that file. If you changed a song\'s section order, paste its Text for song.txt too.',
-      setText, link: this.linkVals(running), ...this.setVals(set, now, put, pcs),
+      setText, link: this.linkVals(running), ...this.setVals(set, now, put, pcs), ...this.songVals(sections),
       checks: (APP ? tpl.error ? [['Fix', tpl.error]] : tpl.checks : [['Ready', 'STEM track with an audio clip, copied for any new stem'], ['Ready', 'SECTIONS track, filled with a clip for each section'], ['Ready', 'TEMPO track, silent, leads the tempo with a copy of the click'], ['Rename', 'Click Track to Click Track +CLICK, so AbleSet knows it is the click'], ['Rename', 'Guide to Guide +GUIDE, so AbleSet mutes it when you jump or loop']]).map(([state, text]) => ({ state, text, ink: state === 'Ready' ? '#0f4f00' : state === 'Optional' ? '#3d3d3d' : '#8a2b00' })),
       groups: (APP ? (tpl.groups || []).map(([n, c]) => [n, c, (GROUPS.find((g) => g[0] === n.toUpperCase()) || [0, '#b9b9b9'])[1]]) : [['DRUMS', 4, '#ff3636'], ['FXs', 3, '#3dc300'], ['BASS', 3, '#cc9927'], ['AG', 3, '#00bfaf'], ['EGS', 11, '#5f8aea'], ['KEYS', 13, '#3dc300'], ['SYNTH/ARP', 5, '#ffa529'], ['VOCALS', 3, '#fff034'], ['CHOIR', 5, '#fff034']]).map(([name, count, bg]) => ({ name, n: count, bg, w: count / (APP ? Math.max(...tpl.groups.map((g) => g[1])) : 13) * 100 + '%' }))
     };

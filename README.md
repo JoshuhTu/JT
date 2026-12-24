@@ -80,12 +80,30 @@ With no stems, you get the markers, click and cues only.
 | `key`, `play in` | Key of the stems, and the key you want | No transposing |
 | `transpose` | Semitones, instead of `play in` | |
 | `original bpm` | Tempo the stems were recorded at, if not `bpm` | Same as `bpm` |
+| `audio from` | `session` to use the clips in Session View (see below) | `arrangement` |
 | `stem lead-in` | Time in the stems before the first section: `2 bars` or `1.5 s` | `0 bars` |
 | `count-in` | Bars of click before the first section | `1` |
 | `loop` | Bars of click that AbleSet loops after the song, or `none` | `4 bars` |
 | `gap` | Empty bars after that | `2` |
 | `after` | `stop`, or `continue` to the next song | `stop` |
 | `click`, `cues` | `make` new ones, use the ones in the `pack`, or `none` | `make` |
+
+### Audio from Session View
+
+A pack's Ableton set can hold a song twice: long stems in Arrangement View, and
+one clip per section in Session View. In the app, **Import audio from** on the
+Songs tab picks which one to use. In Terminal, add `--from session` to `new`.
+
+- **Arrangement** uses the long stems and the set's locators. The pieces Live
+  keeps in `Samples/Processed` don't count as stems.
+- **Session** turns each scene into a section, named after its clip on the
+  SECTIONS track, and joins each track's clips into one file, at the volume they
+  have in Ableton. A count-off scene becomes the count-in.
+
+Each view keeps its own sections. When you switch, the other version waits as
+`song from arrangement.txt` or `song from session.txt`. The joined files are a
+cache outside your folders and are made again when needed. Clips that were
+transposed or stretched to another tempo have to be consolidated in Live first.
 
 ## 3. Build it
 
@@ -99,8 +117,8 @@ numbered copy, so it never overwrites a set you have edited.
 ## The app
 
 On a Mac you can do all of this in a window instead of Terminal. Keep
-`session_app.py`, `session_sync.py`, `session_scenes.py` and the `app` folder next
-to `session_builder.py`, then run this once in that folder:
+`session_app.py`, `session_sync.py`, `session_scenes.py`, `session_import.py` and
+the `app` folder next to `session_builder.py`, then run this once in that folder:
 
 ```bash
 python3 session_app.py install
@@ -117,6 +135,10 @@ through Terminal instead. You can close that Terminal window once it's open.
 Song builds go into the song's own folder, under `Edits`, and setlist builds into
 `Setlist Builds`. You can change both in **Settings**. Stems are never read from
 a folder called `Edits`.
+
+While it's open, Session Builder has an icon in the menu bar, with buttons to open
+its window, open the last set you built, and quit. Closing the window leaves the
+icon there.
 
 It runs on your computer only and needs no internet. It opens in a window of its
 own if you have Chrome, Edge or Brave, or else as a tab in your browser.
@@ -165,7 +187,7 @@ A scene has one tempo, so a section that slows down plays at an even one. Fades
 and joined clips are written to new audio files. Automation you drew stays in the
 arrangement. AbleSet keeps using the arrangement set, which isn't changed.
 
-**Show** in the Setlist tab switches between the tracks as they play in the
+The button is on the Songs tab too, for the song's own set. **Show** in both tabs switches between the tracks as they play in the
 Arrangement, in Session, or both.
 
 ## Leaving out tracks
@@ -202,6 +224,9 @@ beats or bars, to set your own, or `fade out 0 beats` for a hard cut. The click
 and guide never fade. The guide track is cut one bar early, so it calls the
 section that really comes next. If your pack calls sections earlier than that,
 use `cues: make`.
+
+In the app you can also click a section on the Setlist tab and move, copy, fade or
+remove it there. That changes the song in this setlist only.
 
 ## Crossing over into the next song
 

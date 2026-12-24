@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -185,6 +186,18 @@ class Server(unittest.TestCase):
         self.assertEqual([ask("state", name=n, text=mine)["path"] for n in ("Sun", "Late")], [str(als), str(new)])
         self.assertIn("no scenes", ask("session")["error"])
 
+    def test_newest_set_of_a_song(self):
+        desk, song = app.Desk(self.dir), self.dir / "Songs/One"
+        self.assertIsNone(desk.newest(song))
+        code, got = self.ask("/api/session", {"folder": str(song)})
+        self.assertIn("Build this song first", json.loads(got)["error"])
+        for n, name in enumerate(("One", "One 2", "My edit", "My edit - Session", "One - Session 2")):
+            path = song / "Edits/One Project" / f"{name}.als"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+            os.utime(path, (n + 1, n + 1))
+        self.assertEqual(desk.newest(song).name, "My edit.als")
+
     def test_added_folders_are_remembered(self):
         tone(self.dir / "Else/Two/Pad.wav")
         with mock.patch.object(app, "pick_folder", return_value=str(self.dir / "Else")):
@@ -192,6 +205,54 @@ class Server(unittest.TestCase):
         self.assertEqual(len(app.Desk(self.dir).library(None)["roots"]), 2)
         self.ask("/api/forget", {})
         self.assertEqual(len(app.Desk(self.dir).library(None)["roots"]), 1)
+
+
+class MenuBar(unittest.TestCase):
+    """The server's side of the menu bar icon, with a small script in place of macOS's."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        for name, value in (("HOME", self.dir), ("MAC", True), ("IDLE", 0)):
+            patch = mock.patch.object(app, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def serve(self, script):
+        real = app.subprocess.Popen
+        fake = lambda args, **more: real([sys.executable, "-c", script], **more)
+        with mock.patch.object(app.subprocess, "Popen", fake), mock.patch.object(app, "bring") as bring:
+            thread = threading.Thread(target=app.serve, daemon=True)
+            thread.start()
+            thread.join(20)
+        self.assertFalse(thread.is_alive())
+        return [c[0] for c in bring.call_args_list]
+
+    def test_it_opens_windows_and_quits(self):
+        got = self.serve("import sys, time; sys.stdin.readline(); print('open', flush=True); "
+                         "print('settings', flush=True); print('quit', flush=True); time.sleep(60)")
+        port = json.loads((self.dir / "running.json").read_text())["port"]
+        self.assertEqual(got, [(f"http://127.0.0.1:{port}/", False), (f"http://127.0.0.1:{port}/#settings", False)])
+
+    def test_without_the_icon_it_still_stops_by_itself(self):
+        self.assertEqual(self.serve("raise SystemExit(1)"), [])
+
+    def test_the_panel_is_told_what_was_built(self):
+        desk = app.Desk(self.dir)
+        desk.menu = mock.Mock()
+        desk.finished(self.dir / "Sunday.als")
+        self.assertEqual(json.loads(desk.menu.stdin.write.call_args[0][0]), {"last": "Sunday", "unsaved": False})
+        desk.seen, desk.unsaved = app.time.time(), True
+        desk.tell()
+        self.assertTrue(json.loads(desk.menu.stdin.write.call_args[0][0])["unsaved"])
+
+    def test_an_open_window_comes_to_the_front(self):
+        for answer, opened in (("yes", 0), ("no", 1)):
+            with mock.patch.object(app, "browser", return_value=("Google Chrome", Path("/x"))), \
+                    mock.patch.object(app.subprocess, "run", return_value=mock.Mock(stdout=answer + "\n")), \
+                    mock.patch.object(app, "window") as window:
+                app.bring("http://127.0.0.1:1/", True)
+            self.assertEqual(window.call_count, opened)
 
 
 class MacApp(unittest.TestCase):
