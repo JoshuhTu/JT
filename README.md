@@ -8,7 +8,7 @@ For each song it:
 - puts every stem on its own track, matched by name to the tracks in your template
 - adds AbleSet locators for the song (with its key and tempo), each section and the end
 - adds a click and spoken section cues, with a count-in
-- makes the click clip the tempo leader, so tempo changes follow it and not automation
+- leads the tempo with a copy of the click on your `TEMPO` track, not automation
 - warps every clip as Complex, so you can change the tempo later
 - sets time signatures, and transposes everything except drums, percussion and plain `Loop` stems
 
@@ -97,14 +97,18 @@ numbered copy, so it never overwrites a set you have edited.
 
 ## Changing the tempo
 
-While the click clip leads, Live locks its tempo field. To change the BPM, select
-the click clip and switch it from Leader to Follower. Live then uses the song's
-opening BPM, which you can change, and every stem follows. Tempo changes inside
-the song stay off until you make the click the leader again.
+Add an audio track named `TEMPO` to your template, with its output set to Sends
+Only. Each song gets a copy of its click clip there, set as Live's tempo leader.
+The copy is silent: the builder turns that track's sends off.
 
-A pack's click can't lead when you build at a different `bpm`, because a leader
-always plays at its recorded speed. Those songs, and songs with no click, use tempo
-automation if the tempo changes. Use `click: make` to have the click lead anyway.
+While it leads, Live locks its tempo field. To change the BPM, select the clip on
+`TEMPO` and switch it from Leader to Follower. Live then uses the song's opening
+BPM, which you can change, and every stem follows. Tempo changes inside the song
+stay off until you make the clip the leader again.
+
+Without a `TEMPO` track, the click you hear is the leader. A pack's click can't
+lead at a different `bpm`, because a leader always plays at its recorded speed, so
+those songs, and songs with no click, use tempo automation for any changes.
 
 ## Setlists
 

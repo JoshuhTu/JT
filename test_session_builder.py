@@ -255,6 +255,32 @@ class BuildTests(Case):
         text = "bpm: 100\noriginal bpm: 120\nclick: pack\nSections:\nA 4\n"
         self.assertEqual(self.leaders(self.build(self.song("Two", text, ["Click.wav"]), "Two")), [])
 
+    def test_tempo_track_leads_with_a_copy_of_the_click(self):
+        root = ET.fromstring(gzip.decompress((self.dir / "template.als").read_bytes()))
+        tracks = root.find("LiveSet/Tracks")
+        tempo = ET.fromstring(track(90, "TEMPO", CLIP))
+        ET.SubElement(ET.SubElement(tempo.find("DeviceChain/Mixer"), "Send"), "Manual", Value="1")
+        tracks.insert(0, tempo)
+        (self.dir / "template.als").write_bytes(gzip.compress(ET.tostring(root)))
+        body = "\nSections:\nA 4\nB 4 @100\n"
+        self.song("Pack", "bpm: 120\nclick: pack" + body, ["Bass.wav", "Click.wav"], seconds=40)
+        self.song("Slow", "bpm: 90\noriginal bpm: 120\nclick: pack" + body, ["Bass.wav", "Click.wav"], seconds=40)
+        self.song("Off", "bpm: 80\nclick: none" + body, ["Bass.wav"])
+        self.song("Made", "bpm: 70" + body)
+        (self.dir / "S.txt").write_text("Pack\nSlow\nOff\nMade\n")
+        built = self.build(self.dir / "S.txt", "S")
+        self.assertEqual(self.leaders(built), [f"{n} - Tempo" for n in ("Pack", "Slow", "Off", "Made")])
+        self.assertEqual(self.tracks(built)["TEMPO"].find(".//Send/Manual").get("Value"), sb.SEND_OFF)
+        lead = list(self.tracks(built)["TEMPO"].iter("AudioClip"))
+        files = [c.find("SampleRef/FileRef/RelativePath").get("Value").split("/")[-1] for c in lead]
+        self.assertEqual(files, ["Click.wav", "Tempo.wav", "Tempo.wav", "Click.wav"])
+        # It matches the click clip, except where that plays at another speed.
+        clicks = list(self.tracks(built)["Click +CLICK"].iter("AudioClip"))
+        same = lambda c: (c.get("Time"), c.find("CurrentEnd").get("Value"),
+                          [(m.get("SecTime"), m.get("BeatTime")) for m in c.iter("WarpMarker")])
+        self.assertEqual((same(lead[0]), same(lead[3])), (same(clicks[0]), same(clicks[2])))
+        self.assertEqual([v for _, v in self.events(built, "8", "FloatEvent")], [120, 120, 90, 90, 80, 80, 70])
+
     def test_new_track_joins_a_related_group(self):
         live = sb.LiveSet(self.dir / "template.als")
         live.originals[0].find("TrackGroupId").set("Value", "77")

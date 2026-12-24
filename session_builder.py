@@ -28,6 +28,7 @@ from pathlib import Path
 AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg"}
 RATE = 48000
 BEFORE_START = "-63072000"  # Live's time for "value before the first event"
+SEND_OFF = "0.0003162277571"  # -inf dB
 COMPLEX = 4                 # Live's warp mode for every clip, so the tempo can be changed later
 
 
@@ -471,7 +472,15 @@ class LiveSet:
         self.next_id = 1 + max([int(e.get("Id")) for e in self.root.iter() if is_pointee(e)]
                                + [int(t.get("Id")) for t in self.tracks]
                                + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
-        self.originals = [t for t in audio if t is not self.pattern]
+        # A silent track for the clip that leads the tempo, if the template has one.
+        self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
+        if self.tempo is not None:
+            box = self.events(self.tempo)
+            for old in list(box):
+                box.remove(old)
+            for send in self.tempo.iter("Send"):      # nobody should hear this click
+                val(send, "Manual", SEND_OFF)
+        self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo]
         # AbleSet's Sections track, if the template has one, and any MIDI clip to copy.
         self.sections = next((t for t in self.tracks.findall("MidiTrack")
                               if re.fullmatch(r"\s*sections\s*", self.name(t), re.I)
@@ -584,7 +593,8 @@ class LiveSet:
             "Loop/LoopOn": False, "Loop/OutMarker": float(end),
             "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
             "Name": name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
-            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": leader, "PitchCoarse": pitch, "PitchFine": 0,
+            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": leader,
+            "PitchCoarse": pitch, "PitchFine": 0,
             "SampleVolume": 1,
         }.items():
             val(c, path, value)
@@ -625,6 +635,10 @@ class LiveSet:
         val(clip, "Notes/NoteIdGenerator/NextId", 1)
         val(clip, "Notes/ProbabilityGroupIdGenerator/NextId", 1)
         return clip
+
+    def tempo_is_heard(self):
+        out = self.tempo.find("DeviceChain/AudioOutputRouting/Target")
+        return out is not None and out.get("Value") != "AudioOut/None"
 
     def section_events(self):
         el = self.sections.find("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
@@ -843,13 +857,13 @@ def add_song(live, song, begin, project, cues_dir, notes):
         # A leader plays at its recorded speed, so it can't lead a song at another bpm.
         leads = role == "click" and leader is None and not stretched \
             and start - lead_beats + clip_end >= tempos[-1][0]
-        if leads:
-            leader = label
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken)
         taken.append(track)
-        live.add_clip(track, f"{song.title} - {label}", audio, rel(target),
-                      start - (lead_beats - clip_start), clip_start, clip_end, markers, pitch, leads)
+        clip = (audio, rel(target), start - (lead_beats - clip_start), clip_start, clip_end, markers)
+        live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None)
+        if leads:
+            leader = clip
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
@@ -863,13 +877,16 @@ def add_song(live, song, begin, project, cues_dir, notes):
     else:
         say("no stems found, so this is markers, click and cues only.")
 
-    if song.click == "make":
-        path = folder / "Click.wav"
+    def made_click(name):
+        path = folder / name
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
         write_click(path, song, clicks)
-        live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", audio_info(path),
-                      rel(path), begin, 0.0, end - begin, clicks, leader=True)
-        leader = "Click"
+        return audio_info(path), rel(path), begin, 0.0, end - begin, clicks
+
+    if song.click == "make":
+        leader = made_click("Click.wav")
+        live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader,
+                      leader=live.tempo is None)
     elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
         say("'click: pack' is set but I found no click among the stems.")
 
@@ -885,8 +902,11 @@ def add_song(live, song, begin, project, cues_dir, notes):
             beats = min(audio.seconds * bpm / 60, after - when)
             live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel(audio.path), when, 0.0, beats,
                           [(0.0, 0.0), (32 * 60 / bpm, 32.0)])
+    if live.tempo is not None:   # a copy of the click leads, whatever click you hear
+        leader = leader or made_click("Tempo.wav")
+        live.add_clip(live.tempo, f"{song.title} - Tempo", *leader, leader=True)
     if leader:
-        tempos = tempos[:1]      # the click clip leads every change after this
+        tempos = tempos[:1]      # the leading clip makes every change after this
     elif len(tempos) > 1:
         say("no click clip can lead the tempo here, so its changes are automation on the Main track.")
     return limit, locators, tempos, sigs
@@ -903,6 +923,9 @@ def build(songs, name, template, cues_dir, out_dir):
     if live.sections is not None and live.midi_pattern is None:
         notes.append("your Sections track is empty, because the template has no MIDI clip for me to copy. "
                      "Add one to any MIDI track and re-save it.")
+    if live.tempo is not None and live.tempo_is_heard():
+        notes.append("your Tempo track holds a copy of the click, so set its output to Sends Only "
+                     "or you'll hear the click twice.")
     # Build aside and move into place, so a failed build leaves nothing behind.
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-") as tmp:
         project = Path(tmp) / f"{label} Project"
