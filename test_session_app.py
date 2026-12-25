@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -141,6 +142,39 @@ class Server(unittest.TestCase):
         was = path.read_text()
         self.assertEqual(self.ask("/api/save_map", {**now, "folder": folder, "bpm": "x"})[0], 400)
         self.assertEqual(path.read_text(), was)
+
+    def test_opening_a_folder_with_a_song_txt(self):
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "A").mkdir(exist_ok=True)
+            (Path(other) / "A" / "Bass.wav").write_bytes(next((self.dir / "Songs").rglob("*.wav")).read_bytes())
+            (Path(other) / "A" / "song.txt").write_text("title: A\nbpm: 70\nSections:\nVerse 4\n")
+            with mock.patch.object(app, "pick_folder", return_value=other):
+                code, got = self.ask("/api/choose", {"master": True})
+            self.assertEqual((code, json.loads(got)["found"]), (200, True))
+
+    def test_stems_that_are_only_in_dropbox(self):
+        stem = next((self.dir / "Songs").rglob("*.wav"))
+        gone, let = {stem}, threading.Event()
+
+        def bring(path, *rest, **more):
+            if Path(path) in gone:
+                let.wait(5)
+                gone.discard(Path(path))
+            return open(path, *rest, **more)
+        with mock.patch.object(app, "away", lambda p, now=None: Path(p) in gone), mock.patch.object(app, "open", bring, create=True):
+            files = json.loads(self.ask("/api/library")[1])["roots"][0]["files"]
+            self.assertEqual([f[0] for f in files if f[4]], [stem.relative_to(self.dir / "Songs").as_posix()])
+            self.assertEqual(self.ask("/api/peaks", {"path": str(stem), "info": {}})[0], 400)       # not downloaded for a drawing
+            ask = {"paths": [str(stem)], "start": True}
+            self.assertEqual(json.loads(self.ask("/api/fetch", ask)[1]), {"left": [str(stem)], "missed": []})
+            let.set()
+            for _ in range(100):
+                got = json.loads(self.ask("/api/fetch", {**ask, "start": False})[1])
+                if not got["left"]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(got, {"left": [], "missed": []})
+        self.assertEqual(self.ask("/api/fetch", {"paths": ["/etc/hosts"]})[0], 400)
 
     def test_setlists_are_not_overwritten_by_accident(self):
         save = lambda **x: self.ask("/api/save_set", {"name": "Sunday", "text": "One\n", **x})[0]

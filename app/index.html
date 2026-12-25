@@ -253,7 +253,7 @@ const api = async (what, body) => {
 };
 // A file in a song folder, read through the app a piece at a time.
 class DiskFile {
-  constructor(root, rel, size, about) { this.about = about; this.root = root; this.path = root + '/' + rel; this.size = size; this.name = rel.split('/').pop(); this.webkitRelativePath = root.split('/').pop() + '/' + rel; }
+  constructor(root, rel, size, about, time, away) { this.about = about; this.away = !!away; this.tag = time ? size + '|' + time : ''; this.root = root; this.path = root + '/' + rel; this.size = size; this.name = rel.split('/').pop(); this.webkitRelativePath = root.split('/').pop() + '/' + rel; }
   async read(range) {
     const r = await fetch('/api/file?path=' + encodeURIComponent(this.path), { headers: { 'X-App': APP, ...(range ? { Range: range } : {}) } });
     if (!r.ok) throw Error('I couldn’t read ' + this.name + '.');
@@ -462,7 +462,7 @@ const loadSong = async (song, busy) => {
   const sound = audio.map((file, i) => { const n = names[i], role = isClick(n) ? 'click' : isGuide(n) ? 'guide' : 'stem'; return { id: file.name, name: role === 'click' ? 'Click Track' : role === 'guide' ? 'Guide' : n, group: role === 'stem' ? groupOf(n) : '', role, file }; });
   for (const row of rows) if (row[2]) { const mine = sound.filter((x) => x.group === row[0]); row[2] = row[2].map((k, i) => [k[0], k[1], mine[i].id]); }
   const out = [...new Set(sound.filter((x) => x.role === 'stem' && (got.out || []).some((n) => [x.name.toLowerCase(), x.id.toLowerCase(), x.id.toLowerCase().replace(/\.[^.]+$/, '')].includes(n))).map((x) => x.id))];
-  let rate = 48000; for (const x of sound) { try { const info = await pcmInfo(x.file); if (info) { rate = info.rate; break; } } catch (e) { /* it says so when you press Play */ } }
+  let rate = 48000; for (const x of sound) { if (x.file.away) continue; try { const info = await pcmInfo(x.file); if (info) { rate = info.rate; break; } } catch (e) { /* it says so when you press Play */ } }
   // Bars are counted in the opening time signature.
   return { ...song, views, source: got.view || 'arrangement', title: got.title || song.title, bpm, key: got.key || song.key, playIn: got.playIn || '', sig: got.sig, from, problem, hasText: !!text, textKey: !!got.key, shift: got.shift || 0, out, tracks: rows, sound, rate, scale, lead, hasClick, after: got.after, loop: got.loop === undefined ? 4 : got.loop, clickMode: got.click,
     sections: [['Count-off', count], ...got.sections.map(([n, b]) => [n, b / one])],
@@ -659,11 +659,14 @@ class Player {
   forget() { this.stop(); this.whole.clear(); this.used = 0; }
   position() { const r = this.run; return r && r.origin !== undefined ? Math.max(r.from, this.ctx.currentTime - r.origin) : r ? r.from : 0; }
   // Has to run inside the click, or the browser keeps it silent.
+  wake(rate) {
+    if (!this.ctx || this.ctx.sampleRate !== rate) { if (this.ctx) { this.ctx.close(); this.whole.clear(); this.used = 0; } this.ctx = new AudioContext({ sampleRate: rate }); }
+    this.ctx.resume();
+  }
   async play(plan, from, volume, heard) {
-    this.stop();
-    if (!this.ctx || this.ctx.sampleRate !== plan.rate) { if (this.ctx) { this.ctx.close(); this.whole.clear(); this.used = 0; } this.ctx = new AudioContext({ sampleRate: plan.rate }); }
+    this.stop(); this.wake(plan.rate);
     const ctx = this.ctx, run = this.run = { from, end: plan.end, nodes: new Set(), master: ctx.createGain(), bad: [] };
-    ctx.resume(); run.master.gain.value = volume; run.master.connect(ctx.destination);
+    run.master.gain.value = volume; run.master.connect(ctx.destination);
     run.tracks = plan.tracks.map((t) => { const gain = ctx.createGain(); gain.gain.value = heard(t) ? 1 : 0; gain.connect(run.master); return { ...t, gain, n: 0, until: from }; });
     const firsts = await Promise.all(run.tracks.map((t) => this.next(run, t)));
     if (this.run !== run) return;
@@ -827,7 +830,7 @@ class Component extends DCLogic {
     this.kept = new Map(); this.at = 0; this.setAt = 0;
     this.player = new Player((what, bad) => this.told(what, bad));
     this.base = new Map(); this.peaks = new Map(); this.saved = { name: '', text: '' }; this.lib = { setlists: [], roots: [], template: { checks: [], groups: [] }, settings: { own: true, songs: { path: '', usual: true }, sets: { path: '', usual: true } } };
-    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], map: null, preparing: false, prepared: '', mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', setPick: null, setTrack: null, setOpen: {}, setPast: [], link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
+    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', coming: 0, bad: [], map: null, preparing: false, prepared: '', mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', setPick: null, setTrack: null, setOpen: {}, setPast: [], link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
       now: 0, list: [item(SAMPLE, 'crossover'), item(example('Goodness of God', 63, 'Ab', ['Drums', 'Bass', 'AG 1', 'EG 1', 'Keys', 'Vocals']), 'continue', 'Chorus'), item(example('Gratitude', 78, 'B', ['Bass', 'AG 1', 'Piano', 'Pad', 'Choir']), 'stop')] };
     if (APP) { this.state.link = null; this.state.list = [item(SAMPLE, 'stop')]; this.state.folder = 'Reading your Songs folder'; }
   }
@@ -863,7 +866,7 @@ class Component extends DCLogic {
     try {
       const lib = this.lib = await api('library'), songs = [], seen = new Set();
       for (const root of lib.roots) {
-        const files = root.files.map(([rel, size, about]) => new DiskFile(root.path, rel, size, about));
+        const files = root.files.map(([rel, ...x]) => new DiskFile(root.path, rel, ...x));
         if (!files.length) continue;
         for (const x of findSongs(files, root.master).songs) {
           const texts = x.files.filter((f) => f.name.toLowerCase() === 'song.txt').map((f) => f.path.slice(0, f.path.lastIndexOf('/'))), dir = root.path + x.place;
@@ -872,7 +875,9 @@ class Component extends DCLogic {
           if (!seen.has(x.id)) { seen.add(x.id); songs.push(x); }
         }
       }
-      this.kept.clear(); this.base.clear(); this.peaks.clear(); this.waves = new Map();
+      this.kept.clear(); this.base.clear(); this.jobs = []; this.waves = new Map();
+      const same = new Set(songs.flatMap((x) => x.files).filter((f) => f.tag).map((f) => f.path + f.tag));   // waveforms of files that didn't change stay
+      for (const [path, x] of this.peaks) if (!x || !same.has(path + x.tag)) this.peaks.delete(path);
       const was = this.state.list.filter((x) => !x.song.sample), here = pick || this.state.song.id;
       if (!songs.length) { this.setState({ songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), list: [item(SAMPLE, 'stop')], folder: 'No songs yet. Put song folders in Songs, then press Refresh.' }); return; }
       this.setState({ songs, find: '', folder: songs.length + (songs.length === 1 ? ' song' : ' songs') });
@@ -1140,12 +1145,25 @@ class Component extends DCLogic {
   // Reads how loud each stem is, for the waveforms.
   async draw(song) {
     if (!APP || !song.sound) return;
-    await Promise.all(song.sound.map(async ({ file }) => {
-      if (this.peaks.has(file.path)) return;
-      this.peaks.set(file.path, null);
-      try { const info = await pcmInfo(file); if (info) { const r = await api('peaks', { path: file.path, info }); this.peaks.set(file.path, { peaks: r.peaks, long: info.frames / info.rate }); } } catch (e) { /* it plays, or says why not, when you press Play */ }
-    }));
-    this.setState({ drawn: this.state.drawn + 1 });
+    const files = song.sound.map((x) => x.file).filter((f) => !f.away && !this.peaks.has(f.path));
+    if (!files.length) return;
+    files.forEach((f) => this.peaks.set(f.path, null));
+    this.jobs = this.jobs || [];
+    this.jobs[song.id === this.state.song.id ? 'unshift' : 'push']({ files, left: files.length });
+    while ((this.drawing || 0) < 2) { this.drawing = (this.drawing || 0) + 1; this.drawNext().finally(() => { this.drawing--; }); }
+  }
+  // Two at a time, and never while a song is starting, so the browser has room for everything you click.
+  async drawNext() {
+    for (;;) {
+      while (this.state.playing === 'loading' || this.state.loading) await new Promise((r) => setTimeout(r, 250));
+      const job = (this.jobs || []).find((j) => j.files.length); if (!job) return;
+      const all = this.jobs, file = job.files.shift();
+      try {
+        const info = await pcmInfo(file), r = info && await api('peaks', { path: file.path, info });
+        if (r && all === this.jobs) this.peaks.set(file.path, { peaks: r.peaks, long: info.frames / info.rate, tag: file.tag });
+      } catch (e) { /* it plays, or says why not, when you press Play */ }
+      if (--job.left === 0 && all === this.jobs) { this.jobs = all.filter((j) => j !== job); this.setState((st) => ({ drawn: st.drawn + 1 })); }
+    }
   }
   waveOf(key, make) { this.waves = this.waves || new Map(); const k = this.state.drawn + '|' + key; if (!this.waves.has(k)) { if (this.waves.size > 3000) this.waves.clear(); this.waves.set(k, make()); } return this.waves.get(k); }
   loud(song, want) { return (song.sound || []).filter(want).map((x) => this.peaks.get(x.file.path)).filter(Boolean); }
@@ -1219,15 +1237,36 @@ class Component extends DCLogic {
   }
   get head() { return this.state.view === 'set' ? this.setAt : this.at; }
   set head(beat) { if (this.state.view === 'set') this.setAt = beat; else this.at = beat; }
-  play(beat) {
+  play(beat, ready) {
     const st = this.state; if (st.loading && st.view !== 'set') return;
+    this.waiting = null;
     const line = this.line(), from = line.find(beat >= line.all - 0.01 ? 0 : Math.max(0, beat));
     this.run = from.run; this.head = line.beat(from.run, from.sec);
     if (!window.AudioContext) { this.setState({ bad: [['this browser', 'none']] }); return; }
-    this.setState({ playing: 'loading', bad: [] });
-    this.player.play(line.plan(from.run), from.sec, st.volume, (t) => this.heard(t)).catch(() => { this.player.stop(); this.setState({ playing: '', bad: [['this song', 'unreadable']] }); });
+    const plan = line.plan(from.run), cloud = [...new Set(plan.tracks.map((t) => t.file).filter((f) => f && f.away))];
+    this.setState({ playing: 'loading', bad: [], coming: 0 });
+    if (cloud.length && !ready) { this.player.stop(); this.player.wake(plan.rate); this.bring(cloud, beat); return; }
+    this.player.play(plan, from.sec, st.volume, (t) => this.heard(t)).catch(() => { this.player.stop(); this.setState({ playing: '', bad: [['this song', 'unreadable']] }); });
+  }
+  // Waits for stems that are only in Dropbox, then plays.
+  async bring(files, beat) {
+    const turn = this.waiting = {}, inSet = this.state.view === 'set'; let first = true;
+    try {
+      for (;;) {
+        const got = await api('fetch', { paths: files.map((f) => f.path), start: first }); first = false;
+        if (this.waiting !== turn) return;
+        for (const f of files) f.away = got.left.includes(f.path) || got.missed.includes(f.path);
+        if (!got.left.length) break;
+        this.setState({ coming: got.left.length });
+        await new Promise((r) => setTimeout(r, 1000)); if (this.waiting !== turn) return;
+      }
+      this.waiting = null; this.setState({ coming: 0 });
+      this.play(beat, true);
+      (inSet ? this.state.list.map((x) => x.song) : [this.state.song]).forEach((x) => this.draw(x));
+    } catch (e) { if (this.waiting === turn) { this.waiting = null; this.setState({ playing: '', coming: 0, failed: e.message }); } }
   }
   halt(beat) {
+    if (this.waiting) { this.waiting = null; this.setState({ playing: '', coming: 0 }); }
     if (this.player.run) { this.head = this.line().beat(this.run, this.player.position()); this.player.stop(); this.setState({ playing: '' }); }
     if (beat !== undefined) this.at = beat;
   }
@@ -1545,7 +1584,7 @@ class Component extends DCLogic {
     const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
     const mute = set.songs.filter((g) => !(g.song.sound || []).length).map((g) => g.song.title), from = set.songs[now], to = set.songs[now + 1], differ = to && from.overlap > 0 && Math.abs(to.tempo[0][1] - from.tempo[from.tempo.length - 1][1]) > 0.005;
     const setSays = mute.length ? 'You only hear a click for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it has no stems.' : ', because they have no stems.') : differ ? from.song.title + ' keeps its own tempo under the count-in here. Live matches it to ' + tidy(to.tempo[0][1]) + ' BPM.' : 'Plays in the original keys, up to the next Stop.';
-    const playNote = st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.'
+    const playNote = st.coming ? 'Getting ' + st.coming + (st.coming === 1 ? ' stem' : ' stems') + ' from Dropbox. It plays as soon as they’re here.' : st.loading && !setView ? 'Opening the song' : st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.'
       : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click. Open a song folder to hear its stems.' : APP && !(song.sound || []).length ? 'This song has no stems, so you hear the click.' : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : shift || (song.scale || 1) !== 1 ? 'Plays at the ' + [shift && 'original key', (song.scale || 1) !== 1 && 'recorded tempo'].filter(Boolean).join(' and ') + ', not the one you picked.' : 'Plays your stems with these cuts and fades.';
     const n = st.list.length, look = st.find.trim().toLowerCase(), shown = st.songs.filter((x) => x.title.toLowerCase().includes(look));
     return {

@@ -244,6 +244,13 @@ def write(path, text):
     os.replace(spare, path)
 
 
+def away(path, now=None):
+    """Whether macOS only has the file's name here, and Dropbox would have to download it first."""
+    with contextlib.suppress(OSError):
+        return bool(getattr(now or os.stat(path), "st_flags", 0) & 0x40000000)
+    return False
+
+
 def peaks(path, x, count=800):
     """How loud the file is at `count` even steps, 0 to 1. `x` is where its samples are."""
     start, frame, bits, frames = (int(x[k]) for k in ("start", "frame", "bits", "frames"))
@@ -313,7 +320,11 @@ class Desk:
         self.busy = 0
         self.built = set()                           # the sets this window may open
         self.reading, self.joining = threading.Lock(), threading.Lock()
+        self.gate = threading.Semaphore(4)
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
+        self.report = (None, None)                   # the same for the template
+        self.coming, self.missed = {}, set()         # stems on their way from Dropbox, and ones that didn't come
+        self.fetching = threading.Lock()
         self.url, self.menu = "", None               # this app's address, and its menu bar icon
         self.unsaved, self.latest = False, None      # what the window says, and the set built last
         try:
@@ -393,10 +404,11 @@ class Desk:
                 if name.startswith(".") or path.suffix.lower() not in sb.AUDIO | {".txt", ".als"}:
                     continue
                 with contextlib.suppress(OSError):
-                    files.append([path.relative_to(root).as_posix(), path.stat().st_size])
+                    now, about = path.stat(), None
                     if name.lower() == "song.txt":   # for songs without audio, whose names say nothing
-                        about = settings_in(path.read_text(encoding="utf-8-sig", errors="replace"))
-                        files[-1].append([about.get("key", ""), about.get("bpm", "")])
+                        found = settings_in(path.read_text(encoding="utf-8-sig", errors="replace"))
+                        about = [found.get("key", ""), found.get("bpm", "")]
+                    files.append([path.relative_to(root).as_posix(), now.st_size, about, now.st_mtime, away(path, now)])
         return {"path": str(root), "master": master, "files": files}
 
     def library(self, _):
@@ -408,7 +420,18 @@ class Desk:
             with contextlib.suppress(OSError, UnicodeDecodeError):
                 sets.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
         return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
-                "template": template_report(self.base / "template.als")}
+                "template": self.template()}
+
+    def template(self):
+        """The report on the template, read again only when the file has changed."""
+        path = self.base / "template.als"
+        try:
+            now = (path.stat().st_mtime_ns, path.stat().st_size)
+        except OSError:
+            return template_report(path)
+        if self.report[0] != now:
+            self.report = (now, template_report(path))
+        return self.report[1]
 
     def remember(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -420,7 +443,7 @@ class Desk:
         if not picked:
             return {}
         path = Path(os.path.abspath(picked))
-        found = any(Path(n).suffix.lower() in sb.AUDIO for n, _ in self.listing(path, master)["files"])
+        found = any(Path(n).suffix.lower() in sb.AUDIO for n, *_ in self.listing(path, master)["files"])
         if found and path != self.songs and self.songs not in path.parents:
             self.added = [x for x in self.added if x["path"] != str(path)] + [{"path": str(path), "master": master}]
             self.remember()
@@ -509,13 +532,49 @@ class Desk:
                 got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")))
             finally:
                 self.busy -= 1
-        return {**got, "template": template_report(self.base / "template.als")}
+        return {**got, "template": self.template()}
 
     def peaks(self, ask):
         path = self.readable(ask["path"])
         if path.suffix.lower() not in sb.AUDIO:
             raise Refused("That isn't an audio file.")
-        return {"peaks": peaks(path, ask["info"])}
+        if away(path):
+            raise Refused("That stem is still in Dropbox.")
+        now = path.stat()                            # kept, so a song's stems are only read for this once
+        name = hashlib.sha256(repr((str(path), now.st_size, now.st_mtime_ns, sorted(ask["info"].items()))).encode()).hexdigest()
+        kept = HOME / "Waveforms" / f"{name[:32]}.json"
+        with contextlib.suppress(OSError, ValueError):
+            return {"peaks": json.loads(kept.read_text())}
+        got = peaks(path, ask["info"])
+        with contextlib.suppress(OSError):
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            write(kept, json.dumps(got))
+        return {"peaks": got}
+
+    def fetch(self, ask):
+        """Have Dropbox download these stems. Returns at once with the ones that aren't here yet."""
+        paths = [self.readable(p) for p in ask["paths"]]
+        with self.fetching:
+            if ask.get("start"):
+                self.missed -= set(paths)
+            for path in paths:
+                if away(path) and path not in self.coming and path not in self.missed:
+                    self.coming[path] = threading.Thread(target=self.bring, args=(path,), daemon=True)
+                    self.coming[path].start()
+            return {"left": [str(p) for p in paths if p in self.coming], "missed": [str(p) for p in paths if p in self.missed]}
+
+    def bring(self, path):
+        with self.gate:                              # a few at a time
+            try:
+                with open(path, "rb") as f:          # reading any of it brings all of it
+                    f.read(1)
+                came = not away(path)
+            except OSError:
+                came = False
+        with self.fetching:
+            self.coming.pop(path, None)
+            if not came:
+                self.missed.add(path)
 
     def free_name(self, name, was=None):
         name = plain(name, "name", 80)
@@ -791,6 +850,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.suffix.lower() not in READABLE:
                 raise Refused("I don't read that kind of file.")
             size = path.stat().st_size
+            if size > 5000000 and away(path):        # reading it now would hold up the window
+                raise Refused("That file is still in Dropbox.")
             m = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range") or "")
             first, last = (int(m[1]), min(int(m[2]), size - 1)) if m else (0, size - 1)
             with open(path, "rb") as f:
@@ -816,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
