@@ -111,6 +111,37 @@ class Server(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(set(json.loads(body)["peaks"]), {0.244})
 
+    def test_a_song_without_audio(self):
+        new = {"title": "Way: Maker", "bpm": "68", "key": "E", "time": "6/8", "count": "2", "rows": [["Intro", 4, ""], ["Verse 1", 8, ""]]}
+        code, got = self.ask("/api/save_map", new)
+        folder = Path(json.loads(got)["folder"])
+        self.assertEqual((code, folder), (200, self.dir / "Songs/Way Maker"))
+        song = app.sb.read_song(folder)
+        self.assertEqual((song.title, song.bpm, song.key, song.count_in, [(s.name, s.bars, s.sig) for s in song.sections]),
+                         ("Way: Maker", 68, "E", 2, [("Intro", 4, (6, 8)), ("Verse 1", 8, (6, 8))]))
+        self.assertEqual(self.ask("/api/save_map", {**new, "title": "way maker"})[0], 400)      # never over another song
+        files = json.loads(self.ask("/api/library")[1])["roots"][0]["files"]
+        self.assertIn(["E", "68"], [f[2] for f in files if len(f) > 2])
+        for bad in ({"rows": []}, {"rows": [["A\nbpm", 4, ""]]}, {"rows": [["Intro", 0, ""]]}, {"bpm": "fast"}, {"title": ""}, {"key": "H"}):
+            self.assertEqual(self.ask("/api/save_map", {**new, "title": "Other", **bad})[0], 400, bad)
+        self.assertFalse((self.dir / "Songs/Other").exists())
+
+    def test_editing_a_map_keeps_the_rest(self):
+        path = self.dir / "Songs/One/song.txt"
+        path.write_text("title: One\nbpm: 70\nkey: D\nplay in: E\nafter: continue\n\nSections:\nIntro 4\nVerse 8 6/8 @72\n\nArrangement:\nVerse\nIntro\n")
+        folder = str(path.parent)
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        self.assertEqual(now["rows"], [["Intro", 4, ""], ["Verse", 8, "6/8 @72"]])
+        now["rows"][0][1] = 2
+        self.assertEqual(json.loads(self.ask("/api/save_map", {**now, "folder": folder})[1])["gone"], [])
+        song = app.sb.read_song(path.parent)
+        self.assertEqual((song.sections[0].bars, song.sections[1].sig, song.after, song.transpose, len(song.order)), (2, (6, 8), "continue", 2, 2))
+        now["rows"][1][0] = "Bridge"                 # the arrangement asks for a verse
+        self.assertEqual(json.loads(self.ask("/api/save_map", {**now, "folder": folder})[1])["gone"], ["arrangement"])
+        was = path.read_text()
+        self.assertEqual(self.ask("/api/save_map", {**now, "folder": folder, "bpm": "x"})[0], 400)
+        self.assertEqual(path.read_text(), was)
+
     def test_setlists_are_not_overwritten_by_accident(self):
         save = lambda **x: self.ask("/api/save_set", {"name": "Sunday", "text": "One\n", **x})[0]
         self.assertEqual(save(), 200)

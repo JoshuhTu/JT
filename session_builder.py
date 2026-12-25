@@ -80,6 +80,25 @@ class Song:
         return self.loop if self.after != "crossover" and self.click != "none" else 0
 
 
+FLOWS = "#flow"           # marks a click in the template that loops at one tempo
+
+
+def is_bpm_flow(name):
+    return re.search(rf"{FLOWS}\b", name, re.I) is not None and not name.lstrip().startswith(">")
+
+
+def flow_spans(marks):
+    """[(start, end)] of the template's looping clicks among these [(beat, name)], in order."""
+    spans, begin = [], None
+    for t, name, *_ in marks:
+        if is_bpm_flow(name):
+            begin = t
+        elif begin is not None and re.match(r"\s*(STOP|SONG END)\b", name, re.I):
+            spans.append((begin, t))
+            begin = None
+    return spans
+
+
 def bar_beats(sig):
     return sig[0] * 4 / sig[1]
 
@@ -655,13 +674,19 @@ class LiveSet:
         self.next_id = self.first_free_id()
         # A silent track for the clip that leads the tempo, if the template has one.
         self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
+        self.flows = None                            # looping clicks, which go after the last song
+        if any(is_bpm_flow(el.get("Value", "")) for el in self.live.iterfind("Locators/Locators/Locator/Name")):
+            import session_template
+            self.flows = session_template.lift(self)
+            for track, el, _ in self.flows["clips"] if self.flows else []:
+                self.events(track).remove(el)
         if self.tempo is not None:
             box = self.events(self.tempo)
             for old in list(box):
                 box.remove(old)
             for send in self.tempo.iter("Send"):      # nobody should hear this click
                 val(send, "Manual", SEND_OFF)
-        self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo]
+        self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo and not self.is_tool(t)]
         # AbleSet's Sections track, if the template has one, and any MIDI clip to copy.
         self.sections = self.find_sections()
         midi = next(self.tracks.iter("MidiClip"), None)
@@ -690,6 +715,24 @@ class LiveSet:
                        + [int(t.get("Id")) for t in self.tracks]
                        + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
 
+    def is_tool(self, track):
+        """The live cues and the looping clicks aren't for songs."""
+        group = track.find("TrackGroupId")
+        names = [self.name(track)] + [self.name(g) for g in self.tracks.findall("GroupTrack")
+                                      if group is not None and g.get("Id") == group.get("Value")]
+        return names[0].strip().upper() == "LIVE CUES" or any(re.fullmatch(r"\s*\d+/\d+ FLOWS\s*", n, re.I) for n in names)
+
+    def add_flows(self, begin):
+        """Put the template's looping clicks from this beat on. Returns (locators, tempos, sigs)."""
+        for track, el, at in self.flows["clips"]:
+            length = float(el.find("CurrentEnd").get("Value")) - float(el.find("CurrentStart").get("Value"))
+            el.set("Time", f"{begin + at:.10g}")
+            el.set("Id", str(len(self.events(track))))
+            val(el, "CurrentStart", begin + at)
+            val(el, "CurrentEnd", begin + at + length)
+            self.events(track).append(el)
+        return [[(begin + at, x) for at, x in self.flows[kind]] for kind in ("locators", "tempos", "sigs")]
+
     def find_sections(self):
         return next((t for t in self.tracks.findall("MidiTrack")
                      if re.fullmatch(r"\s*sections\s*", self.name(t), re.I) or "+SECTIONS" in self.name(t)), None)
@@ -700,7 +743,7 @@ class LiveSet:
         self.pattern = copy.deepcopy(source.pattern)
         self.next_id = self.first_free_id()
         self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
-        self.originals = [t for t in audio if t is not self.tempo]
+        self.originals = [t for t in audio if t is not self.tempo and not self.is_tool(t)]
         self.sections = self.find_sections()
         self.added = []
         self.last = [t for t in self.tracks if t.tag != "ReturnTrack"][-1]
@@ -1244,7 +1287,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
                 f"{'longer' if extra > 0 else 'shorter'} than your sections. "
                 "Check the bpm, bar counts and stem lead-in.")
     else:
-        say("no stems found, so this is markers, click and cues only.")
+        say("it has no stems, so you get its markers, click and cues.")
 
     def made_click(name):
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
@@ -1321,6 +1364,8 @@ def sig_number(sig):
 def build(songs, name, template, cues_dir, out_dir, log=None):
     """(the new set, notes). `log`, a dict, is filled with what went where."""
     live = LiveSet(template)
+    if live.flows and songs[-1].after == "continue":    # there's no next song, only the looping clicks
+        songs = songs[:-1] + [replace(songs[-1], after="stop")]
     safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
     label, n = safe, 2
     while (out_dir / f"{label} Project").exists():   # never overwrite a set you may have edited
@@ -1349,10 +1394,16 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
             locators += a
             tempos += b
             sigs += c
+        sigs = [(t, sig_number(s)) for t, s in sigs]
+        if live.flows:
+            a, b, c = live.add_flows(math.ceil(max(at, locators[-1][0] + 4) / 4) * 4.0)
+            locators += a
+            tempos += b
+            sigs += c
         live.set_locators(locators)
         dedupe = lambda pts: [p for i, p in enumerate(pts) if i == 0 or p[1] != pts[i - 1][1]]
         live.set_automation("Tempo", "FloatEvent", dedupe(tempos))
-        live.set_automation("TimeSignature", "EnumEvent", [(t, sig_number(s)) for t, s in dedupe(sigs)])
+        live.set_automation("TimeSignature", "EnumEvent", dedupe(sigs))
         if log is not None:
             log.update(folders=shelf.folders, sources=shelf.sources)
         final = out_dir / project.name

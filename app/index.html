@@ -29,7 +29,7 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <nav aria-label="Views" style="display: flex">
 <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.go }}" aria-pressed="{{ t.on }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; margin-right: -1px; font-size: 13px; background: {{ t.bg }}">{{ t.label }}</button></sc-for>
 </nav>
-<sc-if value="{{ isSong }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
+<sc-if value="{{ songOpen }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px">
 <div style="display: flex; align-items: center; gap: 6px">Tempo<span style="min-width: 38px; box-sizing: border-box; height: 28px; padding: 0 8px; display: flex; align-items: center; justify-content: center; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-weight: 600">{{ bpmText }}</span></div>
 <div style="display: flex; align-items: center; gap: 6px">Time<span style="min-width: 38px; box-sizing: border-box; height: 28px; padding: 0 8px; display: flex; align-items: center; justify-content: center; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-weight: 600">{{ sigText }}</span></div>
 <label style="display: flex; align-items: center; gap: 6px">Play in<select id="key" value="{{ key }}" onChange="{{ setKey }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ keys }}" as="k" hint-placeholder-count="5"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
@@ -45,13 +45,34 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; gap: 4px">
 <aside style="background: #d4d4d4; border-radius: 3px; flex: 1 1 180px; box-sizing: border-box; padding: 8px 0; display: flex; flex-direction: column">
 <h2 style="margin: 0; padding: 0 10px 6px; font-size: 13px; font-weight: 700">Songs</h2>
-<div style="padding: 0 10px 8px; display: flex; flex-direction: column; gap: 4px"><button onClick="{{ openSong }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open song folder…</button><button onClick="{{ openMaster }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open master folder…</button><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><button onClick="{{ refresh }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Refresh</button></sc-if><sc-if value="{{ extraFolders }}" hint-placeholder-val="{{ false }}"><button onClick="{{ forget }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Close added folders</button></sc-if></div>
+<div style="padding: 0 10px 8px; display: flex; flex-direction: column; gap: 4px"><button onClick="{{ newMap }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px; font-weight: 600">New song</button><button onClick="{{ openSong }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open song folder…</button><button onClick="{{ openMaster }}" style="min-height: 30px; padding: 0 10px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Open master folder…</button><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><button onClick="{{ refresh }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Refresh</button></sc-if><sc-if value="{{ extraFolders }}" hint-placeholder-val="{{ false }}"><button onClick="{{ forget }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Close added folders</button></sc-if></div>
 <div role="status" style="padding: 0 10px; color: #2e2e2e; overflow-wrap: anywhere">{{ folderNote }}</div>
 <sc-if value="{{ manySongs }}" hint-placeholder-val="{{ false }}"><div style="padding: 6px 10px 0"><input id="find" type="search" aria-label="Find a song" placeholder="Find a song" value="{{ find }}" onChange="{{ setFind }}" style="width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></div></sc-if>
 <div class="songs" style="margin-top: 8px"><sc-for list="{{ songList }}" as="g" hint-placeholder-count="1"><button onClick="{{ g.go }}" aria-pressed="{{ g.on }}" style="display: block; width: 100%; padding: 5px 10px; border: 0; background: {{ g.bg }}; text-align: left; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere"><span style="display: block; font-weight: 600">{{ g.title }}</span><span style="display: block; color: #2e2e2e">{{ g.info }}</span></button></sc-for><sc-if value="{{ noMatch }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 5px 10px">No song matches that.</p></sc-if></div>
 </aside>
 
-<main style="flex: 999 1 560px; min-width: 0; min-height: 0; max-height: 100%; display: flex; flex-direction: column; gap: 4px">
+<sc-if value="{{ mapOpen }}" hint-placeholder-val="{{ false }}"><main aria-label="Song map" class="scroll" style="flex: 999 1 560px; min-width: 0; min-height: 0; max-height: 100%; background: #d4d4d4; border-radius: 3px">
+<div style="padding: 8px 10px; background: #c4c4c4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><h2 style="margin: 0; font-size: 15px">{{ map.head }}</h2><span role="status" style="flex: 1 1 200px">{{ map.total }}</span><div style="display: flex; gap: 6px"><button onClick="{{ map.cancel }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Cancel</button><button onClick="{{ map.save }}" disabled="{{ map.wait }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e4a14; border-radius: 2px; background: #ffad56; font-size: 13px; font-weight: 700">{{ map.saveLabel }}</button></div></div>
+<sc-if value="{{ map.failed }}" hint-placeholder-val="{{ false }}"><p role="alert" style="margin: 0; padding: 8px 10px; background: #ffffff; color: #8a2b00; font-weight: 600">{{ map.failed }}</p></sc-if>
+<div style="padding: 10px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px">
+<label style="flex: 1 1 220px">Song<input id="maptitle" autocomplete="off" value="{{ map.title }}" onChange="{{ map.setTitle }}" style="display: block; width: 100%; margin-top: 3px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></label>
+<label style="flex: 0 0 84px">BPM<input id="mapbpm" type="number" inputmode="decimal" min="20" max="999" step="any" value="{{ map.bpm }}" onChange="{{ map.setBpm }}" style="display: block; width: 100%; margin-top: 3px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></label>
+<label style="flex: 0 0 84px">Key<select id="mapkey" value="{{ map.key }}" onChange="{{ map.setKey }}" style="display: block; width: 100%; margin-top: 3px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"><sc-for list="{{ map.keys }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
+<label style="flex: 0 0 84px">Time<select id="maptime" value="{{ map.time }}" onChange="{{ map.setTime }}" style="display: block; width: 100%; margin-top: 3px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"><sc-for list="{{ map.times }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.v }}</option></sc-for></select></label>
+<label style="flex: 0 0 100px">Count-off bars<input id="mapcount" type="number" min="0" max="16" value="{{ map.count }}" onChange="{{ map.setCount }}" style="display: block; width: 100%; margin-top: 3px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></label>
+</div>
+<div style="padding: 0 10px 10px"><div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px"><label for="mappaste" style="font-weight: 600">Paste or type the map</label><a href="{{ map.find }}" target="_blank" rel="noopener noreferrer" style="padding: 4px 0">Find it on MultiTracks.com</a></div>
+<textarea id="mappaste" rows="3" value="{{ map.paste }}" onChange="{{ map.setPaste }}" placeholder="I 4, V1 8, C 8, V2, C, B x2, C, O" style="display: block; width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; color: #111111; font: 13px/1.4 Inter, system-ui, sans-serif; resize: vertical"></textarea>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><button onClick="{{ map.usePaste }}" disabled="{{ map.noPaste }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ map.pasteLabel }}</button><span style="flex: 1 1 260px; color: #2e2e2e">{{ map.pasteNote }}</span></div></div>
+<sc-if value="{{ map.any }}" hint-placeholder-val="{{ false }}"><div aria-hidden="true" style="display: flex; height: 30px; margin: 0 10px 10px; overflow: hidden"><sc-for list="{{ map.rows }}" as="r" hint-placeholder-count="6"><div style="flex: {{ r.w }} 1 0; min-width: 0; box-sizing: border-box; padding: 6px 0 0 4px; border-left: 1px solid #d4d4d4; background: {{ r.bg }}; color: #ffffff; font-weight: 600; white-space: nowrap; overflow: hidden">{{ r.name }}</div></sc-for></div></sc-if>
+<div role="table" aria-label="Sections">
+<div role="row" style="display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; background: #c4c4c4; font-weight: 600"><span role="columnheader" style="flex: 0 0 52px">Bar</span><span role="columnheader" style="flex: 1 1 120px">Section</span><span role="columnheader" style="flex: 0 0 72px">Bars</span><span role="columnheader" style="flex: 0 1 192px; min-width: 0">Order</span></div>
+<sc-for list="{{ map.rows }}" as="r" hint-placeholder-count="6"><div role="row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 10px; border-bottom: 1px solid #a2a2a2"><span role="cell" style="flex: 0 0 52px; font-variant-numeric: tabular-nums">{{ r.from }}</span><span role="cell" style="flex: 1 1 120px; display: flex; align-items: center; gap: 6px"><input aria-label="{{ r.nameAria }}" list="mapnames" autocomplete="off" value="{{ r.name }}" onChange="{{ r.rename }}" style="flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px">{{ r.rest }}</span><span role="cell" style="flex: 0 0 72px"><input aria-label="{{ r.barsAria }}" type="number" min="1" max="999" value="{{ r.bars }}" onChange="{{ r.resize }}" style="width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; font-size: 13px"></span><span role="cell" style="flex: 0 0 192px; display: flex; gap: 4px"><button onClick="{{ r.up }}" disabled="{{ r.first }}" aria-label="{{ r.upAria }}" style="min-height: 28px; padding: 0 9px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">↑</button><button onClick="{{ r.down }}" disabled="{{ r.last }}" aria-label="{{ r.downAria }}" style="min-height: 28px; padding: 0 9px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">↓</button><button onClick="{{ r.copy }}" aria-label="{{ r.copyAria }}" style="min-height: 28px; padding: 0 9px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Copy</button><button onClick="{{ r.drop }}" aria-label="{{ r.dropAria }}" style="min-height: 28px; padding: 0 9px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove</button></span></div></sc-for>
+</div>
+<datalist id="mapnames"><sc-for list="{{ map.names }}" as="n" hint-placeholder-count="3"><option value="{{ n.v }}"></option></sc-for></datalist>
+<div role="group" aria-label="Add a section" style="padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px"><span style="font-weight: 600; margin-right: 4px">Add</span><sc-for list="{{ map.adds }}" as="n" hint-placeholder-count="6"><button onClick="{{ n.go }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ n.label }}</button></sc-for></div>
+</main></sc-if>
+<sc-if value="{{ songOpen }}" hint-placeholder-val="{{ true }}"><main style="flex: 999 1 560px; min-width: 0; min-height: 0; max-height: 100%; display: flex; flex-direction: column; gap: 4px">
 <section aria-label="Preview" style="flex: none; background: #d4d4d4; border-radius: 3px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px">
 <button onClick="{{ playStop }}" style="min-width: 84px; min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: {{ playBg }}; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 7px"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="{{ playIcon }}" fill="#111111"></path></svg>{{ playLabel }}</button>
 <button onClick="{{ playInto }}" disabled="{{ noInto }}" title="Starts two bars before the selected section" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ intoLabel }}</button>
@@ -110,11 +131,11 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <label style="display: flex; align-items: center; gap: 6px">Fade out<select id="fadeout" value="{{ fadeOut }}" onChange="{{ setFadeOut }}" style="height: 28px; padding: 0 6px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px"><sc-for list="{{ fadeOuts }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label>
 <div style="display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ earlier }}" disabled="{{ noEarlier }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move earlier</button><button onClick="{{ later }}" disabled="{{ noLater }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Move later</button><button onClick="{{ copy }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Duplicate</button><button onClick="{{ drop }}" disabled="{{ only }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Remove</button></div>
 </div></sc-if>
-<div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ undo }}" disabled="{{ noUndo }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Undo</button><button onClick="{{ original }}" disabled="{{ isOriginal }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Original order</button><button onClick="{{ toggleText }}" aria-expanded="{{ showText }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ textLabel }}</button></div>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px"><button onClick="{{ undo }}" disabled="{{ noUndo }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Undo</button><button onClick="{{ original }}" disabled="{{ isOriginal }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Original order</button><button onClick="{{ editMap }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">Edit map</button><button onClick="{{ toggleText }}" aria-expanded="{{ showText }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ textLabel }}</button></div>
 </div>
 <sc-if value="{{ showText }}" hint-placeholder-val="{{ false }}"><div style="flex: 1 1 100%; box-sizing: border-box; padding: 0 10px 10px"><label for="order" style="display: block; padding-bottom: 4px">{{ orderHelp }}</label><textarea id="order" readonly rows="7" value="{{ orderText }}" onFocus="{{ selectAll }}" style="display: block; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #6e6e6e; border-radius: 2px; background: #ffffff; color: #111111; font: 13px/1.4 Menlo, Consolas, monospace; resize: vertical"></textarea></div></sc-if>
 </section>
-</sc-if></main>
+</sc-if></main></sc-if>
 </div>
 </sc-if>
 
@@ -196,6 +217,7 @@ aside{max-height:none}.songs{overflow:auto;max-height:240px}
 <main class="scroll" style="background: #d4d4d4; border-radius: 3px; flex: 1">
 <div style="padding: 8px 10px; background: #c4c4c4"><h2 style="margin: 0; font-size: 15px">template.als</h2>{{ tplVersion }}</div>
 <sc-for list="{{ checks }}" as="c" hint-placeholder-count="4"><div style="display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 10px; border-bottom: 1px solid #a2a2a2"><strong style="flex: 0 0 60px; color: {{ c.ink }}">{{ c.state }}</strong><span style="flex: 1 1 260px">{{ c.text }}</span></div></sc-for>
+<sc-if value="{{ canPrepare }}" hint-placeholder-val="{{ true }}"><div style="padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px"><button onClick="{{ prepare }}" disabled="{{ preparing }}" style="min-height: 28px; padding: 0 12px; border: 1px solid #6e6e6e; border-radius: 2px; background: #e9e9e9; font-size: 13px">{{ prepareLabel }}</button><span role="status" style="flex: 1 1 320px">{{ prepareNote }}</span></div></sc-if>
 <sc-if value="{{ anyGroups }}" hint-placeholder-val="{{ true }}"><h2 style="margin: 0; padding: 18px 10px 8px; font-size: 13px">Groups your stems go into</h2></sc-if>
 <sc-for list="{{ groups }}" as="g" hint-placeholder-count="9"><div style="display: flex; align-items: center; height: 30px; border-top: 1px solid #a2a2a2"><strong style="flex: 0 0 130px; height: 100%; box-sizing: border-box; padding: 0 10px; display: flex; align-items: center; background: {{ g.bg }}">{{ g.name }}</strong><div style="flex: 1; min-width: 0; padding: 0 10px"><div style="width: {{ g.w }}; height: 12px; background: {{ g.bg }}"></div></div><span style="flex: 0 0 74px">{{ g.n }} tracks</span></div></sc-for>
 </main>
@@ -231,7 +253,7 @@ const api = async (what, body) => {
 };
 // A file in a song folder, read through the app a piece at a time.
 class DiskFile {
-  constructor(root, rel, size) { this.root = root; this.path = root + '/' + rel; this.size = size; this.name = rel.split('/').pop(); this.webkitRelativePath = root.split('/').pop() + '/' + rel; }
+  constructor(root, rel, size, about) { this.about = about; this.root = root; this.path = root + '/' + rel; this.size = size; this.name = rel.split('/').pop(); this.webkitRelativePath = root.split('/').pop() + '/' + rel; }
   async read(range) {
     const r = await fetch('/api/file?path=' + encodeURIComponent(this.path), { headers: { 'X-App': APP, ...(range ? { Range: range } : {}) } });
     if (!r.ok) throw Error('I couldn’t read ' + this.name + '.');
@@ -302,7 +324,7 @@ const findSongs = (files, master) => {
   for (const f of files) {
     const parts = f.webkitRelativePath.split('/').slice(1);
     if (parts.some((q) => q[0] === '.') || parts.slice(0, -1).some((q) => /^(builds|backup|edits|setlist builds)$/i.test(q))) continue;
-    let at = root; const isAudio = AUDIO.test(f.name);
+    let at = root; const isAudio = AUDIO.test(f.name) || f.name.toLowerCase() === 'song.txt';     // a song can be only a map
     at.audio += isAudio;
     for (const q of parts.slice(0, -1)) {
       if (!at.kids.has(q)) at.kids.set(q, { name: q, path: at.path + '/' + q, kids: new Map(), files: [], audio: 0 });
@@ -317,8 +339,8 @@ const findSongs = (files, master) => {
     const stems = whole.length ? whole.length : new Set(found.map((f) => f.name.replace(/\s*\[\d{4}-\d\d-\d\d \d+\].*$/, ''))).size;
     const text = every.map((f) => f.webkitRelativePath).join(' ');
     const bpms = new Set([...text.matchAll(/(\d{2,3}(?:\.\d+)?)\s*bpm/gi)].map((m) => +m[1])), keys = new Set([...text.matchAll(/-([A-G][#b]?m?)-\d+(?:\.\d+)?\s*bpm/g)].map((m) => m[1]));
-    const bpm = bpms.size === 1 ? [...bpms][0] : null, key = keys.size === 1 ? [...keys][0] : '';
-    return { id: root.name + d.path, place: d.path, title: d.name, files: every, audio, bpm, key, info: [key, bpm && tidy(bpm) + ' BPM', stems + (stems === 1 ? ' stem' : ' stems')].filter(Boolean).join(', ') };
+    const own = (d.files.find((f) => f.about) || { about: [] }).about, bpm = !audio.length && +own[1] ? +own[1] : bpms.size === 1 ? [...bpms][0] : null, key = !audio.length && own[0] ? own[0] : keys.size === 1 ? [...keys][0] : '';
+    return { id: root.name + d.path, place: d.path, title: d.name, files: every, audio, bpm, key, info: [key, bpm && tidy(bpm) + ' BPM', !stems ? 'no stems' : stems + (stems === 1 ? ' stem' : ' stems')].filter(Boolean).join(', ') };
   };
   const walk = (d) => {
     if (!d.audio) return [];
@@ -388,6 +410,35 @@ const readPack = async (file) => {
   const sig = at(sigs, lead), sections = cuts.slice(0, -1).map((t, i) => [at(marks, t) || 'Section', cuts[i + 1] - t, at(sigs, t)]);
   return { bpm: at(tempo, lead), key: '', playIn: '', click: 'pack', after: 'stop', lead: secondsAt([[0, tempo[0][1]], ...tempo.filter(([t]) => t > 0)], lead) + ' s', sig, count: Math.max(1, Math.ceil(lead / (sig[0] * 4 / sig[1]))), sections, tempo: tempo.filter(([t]) => t > lead && t < end).map(([t, v]) => [t - lead, v]), arr: [] };
 };
+// ---- a song map in words: "I, V1 8, C, B x2" or a section on each line, with or without bars.
+const SHORT = { i: 'Intro', in: 'Intro', v: 'Verse', vs: 'Verse', p: 'Pre Chorus', pc: 'Pre Chorus', pr: 'Pre Chorus', pre: 'Pre Chorus', prechorus: 'Pre Chorus', c: 'Chorus', ch: 'Chorus', po: 'Post Chorus', post: 'Post Chorus', postchorus: 'Post Chorus', b: 'Bridge', br: 'Bridge', r: 'Refrain', rf: 'Refrain', ref: 'Refrain', t: 'Tag', tg: 'Tag', vp: 'Vamp', inst: 'Instrumental', ins: 'Instrumental', is: 'Instrumental', int: 'Interlude', it: 'Interlude', il: 'Interlude', ta: 'Turnaround', tr: 'Turnaround', bd: 'Breakdown', bk: 'Breakdown', s: 'Solo', o: 'Outro', out: 'Outro', e: 'Ending', end: 'Ending' };
+const USUAL = { Intro: 4, Verse: 8, 'Pre Chorus': 4, Chorus: 8, 'Post Chorus': 4, Bridge: 8, Refrain: 4, Tag: 4, Vamp: 4, Instrumental: 8, Interlude: 4, Turnaround: 4, Breakdown: 4, Solo: 8, Outro: 4, Ending: 4 };
+const usualBars = (name) => USUAL[name.replace(/\s*\d+[a-z]?$/i, '')] || 8;
+const readMap = (text) => {
+  const rows = [], add = (name, bars) => rows.push({ name, bars: bars || usualBars(name), sure: !!bars });
+  const full = Object.fromEntries(Object.keys(USUAL).map((n) => [n.toLowerCase(), n])), most = { Verse: 6, Chorus: 3, Bridge: 3, 'Pre Chorus': 2, 'Post Chorus': 2 };
+  for (const part of text.split(/[\n\r,;|>\u2192\u2022]+/)) {
+    const raw = part.replace(/\b\d{1,2}:\d\d\b/g, ' ').replace(/^\s*\d+[.)]\s+/, ''), chunk = raw.replace(/[()[\]:]/g, ' ').replace(/\b(pre|post)[\s-]+chorus/gi, '$1chorus').replace(/(\d)\s*bars?\b/gi, '$1b').replace(/\s*\u00d7\s*(\d)/g, ' x$1').trim();
+    if (!chunk || /^\d+$/.test(chunk) || /\bbpm\b|^\s*key\b/i.test(chunk)) continue;
+    const found = [], words = chunk.split(/[\s\u2013\u2014-]+/).filter(Boolean); let ok = true;
+    for (let i = 0; i < words.length && ok; i++) {
+      const w = words[i], last = found[found.length - 1]; let m;
+      if (last && (m = w.match(/^x(\d)$|^(\d)x$/i))) { last.times = +(m[1] || m[2]); continue; }
+      if (last && (m = w.match(/^(\d+)(b?)$/i))) {
+        // "Verse 2" is a name, "Intro 4" and "V2 8" are bars.
+        if (!m[2] && last.long && !last.no && +m[1] <= (most[last.kind] || 0)) last.no = m[1]; else if (last.bars) ok = false; else last.bars = +m[1];
+        continue;
+      }
+      m = w.match(/^([a-z]+)(\d+[a-z]?)?$/i);
+      const long = m && full[m[1].toLowerCase()], kind = m && (long || SHORT[m[1].toLowerCase()]);
+      if (!kind) ok = false; else found.push({ kind, long: !!long || /^(pre|post)chorus$/i.test(m[1]), no: (m[2] || '').toLowerCase(), bars: 0, times: 1 });
+    }
+    if (ok && found.length) found.forEach((q) => { for (let i = 0; i < Math.min(q.times, 9); i++) add(q.kind + (q.no ? ' ' + q.no : ''), q.bars); });
+    else { const m = raw.trim().match(/^(.*?\S)(?:[\s:(-]+(\d+)\s*(?:bars?)?\)?)?$/i); add((m ? m[1] : raw.trim()).replace(/\s+/g, ' ').replace(/#/g, '').replace(/^>+\s*/, '').slice(0, 60), m && +m[2]); }
+  }
+  return rows.filter((r) => r.name);
+};
+const MAPKEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B', 'Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm'], MAPTIMES = ['4/4', '3/4', '2/4', '6/8', '12/8', '5/4', '7/8', '9/8'];
 const GUESS = [['Intro', 4], ['Verse 1', 8], ['Chorus 1', 8], ['Verse 2', 8], ['Chorus 2', 8], ['Outro', 4]];
 const loadSong = async (song, busy) => {
   const text = song.files.find((f) => f.name.toLowerCase() === 'song.txt'); let got = null, from = 'song.txt', problem = '';
@@ -508,7 +559,7 @@ const pitch = (key) => { const m = /^([A-G])([#b]?)/i.exec(key || ''); return m 
 const keysFor = (key) => Array.from({ length: 12 }, (_, i) => 6 - i).map((s) => { const p0 = pitch(key); return [s === 0 ? key || 'Original' : p0 === null ? (s > 0 ? '+' : '\u2212') + Math.abs(s) : NOTES[(p0 + s + 12) % 12] + (/m(in|inor)?$/.test(key) ? 'm' : ''), s]; });
 const start = (song) => {
   const p0 = pitch(song.key), p1 = pitch(song.playIn), up = p0 === null || p1 === null ? 0 : (p1 - p0 + 12) % 12, shift = song.shift || (up > 6 ? up - 12 : up);
-  return { arr: song.arr || fresh(song), past: [], pick: song.sample ? 5 : 1, key: (keysFor(song.key).find((k) => k[1] === shift) || keysFor(song.key)[6])[0], out: song.out || [], track: null, click: song.clickMode === 'none' ? 'none' : song.hasClick && song.clickMode !== 'make' ? 'pack' : 'make', after: song.after === 'continue' ? 'SONG END' : 'STOP', loop: song.loop !== 0 };
+  return { arr: song.arr || fresh(song), past: [], pick: song.sample ? Math.min(5, song.sections.length - 1) : 1, key: (keysFor(song.key).find((k) => k[1] === shift) || keysFor(song.key)[6])[0], out: song.out || [], track: null, click: song.clickMode === 'none' ? 'none' : song.hasClick && song.clickMode !== 'make' ? 'pack' : 'make', after: song.after === 'continue' ? 'SONG END' : 'STOP', loop: song.loop !== 0 };
 };
 // Runs of sections that were recorded together stay one clip. `early` cuts the guide a bar ahead.
 const pieces = (list, early) => {
@@ -776,7 +827,7 @@ class Component extends DCLogic {
     this.kept = new Map(); this.at = 0; this.setAt = 0;
     this.player = new Player((what, bad) => this.told(what, bad));
     this.base = new Map(); this.peaks = new Map(); this.saved = { name: '', text: '' }; this.lib = { setlists: [], roots: [], template: { checks: [], groups: [] }, settings: { own: true, songs: { path: '', usual: true }, sets: { path: '', usual: true } } };
-    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', setPick: null, setTrack: null, setOpen: {}, setPast: [], link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
+    this.state = { songs: [SAMPLE], song: SAMPLE, ...start(SAMPLE), find: '', folder: '', loading: false, playing: '', bad: [], map: null, preparing: false, prepared: '', mute: {}, solo: {}, setMute: {}, setSolo: {}, setTitle: 'New setlist', failed: '', drawn: 0, volume: 0.7, drag: null, text: false, zoom: 1, shut: {}, view: 'song', look: 'arr', setPick: null, setTrack: null, setOpen: {}, setPast: [], link: { status: 'same', name: 'Sunday' }, losses: null, news: '', job: '', step: -1, plan: false, sent: false,
       now: 0, list: [item(SAMPLE, 'crossover'), item(example('Goodness of God', 63, 'Ab', ['Drums', 'Bass', 'AG 1', 'EG 1', 'Keys', 'Vocals']), 'continue', 'Chorus'), item(example('Gratitude', 78, 'B', ['Bass', 'AG 1', 'Piano', 'Pad', 'Choir']), 'stop')] };
     if (APP) { this.state.link = null; this.state.list = [item(SAMPLE, 'stop')]; this.state.folder = 'Reading your Songs folder'; }
   }
@@ -805,14 +856,14 @@ class Component extends DCLogic {
     return (this.saved.head || '') + set.songs.map((g, i) => [g.song.setName || g.song.folder || g.song.title, g.secs.length < g.all.length && 'start at: ' + g.secs[0][2], g.joined && 'count-in: ' + g.x.count, ...(g.x.extra || []).filter((q) => !g.joined || !/^count-in/i.test(q)), g.x.loop !== undefined && 'loop: ' + g.x.loop, 'after: ' + (g.x.after === 'crossover' && i === list.length - 1 ? 'stop' : g.x.after)].filter(Boolean).join(' | ')).join('\n') + '\n';
   }
   setDirty() { return !this.state.list.some((x) => x.song.sample) && (this.saved.name ? this.setText() !== this.saved.text || this.state.setTitle.trim() !== this.saved.name : this.state.list.length > 1); }
-  unsaved() { return [...this.base.keys()].some((id) => this.dirty(id)) || this.setDirty(); }
+  unsaved() { return this.mapDirty() || !!this.state.preparing || [...this.base.keys()].some((id) => this.dirty(id)) || this.setDirty(); }
   // Lists every song folder again. Reads song.txt afresh, so changes made by hand show up.
   async load(pick) {
     this.halt(0); this.player.forget();
     try {
       const lib = this.lib = await api('library'), songs = [], seen = new Set();
       for (const root of lib.roots) {
-        const files = root.files.map(([rel, size]) => new DiskFile(root.path, rel, size));
+        const files = root.files.map(([rel, size, about]) => new DiskFile(root.path, rel, size, about));
         if (!files.length) continue;
         for (const x of findSongs(files, root.master).songs) {
           const texts = x.files.filter((f) => f.name.toLowerCase() === 'song.txt').map((f) => f.path.slice(0, f.path.lastIndexOf('/'))), dir = root.path + x.place;
@@ -909,6 +960,75 @@ class Component extends DCLogic {
     this.making = false; this.check();
   }
   async rehome(change) { try { this.lib.settings = await api('settings', change); this.setState({ failed: '' }); } catch (e) { this.setState({ failed: e.message }); } }
+  // ---- the map window: a new song, or the sections of one you have.
+  openMap(map) { this.halt(0); this.rowId = 0; const rows = map.rows.map((r) => ({ ...r, id: ++this.rowId })); const full = { paste: '', failed: '', wait: false, ...map, rows }; full.was = this.mapText(full); this.setState({ map: full, view: 'song', step: -1, sent: false, failed: '' }); }
+  mapText(m) { return JSON.stringify([m.title, m.bpm, m.key, m.time, m.count, m.rows.map((r) => [r.name, r.bars, r.rest]), m.paste]); }
+  mapDirty() { const m = this.state.map; return !!m && this.mapText(m) !== m.was; }
+  closeMap() { if (this.mapDirty() && !window.confirm('Close this map without saving it?')) return false; this.setState({ map: null }); return true; }
+  setMap(change) { this.setState((st) => st.map ? { map: { ...st.map, failed: '', ...change } } : null); }
+  setRows(change) { this.setState((st) => st.map ? { map: { ...st.map, failed: '', rows: change(st.map.rows) } } : null); }
+  newMap() { if (!this.state.map || this.closeMap()) this.openMap({ folder: '', title: '', bpm: '', key: '', time: '4/4', count: '1', rows: [] }); }
+  async editMap() {
+    const { song } = this.state;
+    if (!APP) { const [, ...rest] = song.sections; this.openMap({ folder: song.id, title: song.title, bpm: String(song.bpm || ''), key: song.key || '', time: song.sig.join('/'), count: String(song.sections[0][1]), rows: rest.map(([name, bars]) => ({ name, bars: String(bars), rest: '' })) }); return; }
+    if (!await this.settle()) return;
+    try { const m = await api('map', { folder: song.dir }); this.openMap({ folder: song.dir, ...m, title: m.title || song.title, rows: m.rows.map(([name, bars, rest]) => ({ name, bars: String(bars), rest })) }); } catch (e) { this.setState({ failed: e.message }); }
+  }
+  async saveMap() {
+    const m = this.state.map, bad = m.rows.find((r) => !r.name.trim() || !(Number.isInteger(+r.bars) && +r.bars > 0));
+    if (m.wait) return;
+    const fail = !m.title.trim() ? 'Fill in the song title.' : !(+m.bpm >= 20 && +m.bpm <= 999) ? 'Fill in the BPM, from 20 to 999.' : m.paste.trim() && !m.rows.length ? 'Press Add sections first, or clear the map you pasted.' : !m.rows.length ? 'Add at least one section.' : bad ? 'Give every section a name and a whole number of bars.' : '';
+    if (fail) { this.setMap({ failed: fail }); return; }
+    if (!APP) {
+      const sig = m.time.split('/').map(Number), song = { ...item(example(m.title.trim(), +m.bpm, m.key, []), 'stop').song, id: 'map ' + m.title, info: [m.key, tidy(+m.bpm) + ' BPM', 'no stems'].filter(Boolean).join(', '), sig, sections: [['Count-off', +m.count || 0], ...m.rows.map((r) => [r.name.trim(), +r.bars])], tempo: [[0, +m.bpm]] };
+      this.setState((st) => ({ map: null, songs: [...st.songs.filter((x) => x.id !== song.id), song] }), () => this.show(song)); return;
+    }
+    if (!await this.settle()) return;
+    this.setMap({ wait: true });
+    try {
+      const got = await api('save_map', { folder: m.folder || undefined, title: m.title.trim(), bpm: String(+m.bpm), key: m.key, time: m.time, count: String(+m.count || 0), rows: m.rows.map((r) => [r.name.trim(), +r.bars, r.rest || '']) });
+      this.setState({ map: null }); await this.load(got.folder);
+      if (got.gone.length) this.setState({ folder: 'The new sections don’t fit the old ' + got.gone.join(' and ') + ', so I took that out.' });
+    } catch (e) { this.setMap({ wait: false, failed: e.message }); }
+  }
+  mapVals() {
+    const m = this.state.map;
+    if (!m) return { mapOpen: false, map: { rows: [], keys: [], times: [], names: [], adds: [] } };
+    const one = (t) => { const [a, b] = t.split('/').map(Number); return a * 4 / b; }, set = (name) => (e) => this.setMap({ [name]: e.target.value });
+    let bar = 1, sig = one(m.time), bpm = +m.bpm || 0, secs = 0; const colours = {}, paint = ['#af3333', '#2f6ea3', '#3d7a2b', '#7a4aa0', '#9a5b12', '#1f7a75', '#8a3a68', '#4d4d4d'];
+    const rows = m.rows.map((r, i) => {
+      const from = bar, bars = Math.max(0, Math.floor(+r.bars) || 0), kind = r.name.trim().replace(/\s*\d+[a-z]?$/i, '').toLowerCase(), n = r.name || 'section ' + (i + 1);
+      for (const x of (r.rest || '').split(/\s+/)) if (x[0] === '@') bpm = +x.slice(1) || bpm; else if (/^\d+\/\d+$/.test(x)) sig = one(x);
+      bar += bars; if (bpm) secs += bars * sig * 60 / bpm;
+      if (!(kind in colours)) colours[kind] = paint[Object.keys(colours).length % paint.length];
+      const at = (list) => list.findIndex((q) => q.id === r.id), swap = (d) => () => this.setRows((list) => { const out = [...list], k = at(out); if (out[k + d]) [out[k], out[k + d]] = [out[k + d], out[k]]; return out; }), edit = (key) => (e) => { const v = e.target.value; this.setRows((list) => list.map((q) => q.id === r.id ? { ...q, [key]: v } : q)); };
+      return { name: r.name, bars: r.bars, rest: r.rest || '', from, w: bars || 0.5, bg: colours[kind], first: !i, last: i === m.rows.length - 1, rename: edit('name'), resize: edit('bars'), up: swap(-1), down: swap(1),
+        copy: () => this.setRows((list) => { const k = at(list); return [...list.slice(0, k + 1), { ...list[k], rest: '', id: ++this.rowId }, ...list.slice(k + 1)]; }), drop: () => this.setRows((list) => list.filter((q) => q.id !== r.id)),
+        nameAria: 'Name of section ' + (i + 1), barsAria: 'Bars in ' + n, upAria: 'Move ' + n + ' earlier', downAria: 'Move ' + n + ' later', copyAria: 'Copy ' + n, dropAria: 'Remove ' + n };
+    });
+    const seen = readMap(m.paste), sure = seen.every((r) => r.sure), kinds = Object.keys(USUAL), many = /^(Verse|Bridge)$/;
+    const push = (name) => () => this.setRows((list) => { const n = list.filter((q) => q.name.replace(/\s*\d+$/, '') === name).length; return [...list, { id: ++this.rowId, name: many.test(name) && (name === 'Verse' || n) ? name + ' ' + (n + 1) : name, bars: String(usualBars(name)), rest: '' }]; });
+    return { mapOpen: true, map: {
+      head: m.folder ? 'Map of ' + m.title : 'New song', saveLabel: m.wait ? 'Saving' : m.folder ? 'Save map' : 'Create song', wait: m.wait, failed: m.failed, title: m.title, bpm: m.bpm, key: m.key, time: m.time, count: m.count,
+      setTitle: set('title'), setBpm: set('bpm'), setKey: set('key'), setTime: set('time'), setCount: set('count'), setPaste: set('paste'), paste: m.paste,
+      total: !rows.length ? 'No sections yet' : bar - 1 + (bar === 2 ? ' bar' : ' bars') + (+m.bpm ? ', ' + clockText(secs) + ' without the count-off' : ''),
+      keys: [{ v: '', label: 'Not set' }, ...[...new Set([m.key, ...MAPKEYS])].filter(Boolean).map((v) => ({ v, label: v }))], times: [...new Set([m.time, ...MAPTIMES])].map((v) => ({ v })),
+      find: 'https://www.google.com/search?q=' + encodeURIComponent('site:multitracks.com/songs ' + m.title.trim()),
+      noPaste: !seen.length, pasteLabel: !seen.length ? 'Add sections' : 'Add ' + seen.length + (seen.length === 1 ? ' section' : ' sections'),
+      pasteNote: !seen.length ? 'MultiTracks shows a song’s key, BPM and section order. Letters like V1, C and B work here, with or without bars.' : sure ? '' : 'Sections without a number get the usual 4 or 8 bars. Check them against the song’s length.',
+      usePaste: () => { const more = seen.map((r) => ({ id: ++this.rowId, name: r.name, bars: String(r.bars), rest: '' })); this.setState((st) => ({ map: { ...st.map, failed: '', paste: '', rows: [...st.map.rows, ...more] } })); },
+      any: rows.length > 0, rows, names: kinds.map((v) => ({ v })), adds: ['Intro', 'Verse', 'Pre Chorus', 'Chorus', 'Bridge', 'Tag', 'Instrumental', 'Interlude', 'Outro'].map((label) => ({ label, go: push(label) })),
+      cancel: () => this.closeMap(), save: () => this.saveMap() } };
+  }
+  // Puts the spoken cues and the looping clicks in template.als.
+  async prepare() {
+    if (this.state.preparing || !window.confirm('Close template.als in Ableton first. I’ll keep a copy of it in the Backup folder. Continue?')) return;
+    this.setState({ preparing: true, prepared: '' });
+    try {
+      const got = await api('prepare', { cues: true, flows: !this.lib.template.flows }); this.lib = { ...this.lib, template: got.template };
+      this.setState({ preparing: false, prepared: [got.cues && got.cues + ' cues', got.flows && got.flows + ' looping clicks'].filter(Boolean).join(' and ') + ' are in template.als. Every set you build from now on has them. The old template is in ' + got.backup + '. ' + got.notes.map((x) => x.replace(/^./, (c) => c.toUpperCase())).join(' ') });
+    } catch (e) { this.setState({ preparing: false, prepared: e.message }); }
+  }
   async editText() {
     const { song } = this.state;
     try { if (this.dirty(song.id) || !song.files.some((f) => f.name.toLowerCase() === 'song.txt')) await this.saveSong(song); await api('open', { path: song.files.find((f) => f.name.toLowerCase() === 'song.txt').path, how: 'text' }); this.setState({ failed: '', folder: 'Press Refresh after you save song.txt.' }); } catch (e) { this.setState({ failed: e.message }); }
@@ -1397,7 +1517,7 @@ class Component extends DCLogic {
     const build = {
       running, done, pct: Math.min(100, (st.step + 1) * 25) + '%',
       title: st.view === 'template' ? 'Template checked' : running ? STEPS[st.step] : done ? (st.sent ? 'Opened in Ableton Live' : 'Your set is ready') : setView ? st.list.length + ' songs ready to build' : st.loading ? 'Reading the song folder' : 'Ready to build',
-      note: st.view === 'template' ? '' : setView && !running && !done ? 'About ' + clockText(set.seconds) + ' of music, not counting stops' + (st.list.some((x) => x.song.info === 'Example song') ? '. Goodness of God and Gratitude are made-up examples' : '') : real && st.text ? (song.hasText ? '' : 'It has no song.txt yet, so first run: python3 session_builder.py new, then the song folder. ') + 'This preview can’t build yet. In Terminal, type python3 session_builder.py build and drag the song folder in' : done ? (st.sent ? 'AbleSet picks up the song and its sections' : 'Saved in Builds. Earlier sets are kept') : (shift ? 'Moves ' + (shift > 0 ? 'up ' : 'down ') + Math.abs(shift) + (Math.abs(shift) === 1 ? ' semitone' : ' semitones') + ', except drums. ' : 'Original key. ') + (setView ? '' : source) + (isOriginal ? '' : jumps ? 'Rearranged, with ' + jumps + (jumps === 1 ? ' cut. ' : ' cuts. ') : 'Rearranged. ') + 'Stems warped as Complex. Ends with ' + st.after,
+      note: st.view === 'template' ? '' : setView && !running && !done ? 'About ' + clockText(set.seconds) + ' of music, not counting stops' + (st.list.some((x) => x.song.info === 'Example song') ? '. Goodness of God and Gratitude are made-up examples' : '') : real && st.text ? (song.hasText ? '' : 'It has no song.txt yet, so first run: python3 session_builder.py new, then the song folder. ') + 'This preview can’t build yet. In Terminal, type python3 session_builder.py build and drag the song folder in' : done ? (st.sent ? 'AbleSet picks up the song and its sections' : 'Saved in Builds. Earlier sets are kept') : (shift ? 'Moves ' + (shift > 0 ? 'up ' : 'down ') + Math.abs(shift) + (Math.abs(shift) === 1 ? ' semitone' : ' semitones') + ', except drums. ' : 'Original key. ') + (setView ? '' : source) + (isOriginal ? '' : jumps ? 'Rearranged, with ' + jumps + (jumps === 1 ? ' cut. ' : ' cuts. ') : 'Rearranged. ') + (!setView && APP && !(song.sound || []).length ? '' : 'Stems warped as Complex. ') + 'Ends with ' + st.after,
       label: running ? 'Building' : done ? (st.sent ? 'Show in Finder' : 'Open in Ableton') : setView ? 'Build setlist' : real ? 'How to build' : 'Build set',
       act: () => { if (running) return; if (real) { this.setState({ text: true }); return; } done ? this.setState({ sent: true }) : this.run(0); }
     };
@@ -1408,6 +1528,7 @@ class Component extends DCLogic {
         note: st.failed ? st.failed : st.view === 'template' || st.view === 'settings' ? '' : running ? 'Copying the stems and writing the Ableton set' : done && result ? 'Saved in ' + result.where + ' as ' + result.name + '. ' + result.notes.map((x) => x.replace(/^./, (c) => c.toUpperCase())).join(' ') : song.sample && !setView ? 'Put song folders in Songs, then press Refresh.' : guess ? 'I don’t know this song’s sections yet. Fill in song.txt, save it, then press Refresh.' : build.note,
         label: running ? 'Building' : done ? (st.sent ? 'Show in Finder' : 'Open in Ableton') : guess ? 'Edit song.txt' : setView ? 'Build setlist' : 'Build song', running: running || (song.sample && !setView),
         act: () => { if (running) return; if (done && result) { api('open', { path: result.path, how: st.sent ? 'finder' : 'live' }).then(() => this.setState({ sent: true }), (e) => this.setState({ failed: e.message })); this.setState({ failed: '' }); return; } guess ? this.editText() : this.make(); } });
+      if (st.map && st.view === 'song' && !st.failed) Object.assign(build, { title: st.map.folder ? 'Editing a map' : 'Making a song', note: st.map.folder ? 'Save it to use the new sections' : 'It’s saved in your Songs folder, and you can add stems to it later' });
       build.dirty = dirty;
       const link = st.link;
       if (setView && link && link.status && link.status !== 'unreadable' && this.saved.name && !guess) {
@@ -1423,9 +1544,9 @@ class Component extends DCLogic {
     build.bar = running && !APP;
     const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
     const mute = set.songs.filter((g) => !(g.song.sound || []).length).map((g) => g.song.title), from = set.songs[now], to = set.songs[now + 1], differ = to && from.overlap > 0 && Math.abs(to.tempo[0][1] - from.tempo[from.tempo.length - 1][1]) > 0.005;
-    const setSays = mute.length ? 'You only hear a click for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it’s a sample.' : ', because they’re samples.') + ' Add songs from your folders to hear stems.' : differ ? from.song.title + ' keeps its own tempo under the count-in here. Live matches it to ' + tidy(to.tempo[0][1]) + ' BPM.' : 'Plays in the original keys, up to the next Stop.';
+    const setSays = mute.length ? 'You only hear a click for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it has no stems.' : ', because they have no stems.') : differ ? from.song.title + ' keeps its own tempo under the count-in here. Live matches it to ' + tidy(to.tempo[0][1]) + ' BPM.' : 'Plays in the original keys, up to the next Stop.';
     const playNote = st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.'
-      : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click. Open a song folder to hear its stems.' : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : shift || (song.scale || 1) !== 1 ? 'Plays at the ' + [shift && 'original key', (song.scale || 1) !== 1 && 'recorded tempo'].filter(Boolean).join(' and ') + ', not the one you picked.' : 'Plays your stems with these cuts and fades.';
+      : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click. Open a song folder to hear its stems.' : APP && !(song.sound || []).length ? 'This song has no stems, so you hear the click.' : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : shift || (song.scale || 1) !== 1 ? 'Plays at the ' + [shift && 'original key', (song.scale || 1) !== 1 && 'recorded tempo'].filter(Boolean).join(' and ') + ', not the one you picked.' : 'Plays your stems with these cuts and fades.';
     const n = st.list.length, look = st.find.trim().toLowerCase(), shown = st.songs.filter((x) => x.title.toLowerCase().includes(look));
     return {
       tabs: [['song', 'Songs'], ['set', 'Setlist'], ['template', 'Template'], ...(APP ? [['settings', 'Settings']] : [])].map(([id, label]) => ({ label, on: st.view === id, bg: st.view === id ? '#ffad56' : '#e9e9e9', go: () => { clearTimeout(this.timer); this.halt(); this.setState({ view: id, ...clear }, () => this.check()); } })),
@@ -1435,10 +1556,12 @@ class Component extends DCLogic {
       trackOn: !!picked, sectionOn: !picked, anyOut: st.out.length > 0, outs: all_.filter((x) => st.out.includes(x.id)).map((x) => ({ name: x.name, back: () => this.change(arr, st.pick, st.out.filter((q) => q !== x.id)) })),
       track: picked ? { ...picked, only: stemCount < 2, says: stemCount < 2 ? 'This is the last track, so it has to stay.' : 'Removing it leaves it out of the preview and the set you build. The audio file stays in the song folder.', remove: () => this.drop(picked.id) } : { color: '#d4d4d4' },
       textLabel: APP ? 'Edit song.txt' : 'Text for song.txt', tplVersion: !APP ? 'Saved by Ableton Live 12.4.17' : tpl.version ? 'Saved by ' + tpl.version : '', anyGroups: !APP || (tpl.groups || []).length > 0,
-      isSong: st.view === 'song', isSet: setView, isTemplate: st.view === 'template',
+      isSong: st.view === 'song', songOpen: st.view === 'song' && !st.map, newMap: () => this.newMap(), editMap: () => this.editMap(), ...this.mapVals(),
+      canPrepare: !APP || !tpl.error, preparing: !!st.preparing || !APP, prepare: () => this.prepare(), prepareLabel: st.preparing ? 'Adding' : tpl.cues && tpl.flows ? 'Update the cues' : 'Add cues and BPM clicks',
+      prepareNote: st.preparing ? 'Speaking the cues. This can take a minute.' : st.prepared || (tpl.cues && tpl.flows ? 'Adds your new recordings from the Cues folder, and section names from new songs.' : 'Adds a LIVE CUES track, and 4/4 and 6/8 folders with a looping click for each BPM.'), isSet: setView, isTemplate: st.view === 'template',
       ledBy: 'Led by TEMPO', ableText: st.sent ? 'AbleSet has this set' : 'AbleSet waiting for a set',
 openSong: () => this.open(false), openMaster: () => this.open(true), folderNote: st.folder || 'Showing a sample song', manySongs: st.songs.length > 8, find: st.find, setFind: (e) => this.setState({ find: e.target.value }),
-      songList: shown.map((x) => ({ title: x.title, info: x.info, on: x.id === song.id, bg: x.id === song.id ? '#a9cfe8' : 'transparent', go: () => this.show(x) })), noMatch: !shown.length,
+      songList: shown.map((x) => ({ title: x.title, info: x.info, on: x.id === song.id, bg: x.id === song.id ? '#a9cfe8' : 'transparent', go: () => { if (!st.map || this.closeMap()) this.show(x); } })), noMatch: !shown.length,
       bpmText: song.bpm ? song.bpm.toFixed(2) : 'Not set', sigText: song.sig.join(' / '),
       orderHelp: song.hasText || song.sample ? 'Paste this at the end of the song\'s song.txt, then build it. Replace any Arrangement already there.' : 'This song has no song.txt yet. Make one with the builder\'s new command, then paste this at the end of it.',
       planOpen: st.plan, togglePlan: () => this.setState({ plan: !st.plan }),
@@ -1460,7 +1583,7 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       noUndo: !st.past.length, undo: () => { const was = st.past[st.past.length - 1]; if (was) { this.park(was.arr, was.pick); this.setState({ ...was, past: st.past.slice(0, -1), ...clear }); } },
       isOriginal, original: () => this.change(ORIGINAL, 1),
       showText: st.text && (!APP || setView), toggleText: () => APP && st.view === 'song' ? this.editText() : this.setState({ text: !st.text }), orderText, selectAll: (e) => e.target.select(),
-      tempoBox: '0 0 ' + all + ' 44', sections, tempoPath, rows, grid, build, canBuild: st.view === 'song' || setView, isSettings: st.view === 'settings', songPlace: places.own ? 'own' : 'one', oneFolder: !places.own, songPath: places.songs.path, songsUsual: places.songs.usual, setPath: places.sets.path, setsUsual: places.sets.usual,
+      tempoBox: '0 0 ' + all + ' 44', sections, tempoPath, rows, grid, build, canBuild: st.view === 'song' && !st.map || setView, isSettings: st.view === 'settings', songPlace: places.own ? 'own' : 'one', oneFolder: !places.own, songPath: places.songs.path, songsUsual: places.songs.usual, setPath: places.sets.path, setsUsual: places.sets.usual,
       setSongPlace: (e) => this.rehome({ own: e.target.value === 'own' }), pickSongs: () => this.rehome({ choose: 'songs' }), usualSongs: () => this.rehome({ usual: 'songs' }), pickSets: () => this.rehome({ choose: 'sets' }), usualSets: () => this.rehome({ usual: 'sets' }),
       zoomW: 780 * st.zoom + 'px', zoomIn: () => this.setState({ zoom: Math.min(4, st.zoom * 2) }), zoomOut: () => this.setState({ zoom: Math.max(1, st.zoom / 2) }), reset: () => this.setState(clear),
       facts: [['Starts', st.pick ? 'Bar ' + tidy(p.from - COUNT) : 'Before bar 1'], ['Length', tidy(p.bars) + (p.bars === 1 ? ' bar' : ' bars')], ['Tempo', !song.bpm ? 'Not set' : lo === hi ? tidy(lo) + ' BPM' : tidy(lo) + ' to ' + tidy(hi) + ' BPM'], ['AbleSet marker', st.pick ? '> ' + p.name : 'Song title']].map(([k, v]) => ({ k, v })),

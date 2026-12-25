@@ -34,6 +34,7 @@ try:
     import session_import as pieces
     import session_scenes as scenes
     import session_sync as sync
+    import session_template as tools
 except ImportError as e:
     raise SystemExit(f"{e.name}.py has to sit next to session_app.py. Copy it into this folder, then try again.")
 
@@ -114,6 +115,87 @@ def save_song(folder, settings, order=None):
         rest = kept + (["", "Arrangement:"] + names if names else [])
     write(path, "\n".join(top + rest) + "\n")
     return path
+
+
+def map_in(text):
+    """What the map window shows of a song.txt: its settings, and [name, bars, tempo or time changes] rows."""
+    found, rows, changes, part = settings_in(text), [], 0, ""
+    for _, line in sb.clean_lines(None, text):
+        if line.lower() in PARTS:
+            part = line.lower()
+        elif part == "sections:":
+            m = sb.SECTION.fullmatch(line)
+            if m:
+                rows.append([m["name"].strip(), int(m["bars"]), m["extra"].strip()])
+        elif part == "tempo changes:":
+            changes += 1
+    return {"title": found.get("title", ""), "bpm": found.get("bpm", ""), "time": found.get("time") or "4/4", "key": found.get("key", ""),
+            "count": found.get("count-in") or "1", "rows": rows, "changes": changes}
+
+
+def write_map(path, ask):
+    """Put the window's song, tempo, key and sections in song.txt. Everything else in it stays. Returns what had to go."""
+    rows = []
+    for name, bars, rest in ask["rows"]:
+        name, rest = re.sub(r"\s+", " ", plain(name, "section name", 80)), plain(rest, "section", 80)
+        m = sb.SECTION.fullmatch(f"{name} {int(bars)} {rest}".strip())
+        if not m or m["name"].strip() != name or name.startswith((">", "#")) or " #" in name or name.lower() + " 1" in PARTS \
+                or not 1 <= int(bars) <= 999:
+            raise Refused(f"I can't use the section '{name}' with {bars} bars. Give it a name and at least 1 bar.")
+        rows.append(f"{name} {int(bars)} {rest}".strip())
+    if not rows:
+        raise Refused("Add at least one section.")
+    fresh = {k: plain(str(ask[k]), k, 100) for k in ("title", "bpm", "time", "key", "count")}
+    if any(re.search(r"(^|\s)#", v) for v in fresh.values()):
+        raise Refused("Leave out the # sign, because song.txt uses it for notes.")
+    fresh["count-in"] = fresh.pop("count")
+    old = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    if not fresh["title"] or not fresh["bpm"]:
+        raise Refused("Fill in the song title." if not fresh["title"] else "Fill in the BPM.")
+    top, parts, part = [], {}, ""
+    for line in old.splitlines():
+        code = re.sub(r"(^|\s)#(\s.*|$)", "", line).strip().lower()
+        if code in PARTS:
+            part = code
+            parts.setdefault(part, [])
+        elif part:
+            parts[part].append(line)
+        elif code.partition(":")[0].strip() not in fresh:
+            top.append(line)
+    was = settings_in(old)
+    if was.get("bpm") and not was.get("original bpm") and was["bpm"] != fresh["bpm"] and "stem lead-in" in was:
+        top.append(f"original bpm: {was['bpm']}")        # the stems were recorded at that tempo
+    if not fresh["key"]:
+        top = [x for x in top if x.partition(":")[0].strip().lower() != "play in"]
+    while top and not top[-1].strip():
+        top.pop()
+    head = [f"{k}: {v}".rstrip() for k, v in fresh.items()] + [x for x in top if x.strip()]
+    gone = []
+    try:
+        while True:
+            text = head + ["", "Sections:"] + rows
+            for part in ("tempo changes:", "arrangement:"):
+                lines = [x for x in parts.get(part, []) if x.strip()]
+                if lines:
+                    text += ["", part.capitalize()] + lines
+            write(path, "\n".join(text) + "\n")
+            try:
+                song = sb.read_song(path.parent)
+                if fresh["key"]:
+                    sb.key_number(fresh["key"])
+                return song, gone
+            except sb.BuildError:                    # the order or tempo changes were for the old sections
+                extra = next((p for p in ("arrangement:", "tempo changes:") if parts.get(p)), None)
+                if extra is None:
+                    raise
+                del parts[extra]
+                gone.append(extra[:-1])
+    except BaseException:
+        if old:
+            write(path, old)
+        elif path.exists():
+            path.unlink()
+        raise
 
 
 def settings_in(text):
@@ -203,13 +285,20 @@ def template_report(path):
         if there:
             checks.append(["Ready", f"{label} track is marked {flag}"] if marked else
                           ["Rename", f"Add {flag} to the end of your {label} track's name, {why}"])
+    cues, flows = tools.CUES in names, bool(live.flows)
+    checks.append(["Ready", f"{tools.CUES} track, with a clip for each spoken cue in Session View"] if cues else
+                  ["Optional", "Add a track of spoken cues, to call sections on the fly"])
+    checks.append(["Ready", f"Looping clicks at {len(live.flows['tempos'])} tempos, placed after the last song"] if flows else
+                  ["Optional", "Add looping clicks for each BPM, in 4/4 and 6/8 folders in Arrangement View"])
     groups = []
     for g in live.tracks.findall("GroupTrack"):
+        if live.is_tool(g):
+            continue
         n = sum(1 for t in live.tracks if t.find("TrackGroupId") is not None
                 and t.find("TrackGroupId").get("Value") == g.get("Id"))
         if n:
             groups.append([live.name(g), n])
-    return {"version": live.version, "checks": checks, "groups": groups}
+    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows}
 
 
 # ------------------------------------------------------------ the server's work
@@ -305,6 +394,9 @@ class Desk:
                     continue
                 with contextlib.suppress(OSError):
                     files.append([path.relative_to(root).as_posix(), path.stat().st_size])
+                    if name.lower() == "song.txt":   # for songs without audio, whose names say nothing
+                        about = settings_in(path.read_text(encoding="utf-8-sig", errors="replace"))
+                        files[-1].append([about.get("key", ""), about.get("bpm", "")])
         return {"path": str(root), "master": master, "files": files}
 
     def library(self, _):
@@ -378,6 +470,46 @@ class Desk:
         with self.lock:
             path = save_song(folder, ask.get("settings") or {}, ask.get("order"))
         return {"path": str(path), "size": path.stat().st_size}
+
+    def map(self, ask):
+        """A song's sections, to change them in the window."""
+        folder = self.folder(ask["folder"])
+        path = folder / "song.txt"
+        return map_in(path.read_text(encoding="utf-8-sig") if path.exists() else draft(folder)[0])
+
+    def save_map(self, ask):
+        """Write a song's sections, or make a song that has no audio."""
+        with self.lock:
+            if ask.get("folder"):
+                folder, made = self.folder(ask["folder"]), False
+                if not (folder / "song.txt").exists():
+                    write(folder / "song.txt", draft(folder)[0])
+            else:
+                title = plain(ask["title"], "title", 80)
+                name = re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*]', " ", title)).strip(" .")
+                if not name:
+                    raise Refused("Fill in the song title.")
+                folder, made = self.songs / name, True
+                if any(p.name.lower() == name.lower() for p in self.songs.glob("*")):
+                    raise Refused(f"You already have a song called '{name}'. Give this one another title.")
+                folder.mkdir(parents=True)
+            try:
+                _, gone = write_map(folder / "song.txt", ask)
+            except BaseException:
+                if made:
+                    folder.rmdir()
+                raise
+        return {"folder": str(folder), "gone": gone}
+
+    def prepare(self, ask):
+        """Add the live cues and looping clicks to the template."""
+        with self.lock:
+            self.busy += 1
+            try:
+                got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")))
+            finally:
+                self.busy -= 1
+        return {**got, "template": template_report(self.base / "template.als")}
 
     def peaks(self, ask):
         path = self.readable(ask["path"])
@@ -684,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -707,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
-        HERE / "session_import.py"]
+        HERE / "session_import.py", HERE / "session_template.py"]
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
 <p><strong>Session Builder was updated and is restarting.</strong></p>

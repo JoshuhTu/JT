@@ -6,6 +6,7 @@ changed in Live. A sync then replaces only what the app has to change, and moves
 everything else along with its song.
 """
 import copy
+import dataclasses
 import datetime
 import difflib
 import hashlib
@@ -248,6 +249,11 @@ class Now:
         return self.base is None
 
     @property
+    def flows(self):
+        """One of the template's looping clicks, not a song."""
+        return self.guest and sb.is_bpm_flow(self.name)
+
+    @property
     def edited(self):
         return apart(self.changes) != apart(self.base["changes"])
 
@@ -311,7 +317,7 @@ class Ableton:
         for t, name, el in strangers:                # inside a song it's only a marker
             before = [now for now in found if now.begin <= t + EPS]
             host = max(before, key=lambda now: now.begin, default=None)
-            if host is None or t >= host.begin + host.base["end"] - EPS or any(
+            if host is None or host.guest or t >= host.begin + host.base["end"] - EPS or any(
                     is_end(n) and host.begin < x <= t + EPS for x, n, _ in self.marks):
                 found.append(Now(None, t, (t, name, el)))
         return sorted(found, key=lambda now: now.begin)
@@ -514,7 +520,8 @@ class Ableton:
     def summary(self):
         """For the window: every song in the set, with what is special about it."""
         return [{"name": s.name, "guest": s.guest, "frozen": s.frozen, "count": s.count,
-                 "sections": [[x["name"], x["beats"]] for x in s.sections if x.get("i") != FLOW]} for s in self.songs]
+                 "sections": [[x["name"], x["beats"]] for x in s.sections if x.get("i") != FLOW]}
+                for s in self.songs if not s.flows]
 
 
 def read(als, template):
@@ -691,6 +698,8 @@ class Sync:
 
     def make_plans(self):
         songs = sb.read_setlist(Path("your setlist"), self.songs_dir, self.text)
+        if songs[-1].after == "continue" and any(s.flows for s in self.now.songs):
+            songs[-1] = dataclasses.replace(songs[-1], after="stop")
         entries = parse(self.text)
         left = [s for s in self.now.songs if not s.guest]
         origin = [None] * len(songs)
@@ -722,7 +731,7 @@ class Sync:
                 self.losses.append(f"{plan.song.title}: {now.frozen}. This sync puts its normal sections back.")
         # Songs that only exist in Ableton stay behind the song they follow now.
         self.plans = list(plans)
-        for guest in [s for s in self.now.songs if s.guest]:
+        for guest in [s for s in self.now.songs if s.guest and not s.flows]:
             before = self.now.songs[:self.now.songs.index(guest)]
             spot = 0
             for s in reversed(before):
@@ -732,6 +741,10 @@ class Sync:
             plan = Plan(guest.name, {}, None, guest)
             plan.whole, plan.overlap, plan.joined = True, 0.0, False
             self.plans.insert(spot, plan)
+        for flows in [s for s in self.now.songs if s.flows]:      # the looping clicks stay at the end
+            plan = Plan(flows.name, {}, None, flows)
+            plan.whole, plan.overlap, plan.joined = True, 0.0, False
+            self.plans.append(plan)
         begin = self.now.songs[0].begin if self.now.songs else 0.0
         for k, plan in enumerate(self.plans):
             self.prepare(plan)

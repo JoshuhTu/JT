@@ -105,6 +105,17 @@ Each view keeps its own sections. When you switch, the other version waits as
 cache outside your folders and are made again when needed. Clips that were
 transposed or stretched to another tempo have to be consolidated in Live first.
 
+### A song without audio
+
+In the app, **New song** makes a song from a title, BPM, key, time signature and
+its sections. Add sections with the buttons, or type or paste a map such as
+`I 4, V1 8, C, B x2, O`. Sections without a number get the usual 4 or 8 bars, to
+change to what the song has. **Find it on MultiTracks.com** searches for the
+song's page in your browser. The app doesn't read that site itself.
+
+It works like any other song, with markers, a click and cues. Put stems in its
+folder later and they're used too. **Edit map** changes the sections of any song.
+
 ## 3. Build it
 
 ```bash
@@ -117,8 +128,8 @@ numbered copy, so it never overwrites a set you have edited.
 ## The app
 
 On a Mac you can do all of this in a window instead of Terminal. Keep
-`session_app.py`, `session_sync.py`, `session_scenes.py`, `session_import.py` and
-the `app` folder next to `session_builder.py`, then run this once in that folder:
+`session_app.py`, `session_sync.py`, `session_scenes.py`, `session_import.py`,
+`session_template.py` and the `app` folder next to `session_builder.py`, then run this once in that folder:
 
 ```bash
 python3 session_app.py install
@@ -172,6 +183,23 @@ move on. It plays at the song's last tempo. `loop: 8 bars` changes its length an
 `loop: none` turns it off, in `song.txt` or on a setlist line. A crossover has
 none, because it goes straight into the next song, and nor does a song without a
 click.
+
+## Live cues and BPM clicks in the template
+
+**Add cues and BPM clicks** on the app's **Template** tab adds these to
+`template.als`, so every set you build has them. Close the template in Live first.
+The old one goes into `Backup`.
+
+- `LIVE CUES` has a clip for every section name and calls like "One more time", in
+  Session View scenes at the bottom. Start one and only that cue plays, while the
+  arrangement or your other clips go on. It sounds the same at any tempo, and
+  you can drag it into the arrangement. **Update the cues** adds new recordings
+  from `Cues` and section names from new songs.
+- `4/4 FLOWS` and `6/8 FLOWS` have a click for each BPM in Arrangement View. The
+  tempos and the click come from your scenes with names like `62 BPM`, or else
+  run from 60 to 100. A build puts them after the last song. Each has a marker, so
+  you can pick `62 BPM 4/4` in AbleSet and it loops until you stop. AbleSet
+  doesn't number them as songs. Sets built before this don't get them by syncing.
 
 ## A Session View version
 

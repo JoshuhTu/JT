@@ -163,6 +163,10 @@ class Session:
                 raise sb.BuildError(f"The track '{self.live.name(track)}' is frozen. Unfreeze it in Ableton, save, then try again.")
         marks = sorted(((float(value(el, "Time", "0")), value(el, "Name"), el)
                         for el in self.live_set.iterfind("Locators/Locators/Locator")), key=lambda m: m[0])
+        spans = sb.flow_spans(marks)                 # these loop in the arrangement, and have scenes in the template
+        within = lambda t: any(a - EPS <= t <= b + EPS for a, b in spans)
+        marks = [m for m in marks if not within(m[0])]
+        self.pieces = [p for p in self.pieces if not within(p.at)]
         self.scenes = scenes_in(marks, max([p.until for p in self.pieces], default=0.0))
         if not self.scenes:
             raise sb.BuildError("There are no songs in that Ableton set to make scenes from.")
