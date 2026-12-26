@@ -14,9 +14,11 @@ import copy
 import filecmp
 import gzip
 import itertools
+import json
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import struct
@@ -618,12 +620,104 @@ def audio_info(path):
         raise BuildError(f"Can't read '{path}'. Convert it to WAV or AIFF and try again.")
 
 
-def write_click(path, song, markers):
+# The click and voice you picked in the app's Settings, kept in the 'Sounds' folder.
+# `turn` goes up with every change, so a sync knows to put the new sounds in.
+CLICKS = ("beep", "wood", "stick", "cowbell", "soft", "own")
+PLAIN = {"click": "beep", "voice": "", "turn": 0}
+sounds = {**PLAIN, "folder": None}
+
+
+def use_sounds(base):
+    """Read what you picked. `base` is the folder that holds 'Cues' and 'Sounds'."""
+    now = {**PLAIN, "folder": Path(base) / "Sounds"}
+    try:
+        kept = json.loads((now["folder"] / "sounds.json").read_text(encoding="utf-8"))
+        now.update({k: kept[k] for k in PLAIN if isinstance(kept.get(k), type(PLAIN[k]))})
+    except (OSError, ValueError, AttributeError):
+        pass
+    if now["click"] not in CLICKS:
+        now["click"] = "beep"
+    sounds.update(now)
+
+
+def read_sound(path):
+    """The samples of a short recording: one channel at RATE, 16 bits."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for source in (path, Path(tmp) / "plain.wav"):
+            if source is not path:                   # wave doesn't know this kind, but macOS does
+                try:
+                    subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", str(path), str(source)],
+                                   check=True, capture_output=True, timeout=60)
+                except (OSError, subprocess.SubprocessError):
+                    break
+            try:
+                with wave.open(str(source), "rb") as w:
+                    channels, size, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+                    raw = w.readframes(min(w.getnframes(), 60 * rate))
+            except (wave.Error, EOFError, OSError):
+                continue
+            step, top = channels * size, 1 << 8 * size - 1
+            unsigned = size == 1
+            one = lambda at: (int.from_bytes(raw[at:at + size], "little", signed=not unsigned) - (top if unsigned else 0)) / top
+            mono = [sum(one(i + c * size) for c in range(channels)) / channels for i in range(0, len(raw) - step + 1, step)]
+            if rate != RATE and mono:
+                far, last = len(mono) * RATE // rate, len(mono) - 1
+                mono = [mono[min(last, k)] * (1 - x) + mono[min(last, k + 1)] * x
+                        for k, x in (divmod(i * rate / RATE, 1) for i in range(far)) for k in [int(k)]]
+            return array.array("h", (max(-32767, min(32767, int(v * 32767))) for v in mono))
+    raise BuildError(f"I can't read '{path.name}'. Save it as a WAV file and try again.")
+
+
+def trimmed(samples, before=0.0, loudest=0.8):
+    """From where the sound starts, `before` seconds early, as loud as the others."""
+    top = max(map(abs, samples), default=0)
+    if top < 30:
+        raise BuildError("That recording is silent.")
+    first = next(i for i, v in enumerate(samples) if abs(v) > top * .08)
+    by = loudest * 32767 / top
+    return array.array("h", (int(v * by) for v in samples[max(0, first - int(before * RATE)):]))
+
+
+def write_wav(path, samples):
+    if sys.byteorder == "big":
+        samples = samples[:]
+        samples.byteswap()
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(samples.tobytes())
+
+
+def ticks(kind=None):
+    """The click's three sounds: the first beat, the big beats of 6/8 and the like, and the others."""
+    kind = kind or sounds["click"]
+
+    def make(level, long, parts, attack=0.0, noise=0.0):
+        rng = random.Random(1)
+        return array.array("h", (int(32767 * level * min(1, i / (attack * RATE + 1e-9) if attack else 1) * (
+            sum(a * math.sin(2 * math.pi * f * i / RATE) * math.exp(-i / (RATE * d)) for f, a, d in parts)
+            + (noise * (rng.random() * 2 - 1) * math.exp(-i / (RATE * .004)) if noise else 0))) for i in range(int(RATE * long))))
+    if kind == "own":
+        try:
+            first = read_sound(sounds["folder"] / "Click 1.wav")
+            other = sounds["folder"] / "Click 2.wav"
+            again = read_sound(other) if other.exists() else array.array("h", (int(v * .6) for v in first))
+            return first, again, array.array("h", (int(v * .8) for v in again))
+        except (BuildError, OSError, TypeError):
+            kind = "beep"
+    if kind == "wood":
+        return [make(v, .08, [(f, .7, .012), (f * 2.42, .3, .006)], noise=.12) for f, v in ((1180, .85), (900, .7), (780, .5))]
+    if kind == "stick":
+        return [make(v, .06, [(f, .5, .005), (f * 1.61, .25, .004)], noise=.5) for f, v in ((2600, .85), (2100, .65), (1900, .45))]
+    if kind == "cowbell":
+        return [make(v, .14, [(f, .4, .035), (f * 1.48, .4, .03), (f * 3.1, .15, .01)]) for f, v in ((640, .85), (560, .65), (560, .42))]
+    if kind == "soft":
+        return [make(v, .12, [(f, .8, .03), (f * 2, .15, .015)], attack=.003) for f, v in ((880, .7), (660, .55), (587, .42))]
+    return [make(v, .05, [(f, 1, .012)]) for f, v in ((1600, .8), (1200, .6), (1000, .45))]
+
+
+def write_click(path, song, markers, kind=None):
     """A click for the count-in and every section, following the tempo map."""
-    def tick(freq, level):
-        return array.array("h", (int(32767 * level * math.sin(2 * math.pi * freq * i / RATE)
-                                     * math.exp(-i / (RATE * .012))) for i in range(RATE // 20)))
-    strong, medium, weak = tick(1600, .8), tick(1200, .6), tick(1000, .45)
+    strong, medium, weak = ticks(kind)
     samples = array.array("h", bytes(2 * math.ceil(markers[-1][0] * RATE)))
     count_in = [Section("", song.count_in, song.sections[0].sig)]
     for start, sig in bar_starts(count_in + song.sections):
@@ -633,18 +727,14 @@ def write_click(path, song, markers):
             at = round(seconds_at(markers, start + beat * 4 / sig[1]) * RATE)
             chunk = sound[:max(0, len(samples) - at)]
             samples[at:at + len(chunk)] = chunk
-    if sys.byteorder == "big":
-        samples.byteswap()
-    with wave.open(str(path), "wb") as w:
-        w.setparams((1, 2, RATE, 0, "NONE", ""))
-        w.writeframes(samples.tobytes())
+    write_wav(path, samples)
 
 
 def speak(text, path):
     """Say text into a WAV with the computer's own voice. False if it has none."""
     system = platform.system()
     if system == "Darwin":
-        cmd = ["say", "-o", str(path), "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "--", text]
+        cmd = ["say", *(["-v", sounds["voice"]] if sounds["voice"] else []), "-o", str(path), "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "--", text]
     elif system == "Windows":
         quote = lambda s: "'" + str(s).replace("'", "''") + "'"
         cmd = ["powershell", "-NoProfile", "-Command",
@@ -660,11 +750,16 @@ def speak(text, path):
     return path.is_file() and path.stat().st_size > 1000
 
 
+def spoken_as(name):
+    """What a spoken cue's file is called. Another voice gets files of its own."""
+    return re.sub(r"[^A-Za-z0-9 _-]", "_", name) + (f" ({re.sub(r'[^A-Za-z0-9 _-]', '_', sounds['voice'])})" if sounds["voice"] else "")
+
+
 def find_cue(name, cues_dir):
     """Your own recording: 'Verse 1.wav', else 'Verse.wav'."""
     if not cues_dir.is_dir():
         return None
-    recordings = {p.stem.lower(): p for p in cues_dir.iterdir() if p.suffix.lower() in AUDIO}
+    recordings = {p.stem.lower(): p for p in cues_dir.iterdir() if p.suffix.lower() in AUDIO and not p.name.startswith(".")}
     return recordings.get(name.lower()) or recordings.get(re.sub(r"\s*\d+$", "", name.lower()))
 
 
@@ -1271,10 +1366,9 @@ class Shelf:
                 return audio_info(target), rel
 
     def cue(self, name, cues_dir):
-        safe = f"Cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', name)}"
-        mine = find_cue(name, cues_dir)
+        safe, mine = f"Cue - {spoken_as(name)}", find_cue(name, cues_dir)
         if mine:
-            return self.add(mine, safe + mine.suffix.lower())
+            return self.add(mine, f"My cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', name)}{mine.suffix.lower()}")
         target, rel, there = self.spot(safe + ".wav")
         if target.exists():                          # spoken last time
             return audio_info(target), rel
@@ -1496,6 +1590,7 @@ def sig_number(sig):
 
 def build(songs, name, template, cues_dir, out_dir, log=None):
     """(the new set, notes). `log`, a dict, is filled with what went where."""
+    use_sounds(Path(cues_dir).parent)
     live = LiveSet(template)
     if live.flows and songs[-1].after == "continue":    # there's no next song, only the looping clicks
         songs = songs[:-1] + [replace(songs[-1], after="stop")]

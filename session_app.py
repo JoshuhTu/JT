@@ -8,8 +8,11 @@ It runs on this computer only: a small server that answers nobody else, and a
 window that talks to it. Keep this file and the 'app' folder next to
 session_builder.py. Needs Python 3.8+ and nothing else.
 """
+import base64
 import contextlib
+import functools
 import hashlib
+import itertools
 import io
 import json
 import os
@@ -28,6 +31,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 try:
     import session_builder as sb
@@ -333,6 +337,7 @@ class Desk:
         self.built = set()                           # the sets this window may open
         self.reading, self.joining = threading.Lock(), threading.Lock()
         self.gate = threading.Semaphore(4)
+        sb.use_sounds(base)
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
         self.report = (None, None)                   # the same for the template
         self.coming, self.missed = {}, set()         # stems on their way from Dropbox, and ones that didn't come
@@ -535,6 +540,110 @@ class Desk:
                     folder.rmdir()
                 raise
         return {"folder": str(folder), "gone": gone}
+
+    # ---- the click and the cues
+
+    def cue_names(self):
+        folder, names = self.base / "Cues", [str(n + 1) for n in range(len(tools.NUMBERS))] + tools.SAY
+        mine = sorted(p.stem for p in folder.iterdir() if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")) \
+            if folder.is_dir() else []
+        there = {n.lower() for n in names} | {n.lower() for n in tools.NUMBERS}
+        return names + [n for n in mine if n.lower() not in there]
+
+    def my_cue(self, name):
+        """Your recording of this cue, or None. A number can be called '1' or 'One'."""
+        folder, number = self.base / "Cues", name.isdigit() and 0 < int(name) <= len(tools.NUMBERS)
+        return sb.find_cue(name, folder) or (sb.find_cue(tools.NUMBERS[int(name) - 1], folder) if number else None)
+
+    def retire(self, path):
+        """Your old recordings go into a folder of their own."""
+        old = path.parent / "Replaced"
+        old.mkdir(exist_ok=True)
+        target = next(t for n in itertools.count(1) for t in [old / f"{path.stem}{f' {n}' if n > 1 else ''}{path.suffix}"] if not t.exists())
+        os.replace(path, target)
+
+    def sounds(self, ask):
+        """Change the click, the voice or your own cues, and say what they are now."""
+        with self.lock:
+            sb.use_sounds(self.base)
+            folder, now, changed, clicked = self.base / "Sounds", {k: sb.sounds[k] for k in sb.PLAIN}, False, False
+            cues = self.base / "Cues"
+            if ask.get("click") in sb.CLICKS and ask["click"] != now["click"]:
+                if ask["click"] == "own" and not (folder / "Click 1.wav").exists():
+                    raise Refused("Choose a sound for the first beat, then your own click is ready.")
+                now["click"], clicked = ask["click"], True
+            if ask.get("own") in (1, 2):
+                for picked in pick_files("Choose the sound for the first beat" if ask["own"] == 1 else "Choose the sound for the other beats"):
+                    sound = sb.trimmed(sb.read_sound(picked), 0.0, .85 if ask["own"] == 1 else .6)[:sb.RATE // 5]
+                    fade = min(len(sound), sb.RATE // 100)
+                    for i in range(fade):
+                        sound[-1 - i] = sound[-1 - i] * i // fade
+                    folder.mkdir(exist_ok=True)
+                    sb.write_wav(folder / f"Click {ask['own']}.wav", sound)
+                    if (folder / "Click 1.wav").exists():
+                        now["click"] = "own"
+                    clicked = True
+            if "voice" in ask and ask["voice"] in [""] + [v for v, _ in voices()] and ask["voice"] != now["voice"]:
+                now["voice"], changed = ask["voice"], True
+            name = plain(str(ask.get("cue", "")), "cue", 80)
+            if name and name in self.cue_names():
+                exact = lambda: [p for p in cues.iterdir() if p.suffix.lower() in sb.AUDIO and p.stem.lower() in
+                                 {name.lower(), *([tools.NUMBERS[int(name) - 1].lower()] if name.isdigit() else [])}] if cues.is_dir() else []
+                picked = pick_files(f"Choose your recording of {name}") if ask.get("do") == "choose" else []
+                if picked or ask.get("do") == "drop":
+                    old = exact()
+                    ready = keep_sound(picked[0], cues, name) if picked else None
+                    for path in old:
+                        self.retire(path)
+                    if ready:
+                        os.replace(ready, cues / f"{name}{ready.suffix}")
+                    changed = changed or bool(old or ready)
+            if ask.get("add"):
+                for picked in pick_files("Choose your cue recordings. Each file's name is its cue", True):
+                    ready = keep_sound(picked, cues, picked.stem)
+                    for path in [p for p in cues.iterdir() if p.suffix.lower() in sb.AUDIO and p.stem.lower() == picked.stem.lower()]:
+                        self.retire(path)
+                    os.replace(ready, cues / f"{picked.stem}{ready.suffix}")
+                    changed = True
+            if changed or clicked:
+                now["turn"] += 1
+                folder.mkdir(exist_ok=True)
+                write(folder / "sounds.json", json.dumps(now))
+                sb.use_sounds(self.base)
+            if clicked:
+                tools.new_clicks(self.base)
+            mine = [(n, self.my_cue(n)) for n in self.cue_names()]
+            return {"click": now["click"], "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
+                    "voices": voices(), "cues": [[n, p.name if p else "", bool(p) and (p.stem.lower() == n.lower() or n.isdigit())] for n, p in mine],
+                    "tones": self.tones(), "changed": changed}
+
+    def tones(self):
+        """The click's three sounds for the preview, as 16-bit samples."""
+        out = []
+        for sound in sb.ticks():
+            if sys.byteorder == "big":
+                sound.byteswap()
+            out.append(base64.b64encode(sound.tobytes()).decode())
+        return out
+
+    def hear(self, ask):
+        """A click or a cue to listen to, as a file."""
+        sb.use_sounds(self.base)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sound.wav"
+            if ask.get("click") in sb.CLICKS:
+                sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", 1, (4, 4)), sb.Section("", 1, (6, 8))]),
+                               sb.tempo_markers([(0.0, 90)], 7), ask["click"])
+                return path.read_bytes()
+            name = plain(str(ask.get("cue", "")), "cue", 80)
+            if name not in self.cue_names():
+                raise Refused("I don't know that cue.")
+            mine = self.my_cue(name)
+            if mine:
+                return mine.read_bytes()
+            if not sb.speak(tools.NUMBERS[int(name) - 1] if name.isdigit() else name, path):
+                raise Refused("This computer has no voice to say that.")
+            return path.read_bytes()
 
     def prepare(self, ask):
         """Add the live cues and looping clicks to the template."""
@@ -794,6 +903,50 @@ def pick_folder(prompt):
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def pick_files(prompt, many=False):
+    """Audio files you choose. [] if you change your mind."""
+    if not MAC:
+        raise Refused("Choosing a file only works on a Mac so far. Put recordings in 'Cues' instead.")
+    prompt = prompt.replace("\\", "").replace('"', "'")
+    one = f'choose file with prompt "{prompt}" of type {{"public.audio"}}'
+    lines = ["tell current application to activate", 'set out to ""', f"set picked to {one} with multiple selections allowed" if many
+             else f"set picked to {{{one}}}", "repeat with f in picked", "set out to out & POSIX path of f & linefeed", "end repeat", "out"]
+    out = subprocess.run(["osascript", *(x for line in lines for x in ("-e", line))], capture_output=True, text=True)
+    return [Path(x) for x in out.stdout.splitlines() if x.strip()] if out.returncode == 0 else []
+
+
+def keep_sound(path, folder, name):
+    """A copy of a recording under a passing name, as WAV when this Mac can make one."""
+    plain(name, "cue", 80)
+    if "/" in name or name.startswith("."):
+        raise Refused(f"'{name}' can't be the name of a cue.")
+    folder.mkdir(exist_ok=True)
+    if path.suffix.lower() == ".wav" or not MAC:
+        sb.read_sound(path)                          # says so now if it can't be played
+        ready = folder / f".{name}.part{path.suffix.lower()}"
+        shutil.copyfile(path, ready)
+        return ready
+    ready = folder / f".{name}.part.wav"
+    done = subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{sb.RATE}", str(path), str(ready)], capture_output=True)
+    if done.returncode:
+        ready.unlink(missing_ok=True)
+        raise Refused(f"I can't read '{path.name}'. Save it as a WAV file and try again.")
+    return ready
+
+
+@functools.lru_cache(1)
+def voices():
+    """[[name, language]] of the voices on this Mac."""
+    if not MAC:
+        return []
+    try:
+        text = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = [[m[1].strip(), m[2]] for m in re.finditer(r"(?m)^(.+?)\s+([a-z]{2,3}[_-]\w+)\s+#", text)]
+    return sorted(found, key=lambda v: (not v[1].startswith("en"), v[1], v[0]))
+
+
 def show(path, how):
     if MAC:
         subprocess.run(["open"] + {"live": [], "finder": ["-R"], "text": ["-t"]}[how] + [str(path)], check=False)
@@ -850,6 +1003,12 @@ class Handler(BaseHTTPRequestHandler):
         self.desk.seen = time.time()
         if url.path == "/api/file":
             return self.file(urllib.parse.parse_qs(url.query).get("path", [""])[0])
+        if url.path == "/api/hear":
+            try:
+                body = self.desk.hear({k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()})
+            except (Refused, sb.BuildError, OSError) as e:
+                return self.reply(404, {"error": str(e)})
+            return self.reply(200, body, "application/octet-stream")
         if url.path == "/api/library":
             return self.work(self.desk.library, None)
         self.reply(404, {"error": "I don't know that one."})
@@ -889,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")

@@ -198,7 +198,12 @@ The old one goes into `Backup`.
 - `LIVE CUES` has a clip for every section name and calls like "One more time", in
   Session View scenes at the bottom. Start one and only that cue plays, while the
   arrangement or your other clips go on. It sounds the same at any tempo, and
-  you can drag it into the arrangement. **Update the cues** adds new recordings
+  you can drag it into the arrangement. The counts at the top, like `1 2 3 4 (4/4)`
+  and the pickup `3 4 (4/4)`, do follow the tempo. Each lasts a bar with every
+  number on its own beat, so start them on the bar. There are counts for 4/4, 3/4,
+  2/4, 5/4, 6/4, 6/8, 9/8, 12/8, 5/8, 7/8 and any other time signature your songs
+  use. Your own numbers go in `Cues` as `1.wav`, `2.wav` and so on.
+  **Update the cues** adds new recordings
   from `Cues` and section names from new songs.
 - `4/4 FLOWS` and `6/8 FLOWS` have a click for each BPM in Arrangement View. The
   tempos and the click come from your scenes with names like `62 BPM`, or else
@@ -232,7 +237,16 @@ it don't sync back to the setlist, so make it again after you change things.
 **Show** in both tabs switches between the tracks as they play in the
 Arrangement, in Session, or both.
 
-## Leaving out tracks
+## Naming, grouping and leaving out tracks
+
+Stems without a track of their own get a new one, in the group that fits:
+`Wurli` goes with your keys, `Oohs` with your vocals, `Shaker` with your drums.
+To choose yourself, click a track in the app and change its **Name** or **Group**.
+In `song.txt` or on a setlist line that's `tracks`:
+
+```
+tracks: Wurli = Rhodes > KEYS; Track 7.wav > CHOIR; Oohs > no group
+```
 
 `leave out` in `song.txt` skips stems, by track name or file name. The audio
 stays in the folder:
@@ -324,6 +338,10 @@ for G. You hear the new keys and tempos in Live. **Play** uses the recorded ones
 only changes the setlist, and mute and solo only change what you hear in the app.
 
 ## Voice cues
+
+In the app's **Settings** you can pick another click sound or voice, or use your
+own recordings for the click and for any cue. What you replace is kept in
+`Cues/Replaced`. Sync a setlist you built before to put the new sounds in.
 
 Cues use your computer's built-in voice. To use your own recordings, put them in
 `Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.

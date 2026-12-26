@@ -117,6 +117,61 @@ class Tools(Base):
         self.assertEqual(len(self.places(live, "6/8 BPMs")), len(tools.USUAL) // 2)
         self.assertEqual(self.places(live, "6/8 BPMs"), self.places(live, "TEMPO")[-(len(tools.USUAL) // 2):])
 
+    def test_every_time_signature(self):
+        names = {sig: [n for n, _ in tools.counts(sig)] for sig in tools.METERS}
+        self.assertEqual(names[4, 4], ["1 2 3 4 (4/4)", "2 3 4 (4/4)", "3 4 (4/4)"])
+        self.assertEqual(names[3, 4], ["1 2 3 (3/4)", "2 3 (3/4)"])
+        self.assertEqual(names[6, 8], ["1 2 (6/8 big beats)", "1 2 3 4 5 6 (6/8)", "4 5 6 (6/8)"])
+        for sig, rows in ((sig, tools.counts(sig)) for sig in [*tools.METERS, (15, 8), (11, 8), (2, 2)]):
+            self.assertTrue(rows)
+            for _, beats in rows:                    # every number is inside the bar
+                self.assertTrue(all(0 <= at < sb.bar_beats(sig) for at, _ in beats), sig)
+
+    def test_numbers_land_on_their_beats(self):
+        cues = self.dir / "Cues"
+        cues.mkdir()
+        for n in range(1, 13):                       # half a second of nothing, then the number
+            quiet = [0] * 24000
+            sb.write_wav(cues / f"{n}.wav", sb.array.array("h", quiet + [9000] * 4800))
+        got = tools.prepare(self.dir, flows=False)
+        live = self.root()
+        names = [value(s, "Name") for s in live.find("Scenes")]
+        self.assertIn("2 3 4 (4/4)", names)
+        self.assertNotIn("1", names)                 # the numbers aren't cues of their own
+        self.assertEqual(len(names), 3 + got["cues"])
+        clip = next(c for c in live.iter("AudioClip") if value(c, "Name") == "2 3 4 (4/4)")
+        self.assertEqual((value(clip, "IsWarped"), float(value(clip, "CurrentEnd"))), ("true", 4))
+        sound = sb.read_sound(self.dir / "Samples" / "Live Cues" / "Count 2 3 4 4-4.wav")
+        beat = 60 / 84 * sb.RATE
+        loud = [i for i, v in enumerate(sound) if abs(v) > 3000]
+        starts = [i for k, i in enumerate(loud) if k == 0 or i - loud[k - 1] > 2000]
+        self.assertEqual([round(i / beat, 2) for i in starts], [1, 2, 3])
+
+    def test_a_new_click_goes_into_the_clicks_you_have(self):
+        folder = self.dir / "Samples" / "BPM Clicks"
+        folder.mkdir(parents=True)
+        path = folder / "62 BPM 6-8.wav"
+        sb.write_click(path, tools.SimpleNamespace(count_in=0, sections=[sb.Section("", 5, (6, 8))]), sb.tempo_markers([(0.0, 62)], 15))
+        was = path.read_bytes()
+        (self.dir / "Sounds").mkdir()
+        (self.dir / "Sounds" / "sounds.json").write_text('{"click": "wood", "turn": 1}')
+        sb.use_sounds(self.dir)
+        self.addCleanup(sb.sounds.update, {**sb.PLAIN})
+        tools.new_clicks(self.dir)
+        self.assertEqual(len(was), len(path.read_bytes()))
+        self.assertNotEqual(was, path.read_bytes())
+
+    def test_syncing_puts_the_new_click_in(self):
+        als = self.make("Ant\n")
+        self.assertEqual(sync.compare(self.read(als), "Ant\n", self.dir / "Songs")[0], "same")
+        (self.dir / "Sounds").mkdir()
+        (self.dir / "Sounds" / "sounds.json").write_text('{"click": "cowbell", "turn": 1}')
+        sb.use_sounds(self.dir)
+        self.addCleanup(sb.sounds.update, {**sb.PLAIN})
+        self.assertNotEqual(sync.compare(self.read(als), "Ant\n", self.dir / "Songs")[0], "same")
+        self.assertIn("notes", sync.sync(als, "Ant\n", "Set", self.dir / "Songs", self.template, self.dir / "Cues"))
+        self.assert_same_set(als, self.make("Ant\n"))
+
 
 class Guests(Base):
     def test_two_songs_added_in_live(self):

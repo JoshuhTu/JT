@@ -4,14 +4,17 @@ LIVE CUES has one Session View clip for each cue, in scenes that play nothing el
 The 4/4 FLOWS and 6/8 FLOWS folders have a click for each tempo in Arrangement View,
 with markers that make AbleSet loop it. session_builder.py puts those after the last song.
 """
+import array
 import copy
 import datetime
 import gzip
 import os
 import re
 import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import session_builder as sb
@@ -25,6 +28,35 @@ SAY = ["Intro", "Verse", "Verse 1", "Verse 2", "Verse 3", "Verse 4", "Pre Chorus
        "Instrumental", "Turnaround", "Breakdown", "Solo", "Rap", "Outro", "Ending",
        "One more time", "Last time", "Repeat", "Keep going", "Build", "Hold", "Break", "All in", "Band out", "Drums in",
        "Just drums", "Just keys", "Just vocals", "Softly", "Big ending", "Key change", "Stand by", "Stop"]
+
+# Numbers to count in with. '1.wav' or 'One.wav' in the Cues folder is your own voice.
+NUMBERS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+METERS = [(4, 4), (3, 4), (2, 4), (5, 4), (6, 4), (6, 8), (9, 8), (12, 8), (5, 8), (7, 8)]
+
+
+def counts(sig):
+    """[(name, [(beat, number)])]: the bar of counting you'd want in this time signature, and its pickups.
+
+    6/8, 9/8 and 12/8 count their big beats. 6/8 is slow enough to count all six as well.
+    """
+    top, bottom = sig
+    step, out = 4 / bottom, []
+
+    def add(numbers, size, note=""):
+        said = " ".join(map(str, numbers))
+        out.append((f"{said} ({top}/{bottom}{note})", [((n - 1) * size, n) for n in numbers]))
+    if bottom >= 8 and top % 3 == 0 and top > 3:
+        big = top // 3
+        for first in range(1, max(2, big)):
+            add(range(first, big + 1), 3 * step, " big beats" if top == 6 else "")
+        if top == 6:
+            add(range(1, 7), step)
+            add(range(4, 7), step)
+    elif top <= len(NUMBERS):
+        firsts = [1] + [n for n in range(2, top) if top - n < (4 if bottom < 8 else 3)]
+        for first in firsts:
+            add(range(first, top + 1), step)
+    return out
 
 
 # ------------------------------------------------------------ what the builder needs
@@ -123,19 +155,20 @@ class Template:
 
     # ---- cues
 
-    def add_cues(self, cues_dir, samples, more=()):
+    def add_cues(self, cues_dir, samples, more=(), meters=()):
         """One clip for each cue. Doing it again brings the cues up to date."""
         names = list(SAY)
         if cues_dir.is_dir():
             more = [p.stem for p in sorted(cues_dir.iterdir()) if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")] + list(more)
+        numbers = {n.lower() for n in NUMBERS} | {str(n + 1) for n in range(len(NUMBERS))}
         for name in more:
-            if name.lower() not in {n.lower() for n in names}:
+            if name.lower() not in numbers and name.lower() not in {n.lower() for n in names}:
                 names.append(name)
         samples.mkdir(parents=True, exist_ok=True)
 
         def sound(name):
             mine = sb.find_cue(name, cues_dir)
-            path = mine or samples / (re.sub(r"[^A-Za-z0-9 _-]", "_", name) + ".wav")
+            path = mine or samples / f"{sb.spoken_as(name)}.wav"
             if not mine and not path.exists():
                 spare = path.with_name(f".{path.stem}.part.wav")
                 if not sb.speak(name, spare):
@@ -145,6 +178,7 @@ class Template:
             return sb.audio_info(path)
         with ThreadPoolExecutor(4) as pool:
             sounds = [(n, a) for n, a in zip(names, pool.map(sound, names)) if a]
+        counted = self.count_clips(cues_dir, samples, list(dict.fromkeys(METERS + list(meters)))) if sounds else []
         if not sounds:
             raise sb.BuildError("There's no voice here to speak the cues, and no recordings in the 'Cues' folder.")
         if len(sounds) < len(names):
@@ -162,7 +196,7 @@ class Template:
 
         scenes = self.live.find("Scenes")
         count, free = len(scenes), 1 + max(int(s.get("Id")) for s in scenes)
-        for k, name in enumerate([CUES] + [n for n, _ in sounds]):
+        for k, name in enumerate([CUES] + [n for n, *_ in counted + sounds]):
             el = copy.deepcopy(scenes[0])
             el.set("Id", str(free + k))
             for path, v in (("Name", name if k else f"{CUES}:"), ("Annotation", ""), ("Color", 13 if k else 14), ("IsTempoEnabled", False),
@@ -175,16 +209,61 @@ class Template:
                 for el in list(v):
                     v.remove(el)
             sb.val(blank, "HasStop", owner is track) # everything else plays on
-            for k, (name, audio) in enumerate([("", None)] + sounds):
+            for k, (name, audio, *bar) in enumerate([("", None)] + counted + sounds):
                 slot = copy.deepcopy(blank)
                 slot.set("Id", str(count + k))
                 if owner is track and audio and slot.find("ClipSlot/Value") is not None:
-                    el = self.clip(track, name, audio, 0.0, audio.seconds, [(0.0, 0.0), (0.5, 1.0)])
+                    if bar:                          # a count follows the tempo
+                        el = self.clip(track, name, audio, 0.0, bar[0], [(0.0, 0.0), (audio.seconds, bar[0])])
+                    else:
+                        el = self.clip(track, name, audio, 0.0, audio.seconds, [(0.0, 0.0), (0.5, 1.0)])
+                        sb.val(el, "IsWarped", False)    # it sounds the same at every tempo
                     el.set("Id", "0")
-                    sb.val(el, "IsWarped", False)    # it sounds the same at every tempo
                     slot.find("ClipSlot/Value").append(el)
                 slots.append(slot)
-        return len(sounds)
+        return len(counted) + len(sounds)
+
+    def count_clips(self, cues_dir, samples, meters):
+        """[(name, audio, beats)]: a bar for each count, every number on its beat and silence before a pickup."""
+        words = {}
+
+        def word(n):
+            mine = next((m for m in (sb.find_cue(str(n), cues_dir), sb.find_cue(NUMBERS[n - 1], cues_dir)) if m), None)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = mine or Path(tmp) / f"{n}.wav"
+                if not mine and not sb.speak(NUMBERS[n - 1], path):
+                    return None
+                try:
+                    return sb.trimmed(sb.read_sound(path), .03)
+                except sb.BuildError:
+                    if mine:
+                        self.notes.append(f"I couldn't use '{mine.name}', so the counts with {n} are missing.")
+                    return None
+        wanted = [(name, sig, beats) for sig in meters for name, beats in counts(sig)]
+        every = sorted({n for *_, beats in wanted for _, n in beats})
+        with ThreadPoolExecutor(4) as pool:
+            words = {n: w for n, w in zip(every, pool.map(word, every)) if w}
+        out = []
+        for name, sig, beats in wanted:
+            if not all(n in words for _, n in beats):
+                continue
+            beat = 60 / (72 if sig[1] >= 8 else 84)  # in the middle of the usual tempos, so Live stretches it little
+            bar, size = sb.bar_beats(sig), (beats[1][0] - beats[0][0]) * beat
+            sound = array.array("h", bytes(2 * round(bar * beat * sb.RATE)))
+            for at, n in beats:
+                said, first = words[n], round((at * beat - .03) * sb.RATE)
+                said = said[max(0, -first):round(size * sb.RATE)]
+                first, soft = max(0, first), round(.02 * sb.RATE)
+                said = said[:len(sound) - first]
+                for i in range(min(soft, len(said))):
+                    said[-1 - i] = said[-1 - i] * i // soft
+                sound[first:first + len(said)] = said
+            path = samples / f"Count {sb.spoken_as(name.replace('/', '-').replace('(', '').replace(')', ''))}.wav"
+            spare = path.with_name(f".{path.stem}.part.wav")
+            sb.write_wav(spare, sound)
+            os.replace(spare, path)
+            out.append((name, sb.audio_info(path), bar))
+        return out
 
     def slot_lists(self, count):
         for owner in [*self.tracks, self.main]:
@@ -347,16 +426,31 @@ class Template:
         return kept
 
 
+def new_clicks(base):
+    """Write the BPM clicks your sets play again, with the click you use now. The clips stay as they are."""
+    for path in sorted((base / "Samples" / "BPM Clicks").glob("*.wav")):
+        m = re.fullmatch(r"([\d.]+) BPM (\d+)-(\d+)", path.stem)
+        if m:
+            sig = (int(m[2]), int(m[3]))
+            spare = path.with_name(f".{path.stem}.part.wav")
+            sb.write_click(spare, SimpleNamespace(count_in=0, sections=[sb.Section("", LEAD + BARS, sig)]),
+                           sb.tempo_markers([(0.0, float(m[1]))], (LEAD + BARS) * sb.bar_beats(sig)))
+            os.replace(spare, path)
+
+
 def prepare(base, cues=True, flows=True):
     """{'cues': how many, 'flows': how many, 'backup': the old template, 'notes': [...]}"""
+    sb.use_sounds(base)
     job = Template(base / "template.als")
-    names = []
+    names, meters = [], []
     for path in sorted((base / "Songs").glob("*/song.txt")) if (base / "Songs").is_dir() else []:
         try:
-            names += [s.name for s in sb.read_song(path.parent).sections]
+            sections = sb.read_song(path.parent).sections
+            names += [s.name for s in sections]
+            meters += [s.sig for s in sections]
         except (sb.BuildError, OSError, UnicodeDecodeError):
             pass
-    out = {"cues": job.add_cues(base / "Cues", base / "Samples" / "Live Cues", names) if cues else 0,
+    out = {"cues": job.add_cues(base / "Cues", base / "Samples" / "Live Cues", names, meters) if cues else 0,
            "flows": job.add_flows(base / "Samples" / "BPM Clicks") if flows else 0}
     if not out["cues"] and not out["flows"]:
         return {**out, "backup": "", "notes": job.notes}
