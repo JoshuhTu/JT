@@ -53,7 +53,7 @@ LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
-SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks"}     # settings the app may change
+SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks", "timecode"}     # settings the app may change
 
 
 class Refused(Exception):
@@ -97,6 +97,8 @@ def save_song(folder, settings, order=None):
         if name not in SAVED:
             raise Refused(f"I can't change '{name}'.")
         value = plain(str(value), name, 5000)
+        if name == "timecode":
+            value = sb.timecode_tools().parse(value, "This song")
         hits = [i for i, x in enumerate(top)
                 if re.sub(r"(^|\s)#(\s.*|$)", "", x).partition(":")[0].strip().lower() == name]
         for i in reversed(hits[:-1] if value or name == "play in" else hits):
@@ -296,6 +298,8 @@ def template_report(path):
     checks.append(["Optional", "Add an audio track named TEMPO to lead the tempo without being heard"] if live.tempo is None else
                   ["Fix", "Set TEMPO's output to Sends Only, or you'll hear the click twice"] if live.tempo_is_heard() else
                   ["Ready", "TEMPO track, silent, leads the tempo with a copy of the click"])
+    if live.timecode is not None:
+        checks.append(["Ready", f"{live.name(live.timecode)} track, on a bus of its own when you turn on timecode in Settings"])
     for kind, flag, label, why in (("click", "+CLICK", "Click", "so AbleSet knows it is the click"),
                                    ("cues", "+GUIDE", "Guide", "so AbleSet mutes it when you jump or loop")):
         there, marked = flagged(kind, flag)
@@ -573,7 +577,7 @@ class Desk:
         os.replace(path, target)
 
     def sounds(self, ask):
-        """Change the click, the voice or your own cues, and say what they are now."""
+        """Change the click, the voice, your own cues or the timecode, and say what they are now."""
         with self.lock:
             sb.use_sounds(self.base)
             folder, now, changed, clicked = self.base / "Sounds", {k: sb.sounds[k] for k in sb.PLAIN}, False, False
@@ -615,7 +619,10 @@ class Desk:
                         self.retire(path)
                     os.replace(ready, cues / f"{picked.stem}{ready.suffix}")
                     changed = True
-            if changed or clicked:
+            timed = {k: ask[k] for k, known in (("timecode", ("", *sb.TIMECODES)), ("output", range(65)))
+                     if k in ask and type(ask[k]) is type(sb.PLAIN[k]) and ask[k] in known and ask[k] != now[k]}
+            now.update(timed)
+            if changed or clicked or timed:
                 now["turn"] += 1
                 folder.mkdir(exist_ok=True)
                 write(folder / "sounds.json", json.dumps(now))
@@ -625,7 +632,7 @@ class Desk:
             mine = [(n, self.my_cue(n)) for n in self.cue_names()]
             return {"click": now["click"], "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
                     "voices": voices(), "cues": [[n, p.name if p else "", bool(p) and (p.stem.lower() == n.lower() or n.isdigit())] for n, p in mine],
-                    "tones": self.tones(), "changed": changed}
+                    "tones": self.tones(), "changed": changed, "timecode": now["timecode"], "output": now["output"]}
 
     def tones(self):
         """The click's three sounds for the preview, as 16-bit samples."""

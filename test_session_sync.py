@@ -63,7 +63,7 @@ class Base(Case):
         out, live = {}, sb.LiveSet(als, self.template)
         for p in sync.pieces_in(live):
             file = p.rel.rsplit("/", 1)[-1]
-            data = (als.parent / p.rel).read_bytes() if p.rel and p.name.endswith((" - Click", " - Tempo", " - Loop click", " - Loop tempo")) else file
+            data = (als.parent / p.rel).read_bytes() if p.rel and (p.name.endswith((" - Click", " - Tempo", " - Loop click", " - Loop tempo")) or " - Timecode " in p.name) else file
             out.setdefault(live.name(p.track), []).append(
                 (round(p.at, 4), round(p.until, 4), round(p.start, 4), p.name, hash(data), p.pitch, p.leader,
                  *(round(f, 4) for f in p.fades), len(p.markers)))
@@ -299,6 +299,16 @@ class Edited(Base):
         self.assertEqual(text, "Ant | after: stop | arrangement: Intro; Chorus; Outro\nBee | after: stop\n")
         self.assertIn("notes", self.sync(als, "\n".join(reversed(text.splitlines()))))
         self.assertEqual([n for _, n in self.marks(als)][-6:], ["Ant {C, 120 BPM}", "> Intro", "> Chorus", "> Outro", "> Ant +LOOP", "STOP"])
+
+    def test_sections_of_one_length_swapped_in_live(self):
+        als = self.make(self.two)
+        self.edit(als, lambda root: shift(root, [0, 12, 28, 44], [0, 28, 12, 44]))
+        who, text, _, _ = sync.compare(self.read(als), self.two, self.dir / "Songs")
+        self.assertEqual((who, text), ("theirs", "Ant | after: stop | arrangement: Intro; Chorus; Verse; Outro\nBee | after: stop\n"))
+        self.assertIn("notes", self.sync(als, text))
+        self.assertEqual(self.marks(als), self.marks(self.make(text)))
+        self.assertEqual([c[2] for c in self.clips(als)["Bass"] if "Ant" in c[3]], [0, 24, 8, 40])
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
 
     def test_a_song_i_cannot_write_down_stays_whole(self):
         als = self.make(self.two)

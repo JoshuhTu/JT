@@ -35,6 +35,7 @@ RATE = 48000
 BEFORE_START = "-63072000"  # Live's time for "value before the first event"
 SEND_OFF = "0.0003162277571"  # -inf dB
 COMPLEX = 4                 # Live's warp mode for every clip, so the tempo can be changed later
+REPITCH = 3                 # but timecode has to speed up and slow down like a tape, or it can't be read
 
 
 class BuildError(Exception):
@@ -76,6 +77,8 @@ class Song:
     left_out: str = ""           # stems that 'leave out' names
     routes: dict = field(default_factory=dict)  # {stem: (track name, group)} from 'tracks'; "" group: work it out
     loop: int = 4                # bars of click to loop after the song
+    timecode: str = ""           # the time you gave it for lights and video, or none
+    starts: str = ""             # the timecode it starts at in this set, if you want timecode
 
     @property
     def flow(self):
@@ -154,7 +157,7 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "audio from", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks"}
+            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks", "timecode"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
@@ -342,7 +345,8 @@ def read_song(folder, overrides=None):
                 sections=sections, tempos=sorted(tempos.items()),
                 stems=leave_out(found, get("leave out"), path), routes=read_routes(found, get("tracks"), path),
                 order=order, recorded_key=get("key"), left_out=get("leave out"),
-                loop=int(loops[1] or 0))
+                loop=int(loops[1] or 0),
+                timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
 
 
 def read_setlist(path, songs_dir, text=None):
@@ -439,6 +443,10 @@ def family(name):
 CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
 
 
+def is_timecode(name):
+    return re.fullmatch(r"(time ?code|ltc|smpte)( (time ?code|ltc|smpte))*", " ".join(words(name))) is not None
+
+
 def words(name):
     name = re.sub(r"\+[A-Za-z:]+", "", name)                 # AbleSet flags
     name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
@@ -480,6 +488,14 @@ def from_session():
     except ImportError as e:
         raise BuildError("This needs session_import.py and session_scenes.py next to session_builder.py.") from e
     return session_import
+
+
+def timecode_tools():
+    try:
+        import session_timecode
+    except ImportError as e:
+        raise BuildError("Timecode needs session_timecode.py next to session_builder.py.") from e
+    return session_timecode
 
 
 def long_stems(folder):
@@ -620,10 +636,12 @@ def audio_info(path):
         raise BuildError(f"Can't read '{path}'. Convert it to WAV or AIFF and try again.")
 
 
-# The click and voice you picked in the app's Settings, kept in the 'Sounds' folder.
+# The click, voice and timecode you picked in the app's Settings, kept in the 'Sounds' folder.
+# `timecode` is its frame rate, "" for none, and `output` the one it plays from, 0 until you pick one.
 # `turn` goes up with every change, so a sync knows to put the new sounds in.
 CLICKS = ("beep", "wood", "stick", "cowbell", "soft", "own")
-PLAIN = {"click": "beep", "voice": "", "turn": 0}
+PLAIN = {"click": "beep", "voice": "", "turn": 0, "timecode": "", "output": 0}
+TIMECODES = ("24", "25", "29.97", "30")
 sounds = {**PLAIN, "folder": None}
 
 
@@ -637,6 +655,8 @@ def use_sounds(base):
         pass
     if now["click"] not in CLICKS:
         now["click"] = "beep"
+    if now["timecode"] not in TIMECODES:
+        now["timecode"] = ""
     sounds.update(now)
 
 
@@ -799,6 +819,10 @@ class Clip:
     def until(self):
         return self.at + self.end - self.start
 
+    @property
+    def warp(self):
+        return REPITCH if self.label == TIMECODE else COMPLEX
+
 
 class LiveSet:
     """Edits a set saved by Live, copying its own track and clip as patterns.
@@ -857,7 +881,13 @@ class LiveSet:
                 box.remove(old)
             for send in self.tempo.iter("Send"):      # nobody should hear this click
                 val(send, "Manual", SEND_OFF)
-        self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo and not self.is_tool(t)]
+        self.timecode = self.find_timecode(audio)
+        if self.timecode is not None and sounds["timecode"]:
+            box = self.events(self.timecode)
+            for old in list(box):
+                box.remove(old)
+        self.originals = [t for t in audio if t is not self.pattern and t is not self.tempo and t is not self.timecode
+                          and not self.is_tool(t)]
         # AbleSet's Sections track, if the template has one, and any MIDI clip to copy.
         self.sections = self.find_sections()
         midi = next(self.tracks.iter("MidiClip"), None)
@@ -904,6 +934,118 @@ class LiveSet:
             self.events(track).append(el)
         return [[(begin + at, x) for at, x in self.flows[kind]] for kind in ("locators", "tempos", "sigs")]
 
+    def find_timecode(self, audio):
+        return next((t for t in audio if is_timecode(self.name(t))), None)
+
+    def timecode_track(self):
+        """Yours, or a new one that only goes where you send it."""
+        if self.timecode is None:
+            self.timecode = self.track(TIMECODE, "+NEVERMUTE", group=NO_GROUP)     # AbleSet leaves it on when you solo
+            for send in self.timecode.iter("Send"):
+                val(send, "Manual", SEND_OFF)
+        return self.timecode
+
+    def output(self, track):
+        """Where a track plays, past the groups it's in."""
+        while track is not None:
+            el = track.find("DeviceChain/AudioOutputRouting/Target")
+            if el is None or el.get("Value") != "AudioOut/GroupTrack":
+                return "" if el is None else el.get("Value")
+            track = next((g for g in self.tracks.findall("GroupTrack") if g.get("Id") == self.parent(track)), None)
+        return "AudioOut/Main"
+
+    def send_to(self, track, output):
+        """`output` is a number, or 0 for nowhere."""
+        for path, value in (("Target", f"AudioOut/External/M{output - 1}" if output else "AudioOut/None"),
+                            ("UpperDisplayString", "Ext. Out" if output else "Sends Only"),
+                            ("LowerDisplayString", str(output) if output else "")):
+            val(track, f"DeviceChain/AudioOutputRouting/{path}", value)
+
+    def timecode_bus(self):
+        """(which return track is for timecode, that track)"""
+        for k, t in enumerate(self.tracks.findall("ReturnTrack")):
+            own = t.find("Name/UserName")
+            if is_timecode(own.get("Value") if own is not None and own.get("Value") else re.sub(r"^[A-L]-", "", self.name(t))):
+                return k, t
+        return None, None
+
+    def add_timecode_bus(self):
+        """A return track for timecode, like the ones your click and guide may have. Every track gets a send for it."""
+        returns, pre = self.tracks.findall("ReturnTrack"), self.live.find("SendsPre")
+        everyone = list(self.tracks) + [t for t in [self.pattern] if not any(t is x for x in self.tracks)]
+        homes, count = [t.find("DeviceChain/Mixer/Sends") for t in everyone], len(returns)
+        if not 0 < count < 12 or pre is None or len(pre) != count or any(h is None or len(h) != count for h in homes):
+            return None, None                        # Live allows 12, and there has to be one to copy
+        for home in [*homes, pre]:
+            more = copy.deepcopy(home[-1])
+            more.set("Id", str(1 + max(int(x.get("Id")) for x in home)))
+            for el in more.iter():
+                if is_pointee(el):
+                    el.set("Id", str(self.new_id()))
+                for key in el.findall("KeyMidi"):
+                    el.remove(key)
+            val(more, "Send/Manual", SEND_OFF)
+            if home is pre:
+                more.set("Value", "false")
+            home.append(more)
+        bus, moved = copy.deepcopy(returns[-1]), {}
+        bus.set("Id", str(self.new_id()))
+        for el in bus.iter():
+            if is_pointee(el):
+                moved[el.get("Id")] = str(self.new_id())
+                el.set("Id", moved[el.get("Id")])
+            for key in el.findall("KeyMidi"):
+                el.remove(key)
+        for path in ("AutomationEnvelopes/Envelopes", "DeviceChain/DeviceChain/Devices"):
+            for el in bus.findall(path):
+                for child in list(el):
+                    el.remove(child)
+        for path, value in (("Name/EffectiveName", f"{'ABCDEFGHIJKL'[count]}-{TIMECODE}"), ("Name/UserName", TIMECODE), ("Name/Annotation", ""),
+                            ("Color", color(TIMECODE)), ("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0),
+                            ("DeviceChain/Mixer/Speaker/Manual", True), ("DeviceChain/Mixer/SoloSink", False)):
+            val(bus, path, value)
+        for send in bus.iter("Send"):
+            val(send, "Manual", SEND_OFF)
+        self.tracks.insert(list(self.tracks).index(returns[-1]) + 1, bus)
+        return count, bus
+
+    def aim_timecode(self, before=None):
+        """Put timecode on a bus of its own, that plays from the output you picked and never from the speakers.
+
+        Returns (where it plays, what to tell you). `before` is where the app sent it last time. If you've sent it
+        anywhere else in this set, it stays there.
+        """
+        track, number = self.timecode, sounds["output"]
+        if track is None:
+            return "", ""
+        now, (k, bus) = self.output(track), self.timecode_bus()
+        sends = [x for x in track.iterfind("DeviceChain/Mixer/Sends/TrackSendHolder/Send/Manual")]
+        up = [i for i, x in enumerate(sends) if float(x.get("Value")) > 0.001]
+        yours = now not in ("AudioOut/Main", "AudioOut/None", before) or up not in ([], [k])
+        if yours and (before is not None or not number):
+            return now, ""
+        heard = now == "AudioOut/Main" and track not in self.added
+        if bus is None:
+            k, bus = self.add_timecode_bus()
+        end = track if bus is None else bus
+        if bus is not None:                          # without returns, the track itself has the output
+            self.send_to(track, 0)
+            for i, x in enumerate(track.iterfind("DeviceChain/Mixer/Sends/TrackSendHolder/Send/Manual")):
+                x.set("Value", "1" if i == k else SEND_OFF)
+            now = self.output(bus)
+            if now == "AudioOut/Main":
+                self.send_to(bus, 0)
+        elif heard or not number:
+            self.send_to(track, 0)
+        if number and (before is None or now in ("AudioOut/Main", "AudioOut/None", before)):
+            self.send_to(end, number)
+        now = self.output(end)
+        if now != "AudioOut/None":
+            return now, ""
+        return now, "timecode has no output yet, so nothing gets it. Pick one in the app's Settings, or on the " \
+            f"{self.name(end)} {'track' if bus is None else 'bus'} in Ableton." \
+            + (" Your track for it went to Main, where people would hear it, so I took it off." if heard else "")
+
     def find_sections(self):
         return next((t for t in self.tracks.findall("MidiTrack")
                      if re.fullmatch(r"\s*sections\s*", self.name(t), re.I) or "+SECTIONS" in self.name(t)), None)
@@ -914,7 +1056,8 @@ class LiveSet:
         self.pattern = copy.deepcopy(source.pattern)
         self.next_id = self.first_free_id()
         self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
-        self.originals = [t for t in audio if t is not self.tempo and not self.is_tool(t)]
+        self.timecode = self.find_timecode(audio)
+        self.originals = [t for t in audio if t is not self.tempo and t is not self.timecode and not self.is_tool(t)]
         self.sections = self.find_sections()
         self.added = []
         self.last = [t for t in self.tracks if t.tag != "ReturnTrack"][-1]
@@ -1083,7 +1226,7 @@ class LiveSet:
             "Loop/LoopOn": False, "Loop/OutMarker": float(end),
             "Loop/HiddenLoopStart": float(start), "Loop/HiddenLoopEnd": float(end),
             "Name": clip.name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
-            "IsWarped": True, "WarpMode": COMPLEX, "IsSongTempoLeader": clip.leader,
+            "IsWarped": True, "WarpMode": clip.warp, "IsSongTempoLeader": clip.leader,
             "PitchCoarse": clip.pitch, "PitchFine": 0,
             "SampleVolume": 1,
         }.items():
@@ -1218,6 +1361,7 @@ class LiveSet:
         path.write_bytes(gzip.compress(data.encode("utf-8")))
 
 
+TIMECODE = "TIMECODE"
 COLORS = [({"click", "cues", "cue", "guide"}, 13), ({"drums", "kick", "snare", "percussion", "loop"}, 0),
           ({"bass"}, 1), ({"guitar"}, 3), ({"keys", "piano", "organ", "synth", "pad", "strings"}, 9),
           ({"vocals", "bgvs", "choir", "soprano", "alto", "tenor", "baritone"}, 11)]
@@ -1521,6 +1665,14 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         audio, rel = shelf.make(name, lambda path: write_click(path, song, clicks))
         return [(audio, rel, begin, 0.0, handover - begin, clicks)]
 
+    if sounds["timecode"] and song.starts:
+        # It follows the tempo like everything else, so a cue stays on its bar when you jump, loop or change the BPM.
+        beats = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
+        audio, rel = shelf.make(f"Timecode {song.starts.replace(':', '.')} {sounds['timecode']} fps.wav", lambda path:
+                                timecode_tools().write_ltc(path, song.starts, sounds["timecode"], beats[-1][0]))
+        live.add_clip(live.timecode_track(), f"{song.title} - Timecode {song.starts}", audio, rel, begin, 0.0,
+                      handover - begin, beats, label=TIMECODE)
+
     if song.click == "make":
         leader = made_click("Click.wav")
         live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader[0],
@@ -1583,6 +1735,11 @@ def joins(songs, notes):
     return out
 
 
+def give_timecodes(songs, notes):
+    """Each song with the time it starts at, if you want timecode."""
+    return timecode_tools().give_starts(songs, notes) if sounds["timecode"] else songs
+
+
 def sig_number(sig):
     """A time signature the way Live stores it."""
     return sig[0] - 1 + 99 * int(math.log2(sig[1]))
@@ -1612,12 +1769,13 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
         (project / "Ableton Project Info").mkdir(parents=True)
         at, locators, tempos, sigs = 0.0, [], [], []
         shelf = Shelf(project, songs[0].folder.parent)
+        songs = give_timecodes(songs, notes)
         for song, (overlap, joined) in zip(songs, joins(songs, notes)):
             seen, begin = (len(live.clips), len(live.section_clips)), at
             at, a, b, c = add_song(live, song, begin, shelf, cues_dir, notes, overlap, joined)
             if log is not None:
                 log.setdefault("songs", []).append(
-                    {"begin": begin, "next": at, "overlap": overlap, "joined": joined, "locators": a,
+                    {"begin": begin, "next": at, "overlap": overlap, "joined": joined, "starts": song.starts, "locators": a,
                      "clips": live.clips[seen[0]:], "section clips": live.section_clips[seen[1]:]})
             locators += a
             tempos += b
@@ -1628,6 +1786,11 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
             locators += a
             tempos += b
             sigs += c
+        if sounds["timecode"]:
+            aimed, told = live.aim_timecode()
+            notes += filter(None, [told])
+            if log is not None:
+                log["timecode output"] = aimed
         live.set_locators(locators)
         dedupe = lambda pts: [p for i, p in enumerate(pts) if i == 0 or p[1] != pts[i - 1][1]]
         live.set_automation("Tempo", "FloatEvent", dedupe(tempos))

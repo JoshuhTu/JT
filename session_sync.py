@@ -24,7 +24,7 @@ import session_builder as sb
 EPS = 1e-3                       # beats that count as the same place
 FOREVER = float("inf")
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
-MADE = ("Click", "Cues", "Tempo")
+MADE = ("Click", "Cues", "Tempo", sb.TIMECODE)
 HOLD = "hold"
 FLOW = -1                        # the section number of the click that loops after a song
 
@@ -132,6 +132,7 @@ def describe(name, changes, song, laid):
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
+            "timecode": song.timecode, "starts": laid["starts"],
             "locators": [[t - begin, n] for t, n in laid["locators"]], "clips": clips,
             "section clips": [[n, t - begin, beats, list(sig)] for n, t, beats, sig in laid["section clips"]],
             "frozen": ""}
@@ -140,7 +141,7 @@ def describe(name, changes, song, laid):
 def remember(als, name, text, songs, log):
     """Write the record of a set that sb.build() just made."""
     data = {"version": 1, "setlist": name, "text": text, "seen": text, "before": "", "digest": digest(als),
-            "folders": log["folders"], "sources": log["sources"],
+            "folders": log["folders"], "sources": log["sources"], "timecode output": log.get("timecode output", ""),
             "songs": [describe(*entry, song, laid) for entry, song, laid in zip(parse(text), songs, log["songs"])]}
     store(als, data)
 
@@ -186,13 +187,12 @@ class Piece:
     def markers(self):
         return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in self.el.iterfind("WarpMarkers/WarpMarker"))
 
-    @property
-    def tweaked(self):
+    def tweaked(self, warp):
         """Changed in Live in a way that has nothing to do with where it is."""
         el = self.el
         return (abs(float(value(el, "SampleVolume", "1")) - 1) > 1e-4 or abs(float(value(el, "PitchFine", "0"))) > 1e-4
                 or value(el, "Disabled") == "true" or value(el, "IsWarped", "true") != "true" or self.looped
-                or value(el, "WarpMode", str(sb.COMPLEX)) != str(sb.COMPLEX)
+                or value(el, "WarpMode", str(warp)) != str(warp)
                 or el.find("Envelopes/Envelopes/*") is not None)
 
     def place(self, at, until):
@@ -340,6 +340,7 @@ class Ableton:
         ends = [(t, n) for t, n, _ in marks if is_end(n)]
         length = now.stop - now.begin
         was = [t for t, n in b["locators"] if n.startswith(">")]
+        named = [n.lstrip("> ").strip() for _, n in b["locators"] if n.startswith(">")]
         was_end = next(((t, n) for t, n in b["locators"] if is_end(n)), None)
         now.sections, now.count, now.end, now.frozen = [dict(s) for s in b["sections"]], b["count"], b["end"], b["frozen"]
 
@@ -354,6 +355,8 @@ class Ableton:
             now.changes["after"], crossing = "continue", False
 
         same_spots = len(spots) == len(was) and all(abs(t - w) < EPS for (t, _), w in zip(spots, was))
+        if [n for _, n in spots] != named and sorted(n for _, n in spots) == sorted(named):
+            same_spots = False                       # sections of the same length changed places
         same_end = not ends or not was_end or abs(ends[0][0] - was_end[0]) < EPS
         if crossing and same_spots and abs(length - b["next"]) > EPS:
             same_end = False
@@ -542,6 +545,10 @@ def compare(set_now, text, songs_dir):
                 stale.append(name)
         except (OSError, sb.BuildError):
             pass
+    if sb.sounds["timecode"]:                        # songs you moved in Ableton start at another hour now
+        here = [s.base for s in set_now.songs if not s.guest]
+        times = sb.timecode_tools().starts([b.get("timecode", "") for b in here])
+        stale += [b["name"] for b, x in zip(here, times) if b.get("starts", "") != x and b["name"] not in stale]
     if same(text, theirs) or same(text, data["seen"]) and same(theirs, data.get("live", data["seen"])) \
             and not same(theirs, data["text"]):
         return ("mine" if stale else "same"), theirs, stale, False
@@ -696,6 +703,10 @@ class Sync:
             self.write_clips()
         self.write_marks()
         self.write_automation()
+        self.aimed = self.data.get("timecode output", "")
+        if sb.sounds["timecode"]:
+            self.aimed, told = self.live.aim_timecode(self.aimed)
+            self.notes += filter(None, [told])
 
     # ---- what goes where
 
@@ -713,8 +724,9 @@ class Sync:
                                       and (not exact or apart(s.changes) == apart(changes))), None)
                     left = [s for s in left if s is not origin[j]]
         self.gone = left
-        plans = [Plan(*entry, song, now) for entry, song, now in zip(entries, songs, origin)]
         notes = []
+        songs = sb.give_timecodes(songs, notes)
+        plans = [Plan(*entry, song, now) for entry, song, now in zip(entries, songs, origin)]
         links = sb.joins(songs, notes)
         self.notes += notes
         for j, (plan, (overlap, joined)) in enumerate(zip(plans, links)):
@@ -760,7 +772,7 @@ class Sync:
         live.clips, live.section_clips, live.homes = [], [], homes or {}
         end, locators, tempos, sigs = sb.add_song(live, song, 0.0, shelf, self.cues_dir, notes, overlap, joined)
         return {"begin": 0.0, "next": end, "overlap": overlap, "joined": joined, "locators": locators,
-                "clips": live.clips, "section clips": live.section_clips, "tempos": tempos, "sigs": sigs}
+                "starts": song.starts, "clips": live.clips, "section clips": live.section_clips, "tempos": tempos, "sigs": sigs}
 
     def prepare(self, plan):
         """Work out the app's version of the song, now and before, and which clips in the set are the app's."""
@@ -774,6 +786,7 @@ class Sync:
             if now.edited and not now.frozen:        # compare with what the app would have made of that
                 song = sb.read_setlist(Path("your setlist"), self.songs_dir, line(now.name, now.changes))[0]
                 overlap = now.base["overlap"] if now.changes.get("after") == now.base["changes"].get("after") else 0.0
+                song = dataclasses.replace(song, starts=now.base.get("starts", ""))
                 was = self.sketch(song, overlap, now.base["joined"], self.spare, [])
                 plan.base, plan.base_sections, plan.base_marks = was["clips"], was["section clips"], was["locators"]
             if now.frozen:                           # its record no longer lines up
@@ -803,7 +816,10 @@ class Sync:
 
     def sort_pieces(self, plan):
         now = plan.now
+        timed = {c.rel for c in now.base["clips"] if c.label == sb.TIMECODE}
         for p in now.pieces:
+            if p.rel in timed:                       # always made again, so it never jumps back where you moved a section
+                continue
             at, until = p.at - now.begin, p.until - now.begin
             best = None
             if not p.lane and p.track is self.live.sections:
@@ -901,7 +917,10 @@ class Sync:
             return
         used = set()
         for clip in plan.laid["clips"]:
-            self.merge(plan, clip, used)
+            if clip.label == sb.TIMECODE:
+                self.fresh(plan, clip)
+            else:
+                self.merge(plan, clip, used)
         changed = {plan.base[k].label for k, ps in plan.got.items() if k not in used and not isinstance(k, tuple)
                    and self.touched(plan, k)}
         if changed:
@@ -914,7 +933,7 @@ class Sync:
         if len(ps) != 1:
             return True
         p, near = ps[0], lambda a, b: abs(a - b) < EPS
-        return p.tweaked or p.pitch != c.pitch or not (
+        return p.tweaked(c.warp) or p.pitch != c.pitch or not (
             near(p.at - plan.now.begin, c.at) and near(p.until - plan.now.begin, c.until) and near(p.start, c.start)
             and near(p.fades[0], c.fade_in) and near(p.fades[1], c.fade_out))
 
@@ -1211,7 +1230,8 @@ class Sync:
                     songs.append({**plan.record, "next": plan.length})
             data = {"version": 1, "setlist": name, "text": self.text, "seen": self.text,
                     "before": self.data["text"] if to == self.als else "", "digest": digest(spare),
-                    "folders": self.shelf.folders, "sources": self.shelf.sources, "songs": songs}
+                    "folders": self.shelf.folders, "sources": self.shelf.sources, "songs": songs,
+                    "timecode output": self.aimed}
             check = Ableton(spare, copy.deepcopy(data), template)
             if not same(check.text(), self.text):
                 raise sb.BuildError("Something didn't line up when I checked the synced set, so I left your Ableton set as it "

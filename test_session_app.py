@@ -50,6 +50,14 @@ class SaveSong(unittest.TestCase):
         self.assertNotIn("Arrangement", (self.song / "song.txt").read_text())
         self.assertIn("play in:\n", (self.song / "song.txt").read_text())
 
+    def test_when_its_timecode_starts(self):
+        text = "bpm: 70\nSections:\nVerse 4\n"
+        self.assertIn("timecode: 05:00:00:00\n", self.save(text, {"timecode": "5"}))
+        self.assertIn("timecode: none\n", self.save(text, {"timecode": "None"}))
+        with self.assertRaisesRegex(sb.BuildError, "05:00:00:00"):
+            self.save(text, {"timecode": "later"})
+        self.assertEqual((self.song / "song.txt").read_text(), text)      # and nothing was written
+
     def test_arrangement_in_the_middle_is_replaced(self):
         got = self.save("bpm: 70\ntranspose: 1\nArrangement:\nVerse\nVerse\nSections:\nVerse 4\n", {"transpose": ""}, ["Verse"])
         self.assertEqual(got, "bpm: 70\nSections:\nVerse 4\n\nArrangement:\nVerse\n")
@@ -228,6 +236,17 @@ class Server(unittest.TestCase):
         (app.HOME / "settings.json").write_text('{"theme": "gone", "views": [], "own": false}')
         desk = app.Desk(self.dir)
         self.assertEqual((desk.looks(), desk.places), ({"theme": "stage", "views": "arr"}, {"own": False}))
+
+    def test_timecode_is_a_setting(self):
+        ask = lambda **x: json.loads(self.ask("/api/sounds", x)[1])
+        got = ask()
+        self.assertEqual((got["timecode"], got["output"]), ("", 0))
+        got = ask(timecode="29.97", output=7)
+        self.assertEqual((got["timecode"], got["output"], got["changed"], sb.sounds["turn"]), ("29.97", 7, False, 1))
+        for wrong in ({"timecode": "26"}, {"output": 65}, {"output": True}, {"output": "2"}, {"timecode": None}):
+            got = ask(**wrong)
+            self.assertEqual((got["timecode"], got["output"], sb.sounds["turn"]), ("29.97", 7, 1), wrong)
+        self.assertEqual(ask(timecode="")["timecode"], "")
 
     def test_a_setlist_stays_in_step_with_ableton(self):
         (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
