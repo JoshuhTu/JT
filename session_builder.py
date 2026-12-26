@@ -84,6 +84,7 @@ class Song:
     placed: list = field(default_factory=list)   # your own cues: [(section number, beats into it, what it says)]
     misplaced: list = field(default_factory=list)            # ones whose place isn't there, as written
     more: list = field(default_factory=list)     # your own empty tracks: [(name, group, whether it's MIDI)]
+    counts: str = "start"        # what the made cues count into: 'start' (only the song), 'sections' or nothing
     sound: str = ""              # the click sound this song asks for by name, or the one in Settings
 
     @property
@@ -340,7 +341,7 @@ def read_song(folder, overrides=None):
     loops = re.fullmatch(r"(\d+)(?:\s*bars?)?|none", get("loop", LOOP_BARS).strip(), re.I)
     if not loops or int(loops[1] or 0) > 64:
         raise BuildError(f"{path}: 'loop' should be a number of bars, like '4 bars', or none.")
-    for name, allowed in (("after", ("stop", "continue", "crossover")), ("cues", ("make", "pack", "none"))):
+    for name, allowed in (("after", ("stop", "continue", "crossover")), ("cues", (*COUNTS, "pack", "none"))):
         if get(name, allowed[0]).lower() not in allowed:
             raise BuildError(f"{path}: '{name}' should be {' or '.join(allowed)}.")
 
@@ -392,7 +393,8 @@ def read_song(folder, overrides=None):
                 count_in=number(get("count-in", "1"), "count-in", 0, 16, whole=True),
                 gap=number(get("gap", "2"), "gap", 1, 64, whole=True),
                 after=get("after", "stop").lower(), lead_in=get("stem lead-in", "0 bars"),
-                click="make" if sound else click.lower(), sound=sound, cues=get("cues", "make").lower(),
+                click="make" if sound else click.lower(), sound=sound, cues="make" if get("cues", "make").lower() in COUNTS else get("cues").lower(),
+                counts=COUNTS.get(get("cues", "make").lower(), ""),
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
@@ -734,6 +736,45 @@ def squash(name):
     return str([n.lower() for n in NUMBERS].index(name) + 1) if name.capitalize() in NUMBERS else name
 
 
+# What 'cues' can say about counting: into the song like a multitrack's guide does, into every section, or not at all.
+COUNTS = {"make": "start", "count": "sections", "names": ""}
+
+
+def big_beats(sig):
+    """How many big beats 6/8 and the like have, or 0."""
+    return sig[0] // 3 if sig[1] >= 8 and sig[0] % 3 == 0 and sig[0] > 3 else 0
+
+
+def counted_in(sig, bpm, name=None, long=0.0):
+    """[(beat, number)] to count in a bar, the way a multitrack's guide does.
+
+    In the bar that starts with a section's `name` it's 2, 3, 4, or 3, 4 while the name is still being said.
+    `long` is how many seconds that recording takes, if it's known. In the bar before that it's 1, 2 on the half bars.
+    """
+    top, step, big, first = sig[0], 4 / sig[1], big_beats(sig), 2
+    if big and (name is None or big > 2 or step * 60 / bpm < .3):
+        top, step = big, 3 * step                    # 6/8 is slow enough to count its eighths
+    elif sig[1] >= 8:
+        first = 4 if big else max(2, top - 2)
+    if step * 60 / bpm < .25 or top > len(NUMBERS):
+        return []
+    if name is None:
+        return [(0.0, 1), (top * step / 2, 2)] if top % 2 == 0 else [(n * step, n + 1) for n in range(top)]
+    # The app's page has the same sum, so it shows what gets built.
+    letters = len(re.sub(r"[\W\d_]", "", name))
+    long = max(.35 + .05 * letters + (.25 if re.search(r"\d", name) else 0), long - .05)
+    return [((n - 1) * step, n) for n in range(first, top + 1) if (n - 1) * step * 60 / bpm >= long - 1e-9]
+
+
+def count_run(name, sig):
+    """[(beats later, cue)]: '2 3 4' is three cues, each on its own beat. Anything else is one."""
+    if not re.fullmatch(r"\d+(?:[\s,]+\d+)+", name) or not all(1 <= int(n) <= len(NUMBERS) for n in re.findall(r"\d+", name)):
+        return [(0.0, name)]
+    numbers = [int(n) for n in re.findall(r"\d+", name)]
+    step = 4 / sig[1] * (3 if max(numbers) <= big_beats(sig) else 1)
+    return [(k * step, str(n)) for k, n in enumerate(numbers)]
+
+
 def is_cue(name):
     return name.isdigit() or squash(re.sub(r"\s*\d+$", "", name)) in {squash(n) for n in SAY + NUMBERS}
 
@@ -845,10 +886,17 @@ def read_sound(path):
     with tempfile.TemporaryDirectory() as tmp, wave.open(str(as_wav(path, tmp)), "rb") as w:
         channels, size, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
         raw = w.readframes(min(w.getnframes(), 60 * rate))
-    step, top = channels * size, 1 << 8 * size - 1
-    unsigned = size == 1
-    one = lambda at: (int.from_bytes(raw[at:at + size], "little", signed=not unsigned) - (top if unsigned else 0)) / top
-    mono = [sum(one(i + c * size) for c in range(channels)) / channels for i in range(0, len(raw) - step + 1, step)]
+    frames = len(raw) // (channels * size)
+    raw, wide = raw[:frames * channels * size], bytearray(frames * channels * 4)
+    for k in range(size):                            # every size as 32 bits
+        wide[4 - size + k::4] = raw[k::size]
+    if size == 1:                                    # 8 bits count from 0
+        wide[3::4] = bytes(v ^ 128 for v in raw)
+    values = array.array("i", bytes(wide))
+    if sys.byteorder == "big":
+        values.byteswap()
+    full = channels * (1 << 31)
+    mono = [v / full for v in (values if channels == 1 else map(sum, zip(*(values[c::channels] for c in range(channels)))))]
     if rate != RATE and mono:
         far, last = len(mono) * RATE // rate, len(mono) - 1
         mono = [mono[min(last, k)] * (1 - x) + mono[min(last, k + 1)] * x
@@ -1377,7 +1425,7 @@ class LiveSet:
             return home
         key = track_key(label)
         there = self.tracks.findall("MidiTrack") if midi else [t for t in self.originals + self.added if t.tag != "MidiTrack"]
-        same = [t for t in there if track_key(self.name(t)) == key
+        same = [t for t in there if track_key(self.name(t)) == key and not is_my_cues(self.name(t))
                 and not (asked is None and self.is_texture(t))
                 and (asked is None or self.parent(t) == asked.get("Id")) and not (apart and self.parent(t) != "-1")]
         # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
@@ -1692,6 +1740,7 @@ class Shelf:
         self.folders = dict((state or {}).get("folders", {}))    # {song folder: its folder here}
         self.sources = dict((state or {}).get("sources", {}))    # {original file: [copy, size, modified]}
         self.made, self.claimed = [], set()
+        self.voiced = {}                             # {(cue, its recording): its samples}, or None without a voice
 
     def key(self, path):
         try:
@@ -1768,16 +1817,23 @@ class Shelf:
     def placed(self, name, cues_dir):
         """A cue for the MY CUES track. They're all one kind of file, so Session View can join the ones in a section."""
         path, theirs = recording(name, cues_dir)
-
-        def write(out):
+        safe = spoken_as(name, theirs) if theirs or not path else re.sub(r"[^A-Za-z0-9 _-]", "_", name)
+        target, rel, _ = self.spot(f"Placed cue - {safe}.wav")
+        if not path and target.exists():             # spoken last time
+            self.voiced.setdefault((name, path), read_sound(target))
+            return audio_info(target), rel
+        if (name, path) not in self.voiced:
             with tempfile.TemporaryDirectory() as tmp:
                 spoken = path or Path(tmp) / "spoken.wav"
-                if not path and not speak(name, spoken):
-                    return False
-                write_wav(out, read_sound(spoken))
-            return True
-        safe = spoken_as(name, theirs) if theirs or not path else re.sub(r"[^A-Za-z0-9 _-]", "_", name)
-        return self.make(f"Placed cue - {safe}.wav", write)
+                self.voiced[name, path] = read_sound(spoken) if path or speak(name, spoken) else None
+        sound = self.voiced[name, path]
+        return self.make(target.name, lambda out: write_wav(out, sound)) if sound else None
+
+    def how_long(self, name, cues_dir):
+        """Seconds until a cue from placed() has been said, or 0 if it's silent."""
+        sound = self.voiced.get((name, recording(name, cues_dir)[0])) or []
+        top = max(map(abs, sound), default=0)
+        return next((i + 1 for i in range(len(sound) - 1, -1, -1) if abs(sound[i]) > top * .05), 0) / RATE if top > 30 else 0.0
 
 
 LOOP = "+LOOP"            # makes AbleSet loop from this locator to the next one
@@ -1850,7 +1906,8 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         for s in song.sections:
             if s.name in cue_files or s.name in missing:
                 continue
-            got = shelf.cue(s.name, cues_dir)
+            # With counting there's more than one cue in a scene, and Session View can only join files of one kind.
+            got = shelf.placed(s.name, cues_dir) if song.counts else shelf.cue(s.name, cues_dir)
             if got:
                 cue_files[s.name] = got
             else:
@@ -1963,6 +2020,17 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             if s.name in cue_files and begin <= when < handover:
                 bpm = [b for t, b in tempos if t <= when][-1]
                 times.append((when, bpm, cue_files[s.name], s.name))
+                if song.counts == "sections" or song.counts and i == 0:
+                    bars = [(when, counted_in(before.sig, song.bpm, s.name, shelf.how_long(s.name, cues_dir)))]
+                    if i == 0 and when - bar_beats(before.sig) >= begin:
+                        bars.append((when - bar_beats(before.sig), counted_in(before.sig, song.bpm)))
+                    for bar, numbers in bars:
+                        for beat, n in numbers:
+                            if str(n) not in cue_files:
+                                cue_files[str(n)] = shelf.placed(str(n), cues_dir)
+                            if cue_files[str(n)] and bar + beat < handover:
+                                times.append((bar + beat, [b for t, b in tempos if t <= bar + beat + 1e-9][-1], cue_files[str(n)], str(n)))
+        times.sort(key=lambda t: t[0])
         for (when, bpm, (audio, rel), name), after in zip(times, [t[0] for t in times[1:]] + [limit]):
             beats = min(audio.seconds * bpm / 60, after - when)
             live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel, when, 0.0, beats,
@@ -1971,7 +2039,8 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     if song.misplaced:
         say("these cues of yours have no place in the song any more: " + "; ".join(song.misplaced) + ".")
     order = [i for i, *_ in recorded.order] or range(len(recorded.sections))
-    mine = sorted((at + beat, name) for i, at in zip(order, starts) for j, beat, name in song.placed if i == j and at + beat < handover)
+    mine = sorted((at + beat + later, name) for i, at in zip(order, starts) for j, beat, said in song.placed if i == j
+                  for later, name in count_run(said, recorded.sections[i].sig) if at + beat + later < handover)
     spoken = {}
     for name in dict.fromkeys(name for _, name in mine):
         spoken[name] = shelf.placed(name, cues_dir)

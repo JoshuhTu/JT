@@ -114,6 +114,20 @@ class Server(unittest.TestCase):
         self.assertEqual(self.ask("/api/forget", {}, Origin="http://evil.example")[0], 403)
         self.assertEqual(self.ask("/api/lock", {})[0], 404)
 
+    def test_hears_a_count_on_the_beat(self):
+        tone(self.dir / "Cues/2.wav", .1)
+        tone(self.dir / "Cues/3.wav", 1, 4000)
+        code, body = self.ask("/api/hear?cue=2+3+2&sig=4/4&bpm=120")
+        self.assertEqual(code, 200)
+        (self.dir / "heard.wav").write_bytes(body)
+        got = sb.read_sound(self.dir / "heard.wav")
+        at = lambda second: round(got[int(second * sb.RATE)], -2)
+        self.assertEqual([at(t) for t in (.05, .3, .55, .95, 1.05)], [8000, 0, 4000, 4000, 8000])
+        self.assertAlmostEqual(len(got) / sb.RATE, 1.1, places=2)
+        for odd in ("sig=0/4", "sig=x", "bpm=nan", "bpm=0", "bpm=99999999", "sig=99/2"):
+            self.assertEqual(self.ask("/api/hear?cue=2+3&" + odd)[0], 200, odd)
+        self.assertEqual(self.ask("/api/hear?cue=+")[0], 404)
+
     def test_reads_only_song_files(self):
         song = self.dir / "Songs/One/Bass.wav"
         code, body = self.ask(f"/api/file?path={song}", Range="bytes=0-3")

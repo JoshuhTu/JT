@@ -62,6 +62,13 @@ class Placed(Case):
         clip = next(c for c in root.iter("AudioClip") if c.find("Name").get("Value") == "One")
         self.assertEqual(float(clip.find("CurrentEnd").get("Value")), 32.5)
 
+    def test_section_cues_stay_off_your_track(self):
+        self.song("Mine", "bpm: 120\ncount-in: 0\nmy cues: Go @ Verse beat 3\nSections:\nVerse 2\n")
+        self.song("Plain", "bpm: 120\nSections:\nVerse 2\n")
+        (self.dir / "S.txt").write_text("Mine\nPlain\n")
+        root = self.build(self.dir / "S.txt", "S")
+        self.assertEqual([len(self.tracks(root)[n].findall(".//AudioClip")) for n in ("MY CUES +GUIDE", "Cues +GUIDE")], [1, 3])
+
     def test_a_place_that_is_gone(self):
         folder = self.song("Own", self.TEXT.format("my cues: Up @ Bridge; Selah @ Verse bar 9; Hi @ Verse"))
         song = sb.read_song(folder)
@@ -177,7 +184,7 @@ class Pack(Case):
         folder = self.song("Own", "bpm: 120\nmy cues: Build @ Verse 1 bar 2\nSections:\nVerse 1 4\n")
         self.build(folder, "Own")
         there = {p.name for p in (self.dir / "Builds/Own Project").rglob("*.wav")}
-        self.assertTrue({"Cue - Verse 1 (English).wav", "Placed cue - Build (English).wav"} <= there, there)
+        self.assertTrue({"Placed cue - Verse 1 (English).wav", "Placed cue - 4.wav", "Placed cue - Build (English).wav"} <= there, there)
 
     def test_the_click_plays_its_own_sounds(self):
         self.pick(click=next(iter(self.found()["clicks"])))

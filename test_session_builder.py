@@ -154,7 +154,7 @@ class BuildTests(Case):
         self.assertEqual((bass.find("PitchCoarse").get("Value"), bass.find("WarpMode").get("Value")), ("-2", "4"))
         self.assertEqual((drums.find("PitchCoarse").get("Value"), drums.find("WarpMode").get("Value")), ("0", "4"))
         self.assertEqual(self.leaders(root), ["One - Click"])
-        self.assertEqual([c.get("Time") for c in tracks["Cues +GUIDE"].iter("AudioClip")], ["0", "16"])
+        self.assertEqual(self.said(root), [(0, "Verse 1"), (2, "3"), (3, "4"), (16, "Chorus")])
         click = self.dir / "Builds/One Project/Samples/Imported/One/Click.wav"
         self.assertAlmostEqual(sb.audio_info(click).seconds, 18, places=3)
         self.assertIn("so I added: Bass.", self.output)
@@ -283,6 +283,24 @@ class BuildTests(Case):
                           [(m.get("SecTime"), m.get("BeatTime")) for m in c.iter("WarpMarker")])
         self.assertEqual((same(lead[0]), same(lead[3])), (same(clicks[0]), same(clicks[2])))
         self.assertEqual([v for _, v in self.events(built, "8", "FloatEvent")], [120, 120, 90, 90, 80, 80, 70])
+
+    def said(self, root, name="Cues +GUIDE"):
+        return sorted((float(c.get("Time")), c.find("Name").get("Value")) for c in self.tracks(root)[name].iter("AudioClip"))
+
+    def test_the_cues_count_in(self):
+        text = "bpm: 90\ncount-in: 3\ncues: {}\nSections:\nIntro 1\nPre Chorus 2 2 3/4\nTag 1\n"
+        song = lambda name, cues, more="": self.said(self.build(self.song(name, more + text.format(cues)), name))
+        names = [(8, "Intro"), (12, "Pre Chorus 2"), (19, "Tag")]
+        into = [(4, "1"), (6, "2"), (9, "2"), (10, "3"), (11, "4")]              # like a multitrack: 1, 2, Intro, 2, 3, 4
+        self.assertEqual(song("Usual", "make"), sorted(names + into))
+        self.assertEqual(song("Names", "names"), names)
+        self.assertEqual(song("Every", "count"), sorted(names + into + [(14, "3"), (15, "4"), (20, "2"), (21, "3")]))
+        with self.assertRaises(AssertionError):
+            song("Wrong", "often")
+        # Your own go on the track for that, a number on each beat.
+        folder = self.song("Mine", "my cues: 3 4 @ Intro beat 3; 1, 2, 3 @ Tag; 12 @ Pre Chorus 2\n" + text.format("none"))
+        self.assertEqual(self.said(self.build(folder, "Mine"), "MY CUES +GUIDE"),
+                         [(14, "3"), (15, "4"), (16, "12"), (22, "1"), (23, "2"), (24, "3")])
 
     def test_each_song_can_have_its_own_click_sound(self):
         body = "\nloop: 1 bar\nSections:\nA 2\n"
@@ -504,6 +522,21 @@ class SmallTests(unittest.TestCase):
                          [-2, 6, -5, 0, 2])
         with self.assertRaises(sb.BuildError):
             sb.key_shift("Am", "C")
+
+    def test_counting_fits_the_time_signature(self):
+        said = lambda sig, bpm, *name: " ".join(f"{n}@{beat:g}" for beat, n in sb.counted_in(sig, bpm, *name))
+        for sig, bpm, before, after in (((4, 4), 72, "1@0 2@2", "2@1 3@2 4@3"), ((4, 4), 130, "1@0 2@2", "3@2 4@3"),
+                                        ((3, 4), 90, "1@0 2@1 3@2", "2@1 3@2"), ((2, 4), 90, "1@0 2@1", "2@1"),
+                                        ((6, 8), 80, "1@0 2@1.5", "4@1.5 5@2 6@2.5"), ((6, 8), 120, "1@0 2@1.5", "2@1.5"),
+                                        ((12, 8), 90, "1@0 2@3", "2@1.5 3@3 4@4.5"), ((9, 8), 90, "1@0 2@1.5 3@3", "2@1.5 3@3"),
+                                        ((7, 8), 80, "1@0 2@0.5 3@1 4@1.5 5@2 6@2.5 7@3", "5@2 6@2.5 7@3"), ((13, 4), 90, "", "")):
+            self.assertEqual((said(sig, bpm), said(sig, bpm, "Intro")), (before, after), (sig, bpm))
+        self.assertEqual(said((4, 4), 72, "Pre Chorus 3"), "3@2 4@3")
+        self.assertEqual(sb.counted_in((4, 4), 72, "Intro", 1.9), [(3, 4)])       # this recording takes longer
+        self.assertEqual(sb.count_run("1 2", (6, 8)), [(0, "1"), (1.5, "2")])
+        self.assertEqual(sb.count_run("4, 5, 6", (6, 8)), [(0, "4"), (.5, "5"), (1, "6")])
+        for whole in ("Verse 1", "12", "1 99", "Bridge 1 2"):
+            self.assertEqual(sb.count_run(whole, (4, 4)), [(0, whole)])
 
     def test_names(self):
         self.assertEqual(sb.words("AG 01"), sb.words("Acoustic Gtr 1"))

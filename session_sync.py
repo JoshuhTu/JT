@@ -87,6 +87,8 @@ def load(als):
         return None
     for song in data["songs"]:
         song["clips"] = [sb.Clip(**c) for c in song["clips"]]
+        if "counts" not in song and song["count"] and any(c.label == "Cues" and not c.stem for c in song["clips"]):
+            song["stamp"] = ""                       # built before the cues counted in, so it isn't up to date
     return data
 
 
@@ -132,7 +134,7 @@ def describe(name, changes, song, laid):
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
-            "timecode": song.timecode, "starts": laid["starts"], "more": [list(m) for m in song.more],
+            "counts": song.counts, "timecode": song.timecode, "starts": laid["starts"], "more": [list(m) for m in song.more],
             "locators": [[t - begin, n] for t, n in laid["locators"]], "clips": clips,
             "section clips": [[n, t - begin, beats, list(sig)] for n, t, beats, sig in laid["section clips"]],
             "frozen": ""}
@@ -374,7 +376,10 @@ class Ableton:
 
     @staticmethod
     def cues_left_behind(now):
-        """A cue is a bar ahead of its section, so it stays where it was when you move the section in Live."""
+        """A cue is a bar ahead of its section, so it stays where it was when you move the section in Live.
+
+        Returns [(where its bar starts, where that ends)], each with an old cue in it.
+        """
         b = now.base
         if now.frozen or now.changes.get("arrangement") == b["changes"].get("arrangement"):
             return []
@@ -384,7 +389,8 @@ class Ableton:
         for before, s in zip([None] + now.sections, now.sections):
             sig = sigs.get((before or s).get("i"), b["sections"][0]["sig"])
             at = now.begin + s["at"] - sb.bar_beats(sig)
-            found += [p for p in now.pieces if not p.lane and abs(p.at - at) < EPS and says.get(p.rel, s["name"]) != s["name"]]
+            if any(not p.lane and abs(p.at - at) < EPS and says.get(p.rel, s["name"]) != s["name"] for p in now.pieces):
+                found.append((at, at + sb.bar_beats(sig)))
         return found
 
     def as_marked(self, now, spots, ends):
@@ -805,7 +811,7 @@ class Sync:
             if now.edited and not now.frozen:        # compare with what the app would have made of that
                 song = sb.read_setlist(Path("your setlist"), self.songs_dir, line(now.name, now.changes))[0]
                 overlap = now.base["overlap"] if now.changes.get("after") == now.base["changes"].get("after") else 0.0
-                song = dataclasses.replace(song, starts=now.base.get("starts", ""), more=[])
+                song = dataclasses.replace(song, starts=now.base.get("starts", ""), more=[], counts=now.base.get("counts", ""))
                 was = self.sketch(song, overlap, now.base["joined"], self.spare, [])
                 plan.base, plan.base_sections, plan.base_marks = was["clips"], was["section clips"], was["locators"]
             if now.frozen:                           # its record no longer lines up
@@ -839,9 +845,11 @@ class Sync:
     def sort_pieces(self, plan):
         now = plan.now
         timed = {c.rel for c in now.base["clips"] if c.label == sb.TIMECODE}
+        says = {c.rel for c in now.base["clips"] if c.label == "Cues" and not c.stem}
+        old = lambda at: any(a - EPS <= at < b - EPS for a, b in now.old_cues)
+        plan.recued.update(k for k, c in enumerate(plan.base) if c.label == "Cues" and not c.stem and old(c.at + now.begin))
         for p in now.pieces:
-            if any(p is x for x in now.old_cues):
-                plan.recued.update(k for k, c in enumerate(plan.base) if c.label == "Cues" and abs(c.at + now.begin - p.at) < EPS)
+            if not p.lane and p.rel in says and old(p.at):
                 continue
             if p.rel in timed:                       # always made again, so it never jumps back where you moved a section
                 continue

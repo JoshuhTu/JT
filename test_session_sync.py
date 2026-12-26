@@ -5,6 +5,7 @@ involved. The main check: syncing an untouched set must give what building the
 new setlist from scratch gives.
 """
 import gzip
+import json
 import random
 import unittest
 import unittest.mock
@@ -126,6 +127,8 @@ def random_line(rng):
         parts.append("loop: " + rng.choice(["none", "2 bars"]))
     if rng.random() < .4:
         parts.append("my cues: " + "; ".join(rng.sample(["Selah @ Verse bar 2", "Go @ Chorus beat 3", "Up @ Chorus bar 4 beat 2", "Hi @ Verse"], 2)))
+    if rng.random() < .3:
+        parts.append("cues: " + rng.choice(["count", "names", "none", "make"]))
     if rng.random() < .3:
         parts.append("click: " + rng.choice(["make", "none", "Sticks", "cowbell", "pack"]))
     parts.append("after: " + rng.choice(["stop", "continue", "crossover"]))
@@ -343,6 +346,32 @@ class Edited(Base):
         text = sync.compare(self.read(als), self.two, self.dir / "Songs")[1]
         self.sync(als, text)
         self.assertNotIn(8.0, [at for at, _ in cues(als)])
+
+    def test_counts_follow_a_section_you_move(self):
+        text = "Ant | cues: count | after: stop\n"
+        (self.dir / "Songs/Ant/song.txt").write_text(SONGS["Ant"][0].replace("Verse 4", "Pre Chorus 2 4"))
+        als = self.make(text)
+        self.edit(als, lambda root: shift(root, [0, 12, 28, 44], [0, 28, 12, 44]))
+        now = sync.compare(self.read(als), text, self.dir / "Songs")[1]
+        self.assertIn("Intro; Chorus; Pre Chorus 2", now)
+        said = lambda als: [(c[0], c[3]) for c in self.clips(als)["Cues +GUIDE"]]
+        self.assertNotEqual(said(als), said(self.make(now)))
+        self.sync(als, now)
+        self.assertEqual(said(als), said(self.make(now)))
+
+    def test_a_set_from_before_the_cues_counted(self):
+        als = self.make("Ant | cues: names\nBee | cues: names | count-in: 0\n")
+        path = sync.record_path(als)
+        data = json.loads(path.read_text())
+        text = data["text"] = data["seen"] = "Ant\nBee | count-in: 0\n"
+        for song in data["songs"]:
+            del song["counts"], song["changes"]["cues"]
+        path.write_text(json.dumps(data))
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[::2], ("mine", ["Ant"]))
+        self.sync(als, text)
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+        self.assertEqual(self.clips(als)["Cues +GUIDE"][0][3], self.clips(self.make(text))["Cues +GUIDE"][0][3])
+        self.assertIn("4", [c[3] for c in self.clips(als)["Cues +GUIDE"]])
 
     def test_a_song_i_cannot_write_down_stays_whole(self):
         als = self.make(self.two)

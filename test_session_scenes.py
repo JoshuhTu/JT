@@ -55,6 +55,13 @@ class SessionView(Base):
                                            value(el, "Loop/LoopOn") == "true", el)
         return out
 
+    def test_the_count_is_one_clip(self):
+        self.scenes(self.make("Ant | count-in: 2 | after: stop\n"))
+        start, end, _, el = self.row(0)["Cues +GUIDE"]
+        self.assertEqual((start, end), (0, 8))
+        self.assertEqual([float(m.get("BeatTime")) for m in el.iter("WarpMarker")][0], 0)
+        self.assertNotIn("Cues", " ".join(self.notes))
+
     def test_sections_become_scenes_that_flow(self):
         als = self.make("Ant | after: stop\nCat | after: continue\n")
         before = als.read_bytes()

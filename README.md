@@ -87,7 +87,7 @@ With no stems, you get the markers, click and cues only.
 | `gap` | Empty bars after that | `2` |
 | `after` | `stop`, or `continue` to the next song | `stop` |
 | `click` | `make` one with the sound in Settings, the name of another sound such as `Sticks`, the multitrack's own (`pack`), or `none` | `make` |
-| `cues` | `make` section cues, use the multitrack's own guide (`pack`), or `none` | `make` |
+| `cues` | `make` section cues that also count you in, `count` before every section, `names` without counts, the multitrack's own guide (`pack`), or `none` | `make` |
 
 In the app these are **Click** and **Section cues**, on the Songs tab and for each
 song in a setlist. **Settings sound** follows the click you chose in Settings, also
@@ -127,17 +127,22 @@ section or bar is gone, they go too, and the app says which.
 ### Your own cues
 
 The **Cues** lane under the sections shows what is said and when. The section cues
-are on top, and yours are below. Click in the lane to add one there, or use **Add
-cue** to add one at the playhead. Say what it is, or pick a name, then choose its
-section, bar and beat. Click one of yours to hear, change or remove it. In Session
-View, the **Cues** column does the same for each scene. This works for any song, with
-or without stems. When you play the song in the app, you hear these cues too.
+are on top, the counts and your own cues are below. Click in the lane to add one
+there, or use **Add cue** to add one at the playhead. Say what it is, or pick a
+count or a name, then choose its section, bar and beat. Click one of yours to hear,
+change or remove it. In Session View, the **Cues** column does the same for each
+scene. This works for any song, with or without stems. When you play the song in the
+app, you hear these cues too.
 
 In `song.txt` or on a setlist line it's `my cues`:
 
 ```text
 my cues: Drums in @ Verse 1 bar 3 beat 2; Selah @ Chorus #2
 ```
+
+Numbers become a count with one on each beat, so `3 4 @ Verse 1 bar 8 beat 3` says
+them on beats 3 and 4. In 6/8, `1 2` are the two big beats and `4 5 6` are eighth
+notes.
 
 Without a bar and beat, a cue is at the start of its section. Without `#2`, it
 plays each time that section does. The cues are on a track of their own,
@@ -434,6 +439,12 @@ converter on the `TIMECODE` track.
 In the app's **Settings** you can pick another click sound or voice, or use your
 own recordings for the click and for any cue. What you replace is kept in
 `Cues/Replaced`. Sync a setlist you built before to put the new sounds in.
+
+The section cues count like a multitrack's guide does: 1, 2, Intro, 2, 3, 4. How far
+they count depends on the time signature, and they leave out a number that the
+name would talk over. With a one-bar count-in you get the name and what fits after
+it. **Section cues** picks between counting into the song, into every section, or not
+at all. A setlist you built before counts too once you sync it.
 
 Cues use your computer's built-in voice. To use your own recordings, put them in
 `Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.

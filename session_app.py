@@ -8,6 +8,7 @@ It runs on this computer only: a small server that answers nobody else, and a
 window that talks to it. Keep this file and the 'app' folder next to
 session_builder.py. Needs Python 3.8+ and nothing else.
 """
+import array
 import base64
 import contextlib
 import functools
@@ -819,12 +820,27 @@ class Desk:
             name = plain(str(ask.get("cue", "")), "cue", 80).strip()      # any words, since you can place your own
             if not name:
                 raise Refused("I don't know that cue.")
-            mine, _ = sb.recording(name, self.base / "Cues")
-            if mine:
-                return mine.read_bytes()
-            if not sb.speak(tools.NUMBERS[int(name) - 1] if name.isdigit() else name, path):
-                raise Refused("This computer has no voice to say that.")
+            sig = tuple(map(int, m.groups())) if (m := re.fullmatch(r"(\d{1,2})/(2|4|8|16)", str(ask.get("sig")))) else (4, 4)
+            run = sb.count_run(name, sig)
+            if len(run) == 1:
+                return self.spoken(name, path).read_bytes()
+            beat = 60 / min(300, max(30, float(ask["bpm"]) if re.fullmatch(r"\d+(\.\d+)?", str(ask.get("bpm"))) else 90))
+            said = {n: sb.read_sound(self.spoken(n, path)) for n in dict.fromkeys(n for _, n in run)}
+            whole = array.array("h")
+            for at, n in run:                        # each number on its beat, cut off by the next
+                first = int(at * beat * sb.RATE)
+                del whole[first:]
+                whole.extend([0] * (first - len(whole)))
+                whole.extend(said[n])
+            sb.write_wav(path, whole)
             return path.read_bytes()
+
+    def spoken(self, name, spare):
+        """A recording of this cue: yours, the pack's, or the computer's voice in the file `spare`."""
+        mine, _ = sb.recording(name, self.base / "Cues")
+        if not mine and not sb.speak(tools.NUMBERS[int(name) - 1] if name.isdigit() and 1 <= int(name) <= len(tools.NUMBERS) else name, spare):
+            raise Refused("This computer has no voice to say that.")
+        return mine or spare
 
     def prepare(self, ask):
         """Add the live cues and looping clicks to the template."""
