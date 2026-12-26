@@ -794,7 +794,7 @@ class Sync:
         """{label: the track its clips are on now}, so a renamed track still gets them."""
         votes, was = {}, now.base.get("routes", {})
         for c in base:
-            if list(was.get(c.stem, ())) != list(routes.get(c.stem, ())):
+            if list(was.get(c.stem or c.label, ())) != list(routes.get(c.stem or c.label, ())):
                 continue                             # you gave it another name or group since
             for p in now.pieces:
                 if not p.lane and (p.name, p.rel) == (c.name, c.rel):

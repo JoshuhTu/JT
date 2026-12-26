@@ -3,6 +3,7 @@
 The template here is a stand-in, so these check what's added to it, not that Live opens it.
 """
 import gzip
+import json
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -116,6 +117,25 @@ class Tools(Base):
         live = self.root()
         self.assertEqual(len(self.places(live, "6/8 BPMs")), len(tools.USUAL) // 2)
         self.assertEqual(self.places(live, "6/8 BPMs"), self.places(live, "TEMPO")[-(len(tools.USUAL) // 2):])
+
+    def test_grouping_a_stem_in_a_set_from_before(self):
+        als = self.make("Ant | tracks: Keys > no group\n")
+        path = sync.record_path(als)
+        old = json.loads(path.read_text())           # what the app wrote before stems had names and groups
+        old["text"] = old["seen"] = "Ant\n"
+        for song in old["songs"]:
+            song.pop("routes")
+            song["changes"].pop("tracks")
+            for clip in song["clips"]:
+                clip.pop("stem")
+        path.write_text(json.dumps(old))
+        where = lambda: {sb.LiveSet.name(t): value(t, "TrackGroupId") for t in self.root(als).find("Tracks") if t.tag == "AudioTrack"
+                         and any(value(c, "Name") == "Ant - Keys" for c in sb.LiveSet.events(t))}
+        self.assertEqual(where(), {"Keys": "-1"})
+        got = sync.sync(als, "Ant | tracks: Keys > BAND\n", "Set", self.dir / "Songs", self.template, self.dir / "Cues")
+        self.assertEqual(got.get("losses", []), [])
+        self.assertEqual(where(), {"Keys": "40"})
+        self.assertTrue(any("nothing plays on Keys" in n for n in got["notes"]))
 
     def test_every_time_signature(self):
         names = {sig: [n for n, _ in tools.counts(sig)] for sig in tools.METERS}
