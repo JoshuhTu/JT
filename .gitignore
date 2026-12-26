@@ -3,6 +3,7 @@ __pycache__/
 Builds/
 Cues/
 template.als
+Templates/
 *.wav
 *.aif
 *.aiff
