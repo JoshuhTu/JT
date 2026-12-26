@@ -52,6 +52,7 @@ IDLE = 300                       # seconds without a window before the server st
 LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
+LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks"}     # settings the app may change
 
 
@@ -351,7 +352,8 @@ class Desk:
             self.added = []
         try:
             self.places = json.loads((HOME / "settings.json").read_text())
-            self.places = {k: v for k, v in self.places.items() if k in ("own", "songs", "sets")}
+            self.places = {k: v for k, v in self.places.items()
+                           if k in ("own", "songs", "sets") or v in LOOKS.get(k, ())}
         except (OSError, ValueError, AttributeError):
             self.places = {}
 
@@ -367,9 +369,17 @@ class Desk:
             raise Refused(f"The folder for your builds isn't there: {picked}. Connect its drive, or change it in Settings.")
         return Path(picked) if picked else self.usual(which)
 
+    def looks(self):
+        return {what: self.places.get(what, known[0]) for what, known in LOOKS.items()}
+
     def settings(self, ask):
-        """Change where sets go, and say where they go now."""
+        """Change where sets go or how the window looks, and say how things are now."""
         places = dict(self.places)
+        for what, known in LOOKS.items():
+            if what in ask:
+                if ask[what] not in known:
+                    raise Refused("I don't know that look.")
+                places[what] = ask[what]
         if "own" in ask:
             places["own"] = bool(ask["own"])
         for which in ("songs", "sets"):
@@ -388,7 +398,7 @@ class Desk:
             self.places = places
             HOME.mkdir(parents=True, exist_ok=True)
             write(HOME / "settings.json", json.dumps(places))
-        return {"own": places.get("own", True),
+        return {"own": places.get("own", True), **self.looks(),
                 **{w: {"path": str(places.get(w) or self.usual(w)), "usual": w not in places}
                    for w in ("songs", "sets")}}
 
@@ -989,7 +999,8 @@ class Handler(BaseHTTPRequestHandler):
             page = (PAGE / "index.html").read_text(encoding="utf-8")
             if self.stamp != stamp():                # the page is newer than this program, which is about to restart
                 return self.reply(200, WAIT, "text/html; charset=utf-8")
-            about = f"window.SESSION_APP = {json.dumps(self.token)}; window.SESSION_STAMP = {json.dumps(self.stamp)}"
+            about = (f"window.SESSION_APP = {json.dumps(self.token)}; window.SESSION_STAMP = {json.dumps(self.stamp)}; "
+                     f"window.SESSION_LOOKS = {json.dumps(self.desk.looks())}")
             page = page.replace("<head>", f"<head>\n<script>{about}</script>", 1)
             return self.reply(200, page.encode(), "text/html; charset=utf-8")
         if not self.trusted():

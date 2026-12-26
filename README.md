@@ -228,14 +228,20 @@ arrangement. AbleSet keeps using the arrangement set, which isn't changed.
 
 The button is on the Songs tab too, for the song's own set.
 
-With **Show** on **Both**, the button makes one set with both views, called
+With the view set to **Both**, the button makes one set with both views, called
 `<name> - Both`. Its arrangement and markers are the same as in the first set, so
 AbleSet can use it. When you start a scene, Live plays that instead of the
 arrangement until you press Back to Arrangement. It's a separate copy: changes in
 it don't sync back to the setlist, so make it again after you change things.
 
-**Show** in both tabs switches between the tracks as they play in the
-Arrangement, in Session, or both.
+## Views and looks
+
+**Arrangement**, **Session** and **Both** at the top switch how you see a song or
+a setlist, as often as you like. What you selected, changed or are playing stays
+as it is, and each view opens where you left it. The keys are A, S and B.
+
+**Settings** has three looks: Stage (dark), Desk (light) and Colour, which gives
+each song its own colour. The app opens in the look and view you used last.
 
 ## Naming, grouping and leaving out tracks
 
