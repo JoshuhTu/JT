@@ -184,7 +184,8 @@ Setlists built before this existed need building once more.
 Every song that ends in `stop` or `continue` is followed by a section with only
 the click, marked with the song's name and `+LOOP`. AbleSet repeats it until you
 move on. It plays at the song's last tempo. `loop: 8 bars` changes its length and
-`loop: none` turns it off, in `song.txt` or on a setlist line. A crossover has
+`loop: none` turns it off, in `song.txt` or on a setlist line. On the Setlist tab, click
+the loop after a song to remove it or change its length. A crossover has
 none, because it goes straight into the next song, and nor does a song without a
 click.
 
