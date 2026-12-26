@@ -817,26 +817,29 @@ class Desk:
                 sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", 1, (4, 4)), sb.Section("", 1, (6, 8))]),
                                sb.tempo_markers([(0.0, 90)], 7), ask["click"])
                 return path.read_bytes()
-            name = plain(str(ask.get("cue", "")), "cue", 80).strip()      # any words, since you can place your own
-            if not name:
-                raise Refused("I don't know that cue.")
-            sig = tuple(map(int, m.groups())) if (m := re.fullmatch(r"(\d{1,2})/(2|4|8|16)", str(ask.get("sig")))) else (4, 4)
-            run = sb.count_run(name, sig)
-            if len(run) == 1:
-                return self.spoken(name, path).read_bytes()
-            beat = 60 / min(300, max(30, float(ask["bpm"]) if re.fullmatch(r"\d+(\.\d+)?", str(ask.get("bpm"))) else 90))
-            said = {n: sb.read_sound(self.spoken(n, path)) for n in dict.fromkeys(n for _, n in run)}
+            if not ask.get("run"):                   # any words, since you can place your own
+                return self.spoken(plain(str(ask.get("cue", "")), "cue", 80).strip(), path).read_bytes()
+            try:
+                run = sorted((float(at), plain(str(name), "cue", 80).strip()) for at, name in json.loads(ask["run"]))
+                beat = 60 / min(300, max(30, float(ask.get("bpm", 90))))
+            except (TypeError, ValueError):
+                raise Refused("I can't read those cues.") from None
+            if not 0 < len(run) <= 60 or not 0 <= run[0][0] <= run[-1][0] <= 64:
+                raise Refused("That's too long to listen to here.")
+            said = {name: sb.read_sound(self.spoken(name, path)) for name in dict.fromkeys(name for _, name in run)}
             whole = array.array("h")
-            for at, n in run:                        # each number on its beat, cut off by the next
+            for at, name in run:                     # each on its beat, cut off by the next
                 first = int(at * beat * sb.RATE)
                 del whole[first:]
                 whole.extend([0] * (first - len(whole)))
-                whole.extend(said[n])
+                whole.extend(said[name])
             sb.write_wav(path, whole)
             return path.read_bytes()
 
     def spoken(self, name, spare):
         """A recording of this cue: yours, the pack's, or the computer's voice in the file `spare`."""
+        if not name:
+            raise Refused("I don't know that cue.")
         mine, _ = sb.recording(name, self.base / "Cues")
         if not mine and not sb.speak(tools.NUMBERS[int(name) - 1] if name.isdigit() and 1 <= int(name) <= len(tools.NUMBERS) else name, spare):
             raise Refused("This computer has no voice to say that.")

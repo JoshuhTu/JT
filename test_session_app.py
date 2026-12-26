@@ -114,18 +114,21 @@ class Server(unittest.TestCase):
         self.assertEqual(self.ask("/api/forget", {}, Origin="http://evil.example")[0], 403)
         self.assertEqual(self.ask("/api/lock", {})[0], 404)
 
-    def test_hears_a_count_on_the_beat(self):
-        tone(self.dir / "Cues/2.wav", .1)
+    def test_hears_several_cues_on_their_beats(self):
+        tone(self.dir / "Cues/Chorus.wav", .1)
         tone(self.dir / "Cues/3.wav", 1, 4000)
-        code, body = self.ask("/api/hear?cue=2+3+2&sig=4/4&bpm=120")
+        hear = lambda run, bpm=120: self.ask("/api/hear?" + urllib.parse.urlencode({"run": run if isinstance(run, str) else json.dumps(run), "bpm": bpm}))
+        code, body = hear([[0, "Chorus"], [1, "3"], [2, "Chorus"]])
         self.assertEqual(code, 200)
         (self.dir / "heard.wav").write_bytes(body)
         got = sb.read_sound(self.dir / "heard.wav")
         at = lambda second: round(got[int(second * sb.RATE)], -2)
         self.assertEqual([at(t) for t in (.05, .3, .55, .95, 1.05)], [8000, 0, 4000, 4000, 8000])
         self.assertAlmostEqual(len(got) / sb.RATE, 1.1, places=2)
-        for odd in ("sig=0/4", "sig=x", "bpm=nan", "bpm=0", "bpm=99999999", "sig=99/2"):
-            self.assertEqual(self.ask("/api/hear?cue=2+3&" + odd)[0], 200, odd)
+        self.assertEqual({hear([[0, "3"]], bpm)[0] for bpm in ("nan", "0", "99999999")}, {200})
+        for odd in ("{", "[]", "3", "[[0]]", '[[0, ""]]', '{"a": 1}', [[0, "3"], [1e9, "3"]], [["nan", "3"]], [[-1, "3"]], [[0, "3"]] * 99):
+            self.assertEqual(hear(odd)[0], 404, odd)
+        self.assertEqual(hear([[0, "3"]], "x")[0], 404)
         self.assertEqual(self.ask("/api/hear?cue=+")[0], 404)
 
     def test_reads_only_song_files(self):

@@ -128,8 +128,11 @@ section or bar is gone, they go too, and the app says which.
 
 The **Cues** lane under the sections shows what is said and when. The section cues
 are on top, the counts and your own cues are below. Click in the lane to add one
-there, or use **Add cue** to add one at the playhead. Say what it is, or pick a
-count or a name, then choose its section, bar and beat. Click one of yours to hear,
+there, or use **Add cue** to add some at the playhead. Type what to say, or pick
+counts and names, as many as you like. They go one after the other, so `Chorus` and
+`2 3 4` become Chorus, 2, 3, 4. The arrows move one by a beat, and the section, bar
+and beat move them all. **Count into** adds the count for the next section to the bar
+before it, and its name if the section cues are off. Click one of yours to hear,
 change or remove it. In Session View, the **Cues** column does the same for each
 scene. This works for any song, with or without stems. When you play the song in the
 app, you hear these cues too.
