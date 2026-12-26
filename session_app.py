@@ -15,6 +15,7 @@ import hashlib
 import itertools
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -35,6 +36,7 @@ from types import SimpleNamespace
 
 try:
     import session_builder as sb
+    import session_cues as spoken
     import session_import as pieces
     import session_scenes as scenes
     import session_sync as sync
@@ -53,7 +55,8 @@ LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
-SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks", "timecode"}     # settings the app may change
+SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks", "timecode",
+         "my cues", "new tracks"}     # settings the app may change
 
 
 class Refused(Exception):
@@ -140,16 +143,46 @@ def map_in(text):
             "count": found.get("count-in") or "1", "rows": rows, "changes": changes}
 
 
+def move_cues(text, old, new, was):
+    """Your own cues once the sections are `new`. `was` says which of the `old` ones each of them is, if any."""
+    kept, lost = [], []
+    for part in filter(None, (x.strip() for x in text.split(";"))):
+        m = sb.PLACED.fullmatch(part)
+        try:
+            i = sb.find_section(m["section"], [SimpleNamespace(name=n) for n in old], "")
+            name = new[was.index(i)]
+        except (sb.BuildError, TypeError, ValueError):
+            lost.append(m["say"].strip() if m else part)
+            continue
+        nth = sum(n.lower() == name.lower() for n in new[:was.index(i) + 1])
+        kept.append(f"{m['say'].strip()} @ {name}" + (f" #{nth}" if nth > 1 else "")
+                    + (f" bar {m['bar']}" if m["bar"] else "") + (f" beat {m['beat']}" if m["beat"] else ""))
+    return kept, lost
+
+
+def same_rows(old, new):
+    """Which old section each new one is, going by the name, when the window didn't say."""
+    left = list(enumerate(n.lower() for n in old))
+    out = []
+    for n in new:
+        hit = next((x for x in left if x[1] == n.lower()), None)
+        out.append(hit[0] if hit else None)
+        left = [x for x in left if x is not hit]
+    return out
+
+
 def write_map(path, ask):
     """Put the window's song, tempo, key and sections in song.txt. Everything else in it stays. Returns what had to go."""
-    rows = []
-    for name, bars, rest in ask["rows"]:
+    rows, names, came = [], [], []                   # `came`: the section it was before, counted from 0
+    for name, bars, rest, *before in ask["rows"]:
         name, rest = re.sub(r"\s+", " ", plain(name, "section name", 80)), plain(rest, "section", 80)
         m = sb.SECTION.fullmatch(f"{name} {int(bars)} {rest}".strip())
         if not m or m["name"].strip() != name or name.startswith((">", "#")) or " #" in name or name.lower() + " 1" in PARTS \
                 or not 1 <= int(bars) <= 999:
             raise Refused(f"I can't use the section '{name}' with {bars} bars. Give it a name and at least 1 bar.")
         rows.append(f"{name} {int(bars)} {rest}".strip())
+        names.append(name)
+        came.append(before[0] if before and isinstance(before[0], int) else None)
     if not rows:
         raise Refused("Add at least one section.")
     fresh = {k: plain(str(ask[k]), k, 100) for k in ("title", "bpm", "time", "key", "count")}
@@ -176,8 +209,13 @@ def write_map(path, ask):
         top = [x for x in top if x.partition(":")[0].strip().lower() != "play in"]
     while top and not top[-1].strip():
         top.pop()
+    gone, old_names = [], [r[0] for r in map_in(old)["rows"]]
+    if was.get("my cues"):
+        told = any(len(r) > 3 for r in ask["rows"])
+        kept, lost = move_cues(was["my cues"], old_names, names, came if told else same_rows(old_names, names))
+        top = [x for x in top if x.partition(":")[0].strip().lower() != "my cues"] + [f"my cues: {'; '.join(kept)}"] * bool(kept)
+        gone += [lost] * bool(lost)                  # a list is cues
     head = [f"{k}: {v}".rstrip() for k, v in fresh.items()] + [x for x in top if x.strip()]
-    gone = []
     try:
         while True:
             text = head + ["", "Sections:"] + rows
@@ -190,6 +228,12 @@ def write_map(path, ask):
                 song = sb.read_song(path.parent)
                 if fresh["key"]:
                     sb.key_number(fresh["key"])
+                if song.misplaced:                   # their section is shorter now
+                    kept = [x.strip() for x in settings_in("\n".join(text)).get("my cues", "").split(";") if x.strip() not in song.misplaced]
+                    head = [x for x in head if not x.startswith("my cues:")] + [f"my cues: {'; '.join(kept)}"] * bool(kept)
+                    gone.append([x.partition("@")[0].strip() for x in song.misplaced])
+                    song.misplaced = []
+                    write(path, "\n".join([*head, "", "Sections:", *text[text.index("Sections:") + 1:]]) + "\n")
                 return song, gone
             except sb.BuildError:                    # the order or tempo changes were for the old sections
                 extra = next((p for p in ("arrangement:", "tempo changes:") if parts.get(p)), None)
@@ -319,6 +363,7 @@ def template_report(path):
                 and t.find("TrackGroupId").get("Value") == g.get("Id"))
         if n:
             groups.append([live.name(g), n])
+    rows = [track_row(live, t) for t in [*live.tracks, live.main]]
     # Where a stem with the same name as a template track goes: capitalised tracks first, like the builder.
     inside = {g.get("Id"): live.name(g) for g in live.groups()}
     homes = {}
@@ -326,7 +371,37 @@ def template_report(path):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
     return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows,
             "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None},
-            "tracks": homes}
+            "tracks": homes, "rows": rows}
+
+
+def track_row(live, track):
+    """How a track of the template looks in the window."""
+    value = lambda path: getattr(track.find(path), "attrib", {}).get("Value", "")
+    out, inside = value("DeviceChain/AudioOutputRouting/UpperDisplayString"), live.parent(track)
+    if out == "Sends Only":                          # say which, the buses are what you'd want to know
+        buses = [live.name(t) for t in live.tracks.findall("ReturnTrack")]
+        on = [n for n, send in zip(buses, track.iterfind("DeviceChain/Mixer/Sends/TrackSendHolder"))
+              if float(getattr(send.find("Send/Manual"), "attrib", {}).get("Value", 0)) > .0004]
+        out = ", ".join(on) or "Nowhere"
+    level = float(value("DeviceChain/Mixer/Volume/Manual") or 1)
+    return {"id": track.get("Id") or "main", "in": "" if inside == "-1" else inside, "name": live.name(track),
+            "kind": track.tag.replace("Track", "").replace("Midi", "MIDI").replace("Return", "Bus").replace("Master", "Main"),
+            "color": int(value("Color") or value("ColorIndex") or 13), "out": "" if out == "Group" else "Main" if out == "Master" else out,
+            "level": round(20 * math.log10(level), 1) if level > .0004 else None, "off": value("DeviceChain/Mixer/Speaker/Manual") == "false"}
+
+
+def what_changed(was, now):
+    """What you did to the template's tracks, in words."""
+    before, after = ({r["id"]: r for r in rows} for rows in (was, now))
+    some = lambda names: ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+    both = [(before[i], r) for i, r in after.items() if i in before]
+    renamed = [f"{a['name']} to {b['name']}" for a, b in both if a["name"] != b["name"]]
+    other = [b["name"] for a, b in both if {**a, "name": ""} != {**b, "name": ""}]
+    order = [i for i in before if i in after] != [i for i in after if i in before]
+    said = [("Added ", [r["name"] for i, r in after.items() if i not in before]),
+            ("Removed ", [r["name"] for i, r in before.items() if i not in after]), ("Renamed ", renamed), ("Changed ", other)]
+    return " ".join([head + some(names) + "." for head, names in said if names] + ["The order changed."] * order) or \
+        "The tracks are the same."
 
 
 # ------------------------------------------------------------ the server's work
@@ -343,8 +418,13 @@ class Desk:
         self.reading, self.joining = threading.Lock(), threading.Lock()
         self.gate = threading.Semaphore(4)
         sb.use_sounds(base)
+        self.takes = None                            # the guide you're cutting cues from
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
-        self.report = (None, None)                   # the same for the template
+        self.report, self.rows = (None, None), None  # the same for the template
+        self.news, self.peeking = None, threading.Lock()     # what changed in it while the app was open
+        with contextlib.suppress(OSError):           # sets you built before belong to this one
+            if not sb.kept_templates(base / "template.als"):
+                sb.keep_template(base / "template.als")
         self.coming, self.missed = {}, set()         # stems on their way from Dropbox, and ones that didn't come
         self.fetching = threading.Lock()
         self.url, self.menu = "", None               # this app's address, and its menu bar icon
@@ -453,16 +533,27 @@ class Desk:
         return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
                 "template": self.template()}
 
-    def template(self):
-        """The report on the template, read again only when the file has changed."""
+    def template(self, ask=None):
+        """The report on the template, read again only when the file has changed. The window says which one it `saved`."""
         path = self.base / "template.als"
-        try:
-            now = (path.stat().st_mtime_ns, path.stat().st_size)
-        except OSError:
-            return template_report(path)
-        if self.report[0] != now:
-            self.report = (now, template_report(path))
-        return self.report[1]
+        with self.peeking:
+            try:
+                stat = path.stat()
+            except OSError:
+                return template_report(path)
+            now, (then, was) = (stat.st_mtime_ns, stat.st_size), self.report
+            if then == now and ask and ask.get("saved") == stat.st_mtime:
+                return {"same": True}
+            if then != now:
+                got = template_report(path)
+                if "error" in got and was and "error" not in was and time.time() - stat.st_mtime < 15:
+                    return {**was, "saved": then[0] / 1e9, "news": self.news}     # Ableton is in the middle of saving it
+                if "rows" in got:
+                    if self.rows:
+                        self.news = {"at": stat.st_mtime, "text": what_changed(self.rows, got["rows"])}
+                    self.rows = got["rows"]          # what it was the last time I could read it
+                self.report = (now, got)
+            return {**self.report[1], "saved": stat.st_mtime, "news": self.news}
 
     def remember(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -553,7 +644,7 @@ class Desk:
                 if made:
                     folder.rmdir()
                 raise
-        return {"folder": str(folder), "gone": gone}
+        return {"folder": str(folder), "gone": [x for x in gone if isinstance(x, str)], "cues": [n for x in gone if isinstance(x, list) for n in x]}
 
     # ---- the click and the cues
 
@@ -561,13 +652,24 @@ class Desk:
         folder, names = self.base / "Cues", [str(n + 1) for n in range(len(tools.NUMBERS))] + tools.SAY
         mine = sorted(p.stem for p in folder.iterdir() if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")) \
             if folder.is_dir() else []
-        there = {n.lower() for n in names} | {n.lower() for n in tools.NUMBERS}
-        return names + [n for n in mine if n.lower() not in there]
+        there = set(map(sb.squash, names))
+        return names + [n for n in dict.fromkeys(mine + self.voice()[1]) if sb.squash(n) not in there]
+
+    def voice(self):
+        """(name, [its cues]) of the voice you picked from a pack."""
+        name, files = sb.packs()["voices"].get(sb.sounds["pack"], ("", {}))
+        return name, list(files)
 
     def my_cue(self, name):
-        """Your recording of this cue, or None. A number can be called '1' or 'One'."""
-        folder, number = self.base / "Cues", name.isdigit() and 0 < int(name) <= len(tools.NUMBERS)
-        return sb.find_cue(name, folder) or (sb.find_cue(tools.NUMBERS[int(name) - 1], folder) if number else None)
+        """Your recording, when that's what this cue uses, or None."""
+        path, packed = sb.recording(name, self.base / "Cues")
+        return None if packed else path
+
+    def exact(self, name):
+        """The files that are this very cue. 'Pre-Chorus' can be called 'Pre Chorus', and '1' can be 'One'."""
+        folder, called = self.base / "Cues", sb.cue_keys(name, True)
+        return [p for p in sorted(folder.iterdir()) if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")
+                and set(called) & set(sb.cue_keys(p.stem, True))] if folder.is_dir() else []
 
     def retire(self, path):
         """Your old recordings go into a folder of their own."""
@@ -582,7 +684,7 @@ class Desk:
             sb.use_sounds(self.base)
             folder, now, changed, clicked = self.base / "Sounds", {k: sb.sounds[k] for k in sb.PLAIN}, False, False
             cues = self.base / "Cues"
-            if ask.get("click") in sb.CLICKS and ask["click"] != now["click"]:
+            if isinstance(ask.get("click"), str) and (ask["click"] in sb.CLICKS or ask["click"] in sb.packs()["clicks"]) and ask["click"] != now["click"]:
                 if ask["click"] == "own" and not (folder / "Click 1.wav").exists():
                     raise Refused("Choose a sound for the first beat, then your own click is ready.")
                 now["click"], clicked = ask["click"], True
@@ -597,15 +699,15 @@ class Desk:
                     if (folder / "Click 1.wav").exists():
                         now["click"] = "own"
                     clicked = True
-            if "voice" in ask and ask["voice"] in [""] + [v for v, _ in voices()] and ask["voice"] != now["voice"]:
-                now["voice"], changed = ask["voice"], True
+            if "voice" in ask and ask["voice"] in [""] + [v for v, _ in voices()] and (ask["voice"] != now["voice"] or now["pack"]):
+                now["voice"], now["pack"], changed = ask["voice"], "", True
+            if isinstance(ask.get("pack"), str) and ask["pack"] in sb.packs()["voices"] and ask["pack"] != now["pack"]:
+                now["pack"], changed = ask["pack"], True
             name = plain(str(ask.get("cue", "")), "cue", 80)
             if name and name in self.cue_names():
-                exact = lambda: [p for p in cues.iterdir() if p.suffix.lower() in sb.AUDIO and p.stem.lower() in
-                                 {name.lower(), *([tools.NUMBERS[int(name) - 1].lower()] if name.isdigit() else [])}] if cues.is_dir() else []
                 picked = pick_files(f"Choose your recording of {name}") if ask.get("do") == "choose" else []
                 if picked or ask.get("do") == "drop":
-                    old = exact()
+                    old = self.exact(name)
                     ready = keep_sound(picked[0], cues, name) if picked else None
                     for path in old:
                         self.retire(path)
@@ -614,11 +716,14 @@ class Desk:
                     changed = changed or bool(old or ready)
             if ask.get("add"):
                 for picked in pick_files("Choose your cue recordings. Each file's name is its cue", True):
-                    ready = keep_sound(picked, cues, picked.stem)
-                    for path in [p for p in cues.iterdir() if p.suffix.lower() in sb.AUDIO and p.stem.lower() == picked.stem.lower()]:
+                    name = sb.cue_called(picked.stem) if sb.is_cue(sb.cue_called(picked.stem)) else picked.stem
+                    ready = keep_sound(picked, cues, name)
+                    for path in self.exact(name):
                         self.retire(path)
-                    os.replace(ready, cues / f"{picked.stem}{ready.suffix}")
+                    os.replace(ready, cues / f"{name}{ready.suffix}")
                     changed = True
+            if ask.get("cut"):
+                changed = self.keep_cut(ask["cut"]) or changed
             timed = {k: ask[k] for k, known in (("timecode", ("", *sb.TIMECODES)), ("output", range(65)))
                      if k in ask and type(ask[k]) is type(sb.PLAIN[k]) and ask[k] in known and ask[k] != now[k]}
             now.update(timed)
@@ -629,13 +734,65 @@ class Desk:
                 sb.use_sounds(self.base)
             if clicked:
                 tools.new_clicks(self.base)
-            mine = [(n, self.my_cue(n)) for n in self.cue_names()]
-            return {"click": now["click"], "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
-                    "voices": voices(), "cues": [[n, p.name if p else "", bool(p) and (p.stem.lower() == n.lower() or n.isdigit())] for n, p in mine],
+            mine, found = [(n, self.my_cue(n)) for n in self.cue_names()], sb.packs()
+            listed = lambda kind: [[k, name, k.split("/")[0]] for k, (name, _) in found[kind].items()]
+            return {"click": now["click"] if now["click"] in (*sb.CLICKS, *found["clicks"]) else "beep",
+                    "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
+                    "pack": now["pack"] if now["pack"] in found["voices"] else "", "missing": sb.missing_pack(),
+                    "packs": {"voices": listed("voices"), "clicks": listed("clicks")},
+                    "voices": voices(), "cues": [[n, p.name if p else "", p in self.exact(n),
+                                                  self.voice()[0] if not p and sb.pack_cue(n) else ""] for n, p in mine],
                     "tones": self.tones(), "changed": changed, "timecode": now["timecode"], "output": now["output"]}
 
+    def find_cues(self, ask):
+        """The cues in a song's guide, and whether you have each one already. They're cut when you save them."""
+        folder = self.folder(ask["folder"])
+        with self.lock:
+            if not (folder / "song.txt").exists():
+                write(folder / "song.txt", draft(folder)[0])
+            sb.use_sounds(self.base)
+        _, guide = spoken.guide_of(folder)
+        if away(guide):
+            raise Refused(f"The guide of this song is still in Dropbox. In Finder, right-click '{folder.name}' and choose Make Available Offline.")
+        own = [(p.stem, p) for n in self.cue_names() for p in self.exact(n)]
+        found = sb.packs()["voices"]
+        theirs = found.get(sb.sounds["pack"]) or next(iter(found.values()), ("", {}))
+        takes, guide = spoken.look(folder, own + list(theirs[1].items()))
+        self.takes = {"folder": str(folder), "guide": guide, "takes": takes}
+        have = lambda n: "Your recording" if n and self.exact(n) else \
+            self.voice()[0] if n and sb.squash(n) in map(sb.squash, self.voice()[1]) else ""
+        return {"folder": str(folder), "takes": [{"name": t.name, "at": round(t.start, 2), "place": t.place, "have": have(t.name)} for t in takes]}
+
+    def take(self, ask, n):
+        if not self.takes or self.takes["folder"] != ask.get("folder") or not str(n).isdigit() or int(n) >= len(self.takes["takes"]):
+            raise Refused("Choose the song again, then listen.")
+        return self.takes["guide"], self.takes["takes"][int(n)]
+
+    def keep_cut(self, ask):
+        """Save the cues you picked from a guide: [[which, name]]."""
+        cues, ready = self.base / "Cues", {}
+        try:
+            for n, name in ask["takes"]:
+                name = plain(name, "cue name", 80)
+                if not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("."):
+                    raise Refused(f"'{name}' can't be the name of a cue." if name else "Give every cue you ticked a name.")
+                if sb.squash(name) in map(sb.squash, ready):
+                    raise Refused(f"Two of these are called '{name}'. Untick one or change its name.")
+                guide, take = self.take(ask, n)
+                cues.mkdir(exist_ok=True)
+                ready[name] = cues / f".{name}.part.wav"
+                spoken.cut(guide, take, ready[name])
+            for name, path in ready.items():
+                for old in self.exact(name):
+                    self.retire(old)
+                os.replace(path, cues / f"{name}.wav")
+        finally:
+            for path in ready.values():
+                path.unlink() if path.exists() else None
+        return bool(ready)
+
     def tones(self):
-        """The click's three sounds for the preview, as 16-bit samples."""
+        """The click's sounds for the preview, as 16-bit samples."""
         out = []
         for sound in sb.ticks():
             if sys.byteorder == "big":
@@ -648,14 +805,17 @@ class Desk:
         sb.use_sounds(self.base)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sound.wav"
-            if ask.get("click") in sb.CLICKS:
+            if ask.get("take"):
+                spoken.cut(*self.take(ask, ask["take"]), path)
+                return path.read_bytes()
+            if ask.get("click") in sb.CLICKS or ask.get("click") in sb.packs()["clicks"]:
                 sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", 1, (4, 4)), sb.Section("", 1, (6, 8))]),
                                sb.tempo_markers([(0.0, 90)], 7), ask["click"])
                 return path.read_bytes()
-            name = plain(str(ask.get("cue", "")), "cue", 80)
-            if name not in self.cue_names():
+            name = plain(str(ask.get("cue", "")), "cue", 80).strip()      # any words, since you can place your own
+            if not name:
                 raise Refused("I don't know that cue.")
-            mine = self.my_cue(name)
+            mine, _ = sb.recording(name, self.base / "Cues")
             if mine:
                 return mine.read_bytes()
             if not sb.speak(tools.NUMBERS[int(name) - 1] if name.isdigit() else name, path):
@@ -668,6 +828,8 @@ class Desk:
             self.busy += 1
             try:
                 got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")))
+                self.template()
+                self.news = None                     # that was the app, not you
             finally:
                 self.busy -= 1
         return {**got, "template": self.template()}
@@ -758,12 +920,13 @@ class Desk:
     def look(self, als):
         """(what the files look like now, the set as Ableton last saved it)"""
         shape = lambda: tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size)
-                              for p in (als, sync.record_path(als), self.base / "template.als"))
+                              for p in (als, sync.record_path(als), template))
         with self.reading:
+            template = sb.template_of(als, self.base / "template.als")
             now = shape()
             if self.last[0] != now:
                 try:
-                    self.last = (now, sync.read(als, self.base / "template.als"))
+                    self.last = (now, sync.read(als, template))
                 except sb.BuildError:
                     if shape() == now:               # not just Ableton in the middle of saving
                         raise
@@ -815,7 +978,7 @@ class Desk:
                     to = als.parent / f"{new}.als"
                     if to.exists():
                         raise Refused(f"There's already an Ableton set called '{new}' in that project. Pick another name.")
-                got = sync.sync(als, ask["text"], new or name, self.songs, self.base / "template.als", self.base / "Cues",
+                got = sync.sync(als, ask["text"], new or name, self.songs, sb.template_of(als, self.base / "template.als"), self.base / "Cues",
                                 to=to, sure=bool(ask.get("sure")))
                 if "losses" in got:
                     return got
@@ -835,7 +998,7 @@ class Desk:
                 if als is None:
                     raise Refused(f"Build this {'song' if folder else 'setlist'} first. "
                                   "The version with scenes is made from that set.")
-                path, notes = scenes.build(als, self.base / "template.als", both=bool(ask.get("both")))
+                path, notes = scenes.build(als, sb.template_of(als, self.base / "template.als"), both=bool(ask.get("both")))
                 if folder:
                     notes = [f"It's made from {als.stem}, as you last saved it in Ableton.", *notes]
                 self.finished(path)
@@ -899,6 +1062,13 @@ class Desk:
         return {"path": str(als), "name": als.stem, "notes": notes, "where": self.where(out)}
 
     def open(self, ask):
+        if ask.get("template"):
+            path, how = self.base / "template.als", "finder" if ask.get("how") == "finder" else "live"
+            if not path.exists():
+                raise Refused("There's no template.als in your Session Builder folder.")
+            self.template()                          # so I can tell what you change
+            show(path, how)
+            return {}
         path, how = Path(os.path.abspath(plain(ask["path"], "path", 4000))), ask.get("how")
         if how in ("live", "finder") and path in self.built:
             if not path.exists():
@@ -1066,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "find_cues", "template"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1089,7 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
-        HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py"]
+        HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py"]
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
 <p><strong>Session Builder was updated and is restarting.</strong></p>

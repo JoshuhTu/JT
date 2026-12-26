@@ -23,14 +23,7 @@ from session_sync import envelope, points_of, value, value_at
 CUES = "LIVE CUES"
 LEAD, BARS, GAP = 1, 4, 1        # bars to count in, to loop, and before the next tempo
 USUAL = [(bpm, sig) for sig in ((4, 4), (6, 8)) for bpm in range(60, 101, 4)]
-SAY = ["Intro", "Verse", "Verse 1", "Verse 2", "Verse 3", "Verse 4", "Pre Chorus", "Chorus", "Chorus 1", "Chorus 2",
-       "Chorus 3", "Post Chorus", "Bridge", "Bridge 1", "Bridge 2", "Bridge 3", "Refrain", "Tag", "Vamp", "Interlude",
-       "Instrumental", "Turnaround", "Breakdown", "Solo", "Rap", "Outro", "Ending",
-       "One more time", "Last time", "Repeat", "Keep going", "Build", "Hold", "Break", "All in", "Band out", "Drums in",
-       "Just drums", "Just keys", "Just vocals", "Softly", "Big ending", "Key change", "Stand by", "Stop"]
-
-# Numbers to count in with. '1.wav' or 'One.wav' in the Cues folder is your own voice.
-NUMBERS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+SAY, NUMBERS = sb.SAY, sb.NUMBERS
 METERS = [(4, 4), (3, 4), (2, 4), (5, 4), (6, 4), (6, 8), (9, 8), (12, 8), (5, 8), (7, 8)]
 
 
@@ -160,16 +153,21 @@ class Template:
         names = list(SAY)
         if cues_dir.is_dir():
             more = [p.stem for p in sorted(cues_dir.iterdir()) if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")] + list(more)
-        numbers = {n.lower() for n in NUMBERS} | {str(n + 1) for n in range(len(NUMBERS))}
+        more = list(more) + list(sb.packs()["voices"].get(sb.sounds["pack"], ("", {}))[1])
         for name in more:
-            if name.lower() not in numbers and name.lower() not in {n.lower() for n in names}:
+            if not sb.squash(name).isdigit() and sb.squash(name) not in map(sb.squash, names):
                 names.append(name)
         samples.mkdir(parents=True, exist_ok=True)
 
         def sound(name):
-            mine = sb.find_cue(name, cues_dir)
-            path = mine or samples / f"{sb.spoken_as(name)}.wav"
-            if not mine and not path.exists():
+            found, packed = sb.recording(name, cues_dir)
+            mine, theirs = (None, found) if packed else (found, None)
+            path = mine or samples / f"{sb.spoken_as(name, bool(theirs))}{theirs.suffix.lower() if theirs else '.wav'}"
+            if theirs:                               # a copy, so the pack can move
+                spare = path.with_name(f".{path.stem}.part{path.suffix}")
+                shutil.copyfile(theirs, spare)
+                os.replace(spare, path)
+            elif not mine and not path.exists():
                 spare = path.with_name(f".{path.stem}.part.wav")
                 if not sb.speak(name, spare):
                     spare.unlink(missing_ok=True)
@@ -228,13 +226,14 @@ class Template:
         words = {}
 
         def word(n):
-            mine = next((m for m in (sb.find_cue(str(n), cues_dir), sb.find_cue(NUMBERS[n - 1], cues_dir)) if m), None)
+            mine, packed = sb.recording(str(n), cues_dir)
             with tempfile.TemporaryDirectory() as tmp:
                 path = mine or Path(tmp) / f"{n}.wav"
                 if not mine and not sb.speak(NUMBERS[n - 1], path):
                     return None
                 try:
-                    return sb.trimmed(sb.read_sound(path), .03)
+                    sound = sb.read_sound(path)      # a pack's numbers stay as loud as its other cues
+                    return sb.trimmed(sound, .03, max(map(abs, sound), default=0) / 32767 if packed else .8)
                 except sb.BuildError:
                     if mine:
                         self.notes.append(f"I couldn't use '{mine.name}', so the counts with {n} are missing.")
@@ -258,7 +257,7 @@ class Template:
                 for i in range(min(soft, len(said))):
                     said[-1 - i] = said[-1 - i] * i // soft
                 sound[first:first + len(said)] = said
-            path = samples / f"Count {sb.spoken_as(name.replace('/', '-').replace('(', '').replace(')', ''))}.wav"
+            path = samples / f"Count {sb.spoken_as(name.replace('/', '-').replace('(', '').replace(')', ''), bool(sb.pack_cue('1')))}.wav"
             spare = path.with_name(f".{path.stem}.part.wav")
             sb.write_wav(spare, sound)
             os.replace(spare, path)

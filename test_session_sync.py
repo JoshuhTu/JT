@@ -124,6 +124,8 @@ def random_line(rng):
         parts.append("leave out: Bass")
     if rng.random() < .3:
         parts.append("loop: " + rng.choice(["none", "2 bars"]))
+    if rng.random() < .4:
+        parts.append("my cues: " + "; ".join(rng.sample(["Selah @ Verse bar 2", "Go @ Chorus beat 3", "Up @ Chorus bar 4 beat 2", "Hi @ Verse"], 2)))
     parts.append("after: " + rng.choice(["stop", "continue", "crossover"]))
     return " | ".join(parts)
 

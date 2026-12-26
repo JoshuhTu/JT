@@ -115,6 +115,34 @@ song's page in your browser. The app doesn't read that site itself.
 
 It works like any other song, with markers, a click and cues. Put stems in its
 folder later and they're used too. **Edit map** changes the sections of any song.
+Cues you placed stay with their section when you move or rename it. If their
+section or bar is gone, they go too, and the app says which.
+
+### Your own cues
+
+In the app, click a section on the Songs or Setlist tab. Under **Your cues here**,
+type what to say and pick the bar and beat. This works for any song, with or
+without stems. In `song.txt` or on a setlist line it's `my cues`:
+
+```text
+my cues: Drums in @ Verse 1 bar 3 beat 2; Selah @ Chorus #2
+```
+
+Without a bar and beat, a cue is at the start of its section. Without `#2`, it
+plays each time that section does. The cues are on a track of their own,
+`MY CUES +GUIDE`, which goes to the same place as `Guide`, in Arrangement and
+Session View. They use the same voice and recordings as the other cues.
+
+### New empty tracks
+
+**Add track** makes an empty audio or MIDI track to record or play on, in the
+group you pick. In `song.txt` or on a setlist line it's `new tracks`:
+
+```text
+new tracks: Pad > KEYS; Lead synth (MIDI) > SYNTH/ARP; Talkback
+```
+
+Syncing adds each one once. If you rename or delete it in Ableton, it stays that way.
 
 ## 3. Build it
 
@@ -127,10 +155,9 @@ numbered copy, so it never overwrites a set you have edited.
 
 ## The app
 
-On a Mac you can do all of this in a window instead of Terminal. Keep
-`session_app.py`, `session_sync.py`, `session_scenes.py`, `session_import.py`,
-`session_template.py`, `session_timecode.py` and the `app` folder next to
-`session_builder.py`, then run this once in that folder:
+On a Mac you can do all of this in a window instead of Terminal. Keep all
+the `session_….py` files and the `app` folder together, then run this once in
+that folder:
 
 ```bash
 python3 session_app.py install
@@ -189,6 +216,17 @@ move on. It plays at the song's last tempo. `loop: 8 bars` changes its length an
 the loop after a song to remove it or change its length. A crossover has
 none, because it goes straight into the next song, and nor does a song without a
 click.
+
+## The Template tab
+
+The **Template** tab shows the tracks, groups, routing and volumes in `template.als`,
+and what the app needs from it. **Open in Ableton** opens it. Change what you like
+and save it with Command-S, under the same name. The tab updates by itself and says
+what changed.
+
+Everything you build from then on uses the new version. Sets you built before keep
+the version they were made with, also when you sync them or make a Session View set.
+The versions are in the `Templates` folder, so leave that where it is.
 
 ## Live cues and BPM clicks in the template
 
@@ -388,6 +426,16 @@ own recordings for the click and for any cue. What you replace is kept in
 
 Cues use your computer's built-in voice. To use your own recordings, put them in
 `Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.
+
+If you have a pack of clicks and guides, such as MultiTracks' Click and Guide
+Samples, put its folder anywhere in this one. Its voices and clicks then show up in
+Settings. For `Verse 1`, the builder uses the first of these it finds: your
+`Verse 1`, the pack's `Verse 1`, your `Verse`, the pack's `Verse`, the computer's
+voice.
+
+**From a song** in Settings finds the cues in a song's guide track. Listen to each,
+tick the ones you want, correct their names and save them. They become recordings
+in `Cues`. Check that your licence lets you use a guide that way.
 
 If you use the AbleSet Cues plugin to announce sections, set `cues: none` so you
 don't hear both.

@@ -11,8 +11,10 @@ Needs Python 3.8+ and nothing else. See README.md.
 import argparse
 import array
 import copy
+import datetime
 import filecmp
 import gzip
+import hashlib
 import itertools
 import json
 import math
@@ -79,6 +81,9 @@ class Song:
     loop: int = 4                # bars of click to loop after the song
     timecode: str = ""           # the time you gave it for lights and video, or none
     starts: str = ""             # the timecode it starts at in this set, if you want timecode
+    placed: list = field(default_factory=list)   # your own cues: [(section number, beats into it, what it says)]
+    misplaced: list = field(default_factory=list)            # ones whose place isn't there, as written
+    more: list = field(default_factory=list)     # your own empty tracks: [(name, group, whether it's MIDI)]
 
     @property
     def flow(self):
@@ -157,7 +162,8 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "audio from", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks", "timecode"}
+            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks", "timecode",
+            "my cues", "new tracks"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
@@ -197,6 +203,47 @@ def read_order(path, lines, sections):
                  for k, (v, bars) in fades.items()}
         order.append((i, beats.get("in"), beats.get("out")))
     return order
+
+
+PLACED = re.compile(r"(?P<say>[^@]+?)\s*@\s*(?P<section>.+?)(?:\s+bar\s+(?P<bar>\d+))?(?:\s+beat\s+(?P<beat>\d+(?:\.\d+)?))?", re.I)
+MY_CUES = "MY CUES"       # the track for the cues you place yourself
+
+
+def read_placed(text, sections, path):
+    """(cues, ones that have no place) from 'Drums in @ Verse 1 bar 3 beat 2; Selah @ Chorus #2'."""
+    cues, lost = [], []
+    for part in filter(None, (x.strip() for x in text.split(";"))):
+        m = PLACED.fullmatch(part)
+        if not m:
+            raise BuildError(f"{path}: I can't read '{part}' in 'my cues'. Write it like 'Drums in @ Verse 1 bar 3 beat 2'.")
+        try:
+            i = find_section(m["section"], sections, f"{path}, 'my cues'")
+        except BuildError:
+            lost.append(part)
+            continue
+        bar, beat, sig = int(m["bar"] or 1), float(m["beat"] or 1), sections[i].sig
+        if 1 <= bar <= sections[i].bars and 1 <= beat < sig[0] + 1:
+            cues.append((i, (bar - 1) * bar_beats(sig) + (beat - 1) * 4 / sig[1], m["say"].strip()))
+        else:
+            lost.append(part)
+    return sorted(cues, key=lambda c: c[:2]), lost
+
+
+def read_more(text, stems, path):
+    """[(name, group, whether it's MIDI)] from 'Pad > KEYS; Lead synth (MIDI)'."""
+    more, taken = [], {label.lower() for label, _ in stems}
+    for part in filter(None, (x.strip() for x in text.split(";"))):
+        name, _, group = (x.strip() for x in part.partition(">"))
+        midi = re.search(r"\s*\(midi\)$", name, re.I)
+        name = name[:midi.start()].strip() if midi else name
+        if not name or kind(name) != "stem":
+            raise BuildError(f"{path}: '{part}' in 'new tracks' needs another name." if name else
+                             f"{path}: I can't read '{part}' in 'new tracks'. Write it like 'Pad > KEYS' or 'Lead synth (MIDI)'.")
+        if name.lower() in taken:
+            raise BuildError(f"{path}: 'new tracks' has '{name}', but there's already a track called that in this song.")
+        taken.add(name.lower())
+        more.append((name, group, bool(midi)))
+    return more
 
 
 @dataclass
@@ -333,6 +380,8 @@ def read_song(folder, overrides=None):
     if view not in ("arrangement", "session"):
         raise BuildError(f"{path}: 'audio from' has to be 'arrangement' or 'session'.")
     found = find_stems(from_session().audio(folder) if view == "session" else folder)
+    stems = leave_out(found, get("leave out"), path)
+    placed, misplaced = read_placed(get("my cues"), sections, path)
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -343,7 +392,8 @@ def read_song(folder, overrides=None):
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
-                stems=leave_out(found, get("leave out"), path), routes=read_routes(found, get("tracks"), path),
+                placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path),
+                stems=stems, routes=read_routes(found, get("tracks"), path),
                 order=order, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0),
                 timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
@@ -456,6 +506,10 @@ def words(name):
         w = str(int(w)) if w.isdigit() else ALIASES.get(w, w)
         out.extend(WHOLE.get(w, w).split())
     return out
+
+
+def is_my_cues(name):
+    return words(name)[:2] == words(MY_CUES)
 
 
 def track_key(name):
@@ -637,55 +691,149 @@ def audio_info(path):
 
 
 # The click, voice and timecode you picked in the app's Settings, kept in the 'Sounds' folder.
+# `click` can also be one from a pack of sounds, and `pack` is the voice from one. See find_packs.
 # `timecode` is its frame rate, "" for none, and `output` the one it plays from, 0 until you pick one.
 # `turn` goes up with every change, so a sync knows to put the new sounds in.
 CLICKS = ("beep", "wood", "stick", "cowbell", "soft", "own")
-PLAIN = {"click": "beep", "voice": "", "turn": 0, "timecode": "", "output": 0}
+PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0}
 TIMECODES = ("24", "25", "29.97", "30")
 sounds = {**PLAIN, "folder": None}
+
+# Cues to have ready besides your songs' own sections.
+SAY = ["Intro", "Verse", "Verse 1", "Verse 2", "Verse 3", "Verse 4", "Pre Chorus", "Chorus", "Chorus 1", "Chorus 2",
+       "Chorus 3", "Post Chorus", "Bridge", "Bridge 1", "Bridge 2", "Bridge 3", "Refrain", "Tag", "Vamp", "Interlude",
+       "Instrumental", "Turnaround", "Breakdown", "Solo", "Rap", "Outro", "Ending",
+       "One more time", "Last time", "Repeat", "Keep going", "Build", "Hold", "Break", "All in", "Band out", "Drums in",
+       "Just drums", "Just keys", "Just vocals", "Softly", "Big ending", "Key change", "Stand by", "Stop"]
+# Numbers to count in with. '1.wav' or 'One.wav' in the Cues folder is your own voice.
+NUMBERS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
 
 
 def use_sounds(base):
     """Read what you picked. `base` is the folder that holds 'Cues' and 'Sounds'."""
-    now = {**PLAIN, "folder": Path(base) / "Sounds"}
+    now = {**PLAIN, "folder": Path(base) / "Sounds", "found": None, "ticks": {}}
     try:
         kept = json.loads((now["folder"] / "sounds.json").read_text(encoding="utf-8"))
         now.update({k: kept[k] for k in PLAIN if isinstance(kept.get(k), type(PLAIN[k]))})
     except (OSError, ValueError, AttributeError):
         pass
-    if now["click"] not in CLICKS:
+    if now["click"] not in CLICKS and "/" not in now["click"]:
         now["click"] = "beep"
     if now["timecode"] not in TIMECODES:
         now["timecode"] = ""
     sounds.update(now)
 
 
+def squash(name):
+    """A cue's name without what people write differently: 'Pre-Chorus 1' and 'PreChorus 1' are the same."""
+    name = re.sub(r"[\W_]+", "", name.lower())
+    return str([n.lower() for n in NUMBERS].index(name) + 1) if name.capitalize() in NUMBERS else name
+
+
+def is_cue(name):
+    return name.isdigit() or squash(re.sub(r"\s*\d+$", "", name)) in {squash(n) for n in SAY + NUMBERS}
+
+
+def cue_called(stem):
+    """The cue in a file's name: 'English Female - Verse 1' is Verse 1, and 'Spanish - Coro 1 (Chorus 1)' is Chorus 1."""
+    name = re.split(r"\s+-\s+", stem.strip())[-1].strip()
+    both = re.fullmatch(r"(.+?)\s*\((.+)\)", name)
+    return name if not both else both[2] if is_cue(both[2]) and not is_cue(both[1]) else both[1]
+
+
+def find_packs(base):
+    """The packs of sounds in the builder's own folder, like MultiTracks' Click and Guide Samples.
+
+    {"voices": {id: (name, {cue: file})}, "clicks": {id: (name, {note: file})}}. An id is the end of the
+    folder's path, so a pack can move. A voice may be split over folders like 'Song Sections' and 'Dynamic Cues'.
+    """
+    ours = {"songs", "setlists", "setlist builds", "builds", "cues", "sounds", "samples", "backup", "app", "ableset",
+            "edits", "ableton project info", "__macosx"}
+    voices, clicks = {}, {}
+    for here, folders, names in os.walk(base):
+        here = Path(here)
+        deep = len(here.relative_to(base).parts)
+        folders[:] = sorted(d for d in folders if deep < 6 and d.lower() not in ours
+                            and not d.startswith(".") and not d.lower().endswith(" project"))
+        for path in sorted(here / n for n in names if deep and not n.startswith(".")):
+            if path.suffix.lower() not in AUDIO:
+                continue
+            note = re.fullmatch(r"(.*?)[\s_-]*\b(accent|quarter|eighth|sixteenth)s?", path.stem.replace("_", " "), re.I)
+            if note:
+                name = re.split(r"\s+-\s+", note[1])[-1].strip() or here.name
+                clicks.setdefault("/".join((*here.parts[-2:], name)), (name, {}))[1].setdefault(note[2].lower(), path)
+                continue
+            home = here.parent if deep > 1 and re.search(r"section|cue", here.name, re.I) else here
+            name = re.sub(r"(?i)\s*\b(guides?|cues?|samples?)\b", "", home.name).strip().replace("Portugese", "Portuguese")
+            voices.setdefault("/".join(home.parts[-2:]), (name or home.name, {}))[1].setdefault(cue_called(path.stem), path)
+    return {"voices": {k: v for k, v in voices.items() if sum(map(is_cue, v[1])) >= 5},
+            "clicks": {k: v for k, v in clicks.items() if set(v[1]) - {"accent"}}}
+
+
+def packs():
+    if sounds.get("found") is None:
+        sounds["found"] = find_packs(sounds["folder"].parent) if sounds["folder"] else {"voices": {}, "clicks": {}}
+    return sounds["found"]
+
+
+def pack_cue(name, exact=False):
+    """The file for this cue in the voice you picked from a pack, or None. 'Verse' does for 'Verse 9'."""
+    _, files = packs()["voices"].get(sounds["pack"], ("", {})) if sounds["pack"] else ("", {})
+    files = {squash(k): p for k, p in reversed(list(files.items()))}
+    return next((files[k] for k in cue_keys(name, exact) if k in files), None)
+
+
+def cue_keys(name, exact=False):
+    """What a recording of this cue can be called, best first."""
+    names = [name] if exact else [name, re.sub(r"\s*\d+$", "", name)]
+    return [k for n in names for k in (n.strip().lower(), squash(n)) if k]
+
+
+def recording(name, cues_dir):
+    """(the file for this cue, whether it's from a pack), or (None, False). Yours comes first, unless
+    it's only 'Verse' and the pack has 'Verse 1' itself."""
+    for exact in (True, False):
+        for path, theirs in ((find_cue(name, cues_dir, exact), False), (pack_cue(name, exact), True)):
+            if path:
+                return path, theirs
+    return None, False
+
+
+def missing_pack():
+    """What to say when sounds you picked from a pack are gone, or ''."""
+    gone = [k.split("/")[0] for kind, k in (("voices", sounds["pack"]), ("clicks", sounds["click"])) if "/" in k and k not in packs()[kind]]
+    return f"'{gone[0]}' isn't in your Session Builder folder any more, so some of its sounds are replaced." if gone else ""
+
+
+def as_wav(path, tmp):
+    """This recording as a WAV that Python can read. `tmp` is a folder for a copy, when it needs one."""
+    try:
+        with wave.open(str(path), "rb"):
+            return path
+    except (wave.Error, EOFError, OSError):
+        spare = Path(tmp) / "plain.wav"
+    try:                                             # wave doesn't know this kind, but macOS does
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", str(path), str(spare)],
+                       check=True, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        raise BuildError(f"I can't read '{path.name}'. Save it as a WAV file and try again.")
+    return spare
+
+
 def read_sound(path):
     """The samples of a short recording: one channel at RATE, 16 bits."""
-    with tempfile.TemporaryDirectory() as tmp:
-        for source in (path, Path(tmp) / "plain.wav"):
-            if source is not path:                   # wave doesn't know this kind, but macOS does
-                try:
-                    subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "1", str(path), str(source)],
-                                   check=True, capture_output=True, timeout=60)
-                except (OSError, subprocess.SubprocessError):
-                    break
-            try:
-                with wave.open(str(source), "rb") as w:
-                    channels, size, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
-                    raw = w.readframes(min(w.getnframes(), 60 * rate))
-            except (wave.Error, EOFError, OSError):
-                continue
-            step, top = channels * size, 1 << 8 * size - 1
-            unsigned = size == 1
-            one = lambda at: (int.from_bytes(raw[at:at + size], "little", signed=not unsigned) - (top if unsigned else 0)) / top
-            mono = [sum(one(i + c * size) for c in range(channels)) / channels for i in range(0, len(raw) - step + 1, step)]
-            if rate != RATE and mono:
-                far, last = len(mono) * RATE // rate, len(mono) - 1
-                mono = [mono[min(last, k)] * (1 - x) + mono[min(last, k + 1)] * x
-                        for k, x in (divmod(i * rate / RATE, 1) for i in range(far)) for k in [int(k)]]
-            return array.array("h", (max(-32767, min(32767, int(v * 32767))) for v in mono))
-    raise BuildError(f"I can't read '{path.name}'. Save it as a WAV file and try again.")
+    with tempfile.TemporaryDirectory() as tmp, wave.open(str(as_wav(path, tmp)), "rb") as w:
+        channels, size, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        raw = w.readframes(min(w.getnframes(), 60 * rate))
+    step, top = channels * size, 1 << 8 * size - 1
+    unsigned = size == 1
+    one = lambda at: (int.from_bytes(raw[at:at + size], "little", signed=not unsigned) - (top if unsigned else 0)) / top
+    mono = [sum(one(i + c * size) for c in range(channels)) / channels for i in range(0, len(raw) - step + 1, step)]
+    if rate != RATE and mono:
+        far, last = len(mono) * RATE // rate, len(mono) - 1
+        mono = [mono[min(last, k)] * (1 - x) + mono[min(last, k + 1)] * x
+                for k, x in (divmod(i * rate / RATE, 1) for i in range(far)) for k in [int(k)]]
+    return array.array("h", (max(-32767, min(32767, int(v * 32767))) for v in mono))
 
 
 def trimmed(samples, before=0.0, loudest=0.8):
@@ -708,8 +856,18 @@ def write_wav(path, samples):
 
 
 def ticks(kind=None):
-    """The click's three sounds: the first beat, the big beats of 6/8 and the like, and the others."""
+    """The click's sounds: the first beat, the big beats of 6/8 and the like, and the others.
+
+    One from a pack has a fourth, for the beats of 4/4 and the like. The third is only its eighths.
+    """
     kind = kind or sounds["click"]
+    if "/" in kind:
+        try:
+            if kind not in sounds["ticks"]:
+                sounds["ticks"][kind] = pack_ticks(packs()["clicks"][kind][1])
+            return sounds["ticks"][kind]
+        except (BuildError, OSError, KeyError):
+            kind = "beep"
 
     def make(level, long, parts, attack=0.0, noise=0.0):
         rng = random.Random(1)
@@ -735,15 +893,29 @@ def ticks(kind=None):
     return [make(v, .05, [(f, 1, .012)]) for f, v in ((1600, .8), (1200, .6), (1000, .45))]
 
 
+def pack_ticks(files):
+    """The same from a pack's files. Its accent plays on top of the first beat."""
+    def sound(*notes):
+        path = next((files[n] for n in notes if n in files), None)
+        heard = read_sound(path) if path else array.array("h")
+        last = next((i for i in range(len(heard) - 1, -1, -1) if abs(heard[i]) > 30), -1)
+        return heard[:min(last + 1, RATE // 2)]
+    beat, small, accent = sound("quarter", "eighth", "sixteenth"), sound("eighth", "sixteenth", "quarter"), sound("accent")
+    if not beat:
+        raise BuildError("That click is silent.")
+    first = array.array("h", (max(-32767, min(32767, a + b)) for a, b in itertools.zip_longest(beat, accent, fillvalue=0)))
+    return first, beat, small, beat
+
+
 def write_click(path, song, markers, kind=None):
     """A click for the count-in and every section, following the tempo map."""
-    strong, medium, weak = ticks(kind)
+    strong, medium, weak, *beats = ticks(kind)
     samples = array.array("h", bytes(2 * math.ceil(markers[-1][0] * RATE)))
     count_in = [Section("", song.count_in, song.sections[0].sig)]
     for start, sig in bar_starts(count_in + song.sections):
         for beat in range(sig[0]):
             compound = sig[1] == 8 and sig[0] % 3 == 0
-            sound = strong if beat == 0 else medium if compound and beat % 3 == 0 else weak
+            sound = strong if beat == 0 else medium if compound and beat % 3 == 0 else beats[0] if beats and sig[1] < 8 else weak
             at = round(seconds_at(markers, start + beat * 4 / sig[1]) * RATE)
             chunk = sound[:max(0, len(samples) - at)]
             samples[at:at + len(chunk)] = chunk
@@ -770,17 +942,22 @@ def speak(text, path):
     return path.is_file() and path.stat().st_size > 1000
 
 
-def spoken_as(name):
+def spoken_as(name, pack=False):
     """What a spoken cue's file is called. Another voice gets files of its own."""
-    return re.sub(r"[^A-Za-z0-9 _-]", "_", name) + (f" ({re.sub(r'[^A-Za-z0-9 _-]', '_', sounds['voice'])})" if sounds["voice"] else "")
+    voice = packs()["voices"][sounds["pack"]][0] if pack else sounds["voice"]
+    return re.sub(r"[^A-Za-z0-9 _-]", "_", name) + (f" ({re.sub(r'[^A-Za-z0-9 _-]', '_', voice)})" if voice else "")
 
 
-def find_cue(name, cues_dir):
+def find_cue(name, cues_dir, exact=False):
     """Your own recording: 'Verse 1.wav', else 'Verse.wav'."""
     if not cues_dir.is_dir():
         return None
-    recordings = {p.stem.lower(): p for p in cues_dir.iterdir() if p.suffix.lower() in AUDIO and not p.name.startswith(".")}
-    return recordings.get(name.lower()) or recordings.get(re.sub(r"\s*\d+$", "", name.lower()))
+    recordings = {}
+    for p in sorted(cues_dir.iterdir()):
+        if p.suffix.lower() in AUDIO and not p.name.startswith("."):
+            recordings[p.stem.lower()] = p
+            recordings.setdefault(squash(p.stem), p)
+    return next((recordings[k] for k in cue_keys(name, exact) if k in recordings), None)
 
 
 # ------------------------------------------------------------ the Live set
@@ -896,7 +1073,7 @@ class LiveSet:
             box = self.section_events()
             for old in list(box):
                 box.remove(old)
-        self.added = []
+        self.added, self.wanted = [], []             # new tracks, and ones that can stay empty
         self.last = self.pattern
         # The template's own samples: find them by full path, since the new set
         # is saved in a different folder.
@@ -921,7 +1098,7 @@ class LiveSet:
         group = track.find("TrackGroupId")
         names = [self.name(track)] + [self.name(g) for g in self.tracks.findall("GroupTrack")
                                       if group is not None and g.get("Id") == group.get("Value")]
-        return names[0].strip().upper() == "LIVE CUES" or any(re.fullmatch(r"\s*\d+/\d+ FLOWS\s*", n, re.I) for n in names)
+        return names[0].strip().upper() == "LIVE CUES" or is_my_cues(names[0]) or any(re.fullmatch(r"\s*\d+/\d+ FLOWS\s*", n, re.I) for n in names)
 
     def add_flows(self, begin):
         """Put the template's looping clicks from this beat on. Returns (locators, tempos, sigs)."""
@@ -1059,7 +1236,7 @@ class LiveSet:
         self.timecode = self.find_timecode(audio)
         self.originals = [t for t in audio if t is not self.tempo and t is not self.timecode and not self.is_tool(t)]
         self.sections = self.find_sections()
-        self.added = []
+        self.added, self.wanted = [], []             # new tracks, and ones that can stay empty
         self.last = [t for t in self.tracks if t.tag != "ReturnTrack"][-1]
         group = self.pattern.find("TrackGroupId")
         if group is not None and group.get("Value") not in {t.get("Id") for t in self.tracks.findall("GroupTrack")}:
@@ -1111,7 +1288,63 @@ class LiveSet:
         same = [g for g in self.groups() if self.name(g).strip().lower() == name.strip().lower()]
         return next((g for g in same if self.name(g).strip() == name.strip()), same[0] if same else None)
 
-    def track(self, label, flag="", taken=(), group=""):
+    def copied(self, track, name):
+        """A new track like this one."""
+        t = copy.deepcopy(track)
+        t.set("Id", str(self.new_id()))
+        moved = {}
+        for el in t.iter():
+            if is_pointee(el):
+                moved[el.get("Id")] = str(self.new_id())
+                el.set("Id", moved[el.get("Id")])
+        for el in t.iter("PointeeId"):
+            el.set("Value", moved.get(el.get("Value"), el.get("Value")))
+        val(t, "Name/EffectiveName", name)
+        val(t, "Name/UserName", name)
+        return t
+
+    def midi_track(self):
+        """An empty MIDI track to copy, or None if the set has none."""
+        every = self.tracks.findall("MidiTrack")
+        devices = lambda t: sum(len(el) for el in t.iterfind("DeviceChain/DeviceChain/Devices"))
+        like = self.sections if self.sections is not None else min(every, key=devices, default=None)
+        if like is None:
+            return None
+        t = copy.deepcopy(like)
+        for box in [*t.iter("Events"), *t.iterfind("DeviceChain/DeviceChain/Devices"), *t.iter("Value")]:
+            for clip in [el for el in box if el.tag == "MidiClip" or box.tag == "Devices"]:
+                box.remove(clip)
+        val(t, "TrackGroupId", "-1")
+        val(t, "DeviceChain/Mixer/Speaker/Manual", True)
+        return t
+
+    def cue_track(self):
+        """The track for the cues you place yourself. It goes where your guide goes, so both can speak at once."""
+        audio, home = self.tracks.findall("AudioTrack"), self.homes.get(MY_CUES)
+        found = home if home is not None else next((t for t in audio if is_my_cues(self.name(t))), None)
+        if found is not None:
+            return found
+        guide = next((t for t in self.originals + self.added if kind(self.name(t)) == "cues"), None)
+        t = self.copied(self.pattern, f"{MY_CUES} +GUIDE")
+        val(t, "TrackGroupId", "-1")
+        val(t, "Color", color("Cues"))
+        after = self.last
+        if guide is not None:
+            after = guide
+            for path in ("TrackGroupId", "Color", "DeviceChain/Mixer/Volume/Manual",
+                         *(f"DeviceChain/AudioOutputRouting/{x}" for x in ("Target", "UpperDisplayString", "LowerDisplayString"))):
+                if guide.find(path) is not None:
+                    val(t, path, guide.find(path).get("Value"))
+            for mine, theirs in zip(t.iterfind("DeviceChain/Mixer/Sends/TrackSendHolder/Send/Manual"),
+                                    guide.iterfind("DeviceChain/Mixer/Sends/TrackSendHolder/Send/Manual")):
+                mine.set("Value", theirs.get("Value"))
+        self.tracks.insert(list(self.tracks).index(after) + 1, t)
+        if guide is None:
+            self.last = t
+        self.added.append(t)
+        return t
+
+    def track(self, label, flag="", taken=(), group="", midi=False):
         """The track for this name, or a new copy of 'Stem'.
 
         `taken` holds tracks this song already uses, so two stems never overlap.
@@ -1123,7 +1356,8 @@ class LiveSet:
         if home is not None and not any(home is other for other in taken):
             return home
         key = track_key(label)
-        same = [t for t in self.originals + self.added if track_key(self.name(t)) == key
+        there = self.tracks.findall("MidiTrack") if midi else [t for t in self.originals + self.added if t.tag != "MidiTrack"]
+        same = [t for t in there if track_key(self.name(t)) == key
                 and not (asked is None and self.is_texture(t))
                 and (asked is None or self.parent(t) == asked.get("Id")) and not (apart and self.parent(t) != "-1")]
         # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
@@ -1132,18 +1366,7 @@ class LiveSet:
         for t in same:
             if not any(t is other for other in taken):
                 return t
-        t = copy.deepcopy(self.pattern)
-        t.set("Id", str(self.new_id()))
-        moved = {}
-        for el in t.iter():
-            if is_pointee(el):
-                moved[el.get("Id")] = str(self.new_id())
-                el.set("Id", moved[el.get("Id")])
-        for el in t.iter("PointeeId"):
-            el.set("Value", moved.get(el.get("Value"), el.get("Value")))
-        name = f"{label} {flag}".strip()
-        val(t, "Name/EffectiveName", name)
-        val(t, "Name/UserName", name)
+        t = self.copied(self.midi_track() if midi else self.pattern, f"{label} {flag}".strip())
         val(t, "Color", color(label))
         if asked is None and not apart and kind(label) == "stem":
             asked = self.home_group(family(label))
@@ -1510,13 +1733,31 @@ class Shelf:
                 return audio_info(target), rel
 
     def cue(self, name, cues_dir):
-        safe, mine = f"Cue - {spoken_as(name)}", find_cue(name, cues_dir)
-        if mine:
+        safe, (path, theirs) = f"Cue - {spoken_as(name)}", recording(name, cues_dir)
+        if theirs:
+            return self.add(path, f"Cue - {spoken_as(name, True)}{path.suffix.lower()}")
+        if path:
+            mine = path
             return self.add(mine, f"My cue - {re.sub(r'[^A-Za-z0-9 _-]', '_', name)}{mine.suffix.lower()}")
         target, rel, there = self.spot(safe + ".wav")
         if target.exists():                          # spoken last time
             return audio_info(target), rel
         return self.make(safe + ".wav", lambda path: speak(name, path))
+
+
+    def placed(self, name, cues_dir):
+        """A cue for the MY CUES track. They're all one kind of file, so Session View can join the ones in a section."""
+        path, theirs = recording(name, cues_dir)
+
+        def write(out):
+            with tempfile.TemporaryDirectory() as tmp:
+                spoken = path or Path(tmp) / "spoken.wav"
+                if not path and not speak(name, spoken):
+                    return False
+                write_wav(out, read_sound(spoken))
+            return True
+        safe = spoken_as(name, theirs) if theirs or not path else re.sub(r"[^A-Za-z0-9 _-]", "_", name)
+        return self.make(f"Placed cue - {safe}.wav", write)
 
 
 LOOP = "+LOOP"            # makes AbleSet loop from this locator to the next one
@@ -1572,6 +1813,15 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             live.add_section(f"{song.title} {LOOP}", end, flow, song.sections[-1].sig)
     if not overlap:
         locators.append((end + flow, "SONG END" if song.after == "continue" else "STOP"))
+
+    # Your own tracks. They have nothing on them, so there is no clip to place.
+    for name, group, midi in song.more:
+        if group and group.lower() != NO_GROUP and live.named_group(group) is None:
+            say(f"your template has no group called {group}, so I picked a place for {name} myself.")
+        if midi and live.midi_track() is None:
+            say(f"your template has no MIDI track to copy, so I left out {name}.")
+            continue
+        live.wanted.append(live.track(name, "", (), group, midi))
 
     shelf.open(song)
     # Spoken cues: one per section, on the bar before it.
@@ -1692,6 +1942,24 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             beats = min(audio.seconds * bpm / 60, after - when)
             live.add_clip(live.track("Cues", "+GUIDE"), name, audio, rel, when, 0.0, beats,
                           [(0.0, 0.0), (32 * 60 / bpm, 32.0)], label="Cues")
+    # The cues you placed yourself come in wherever you put their section, on a track of their own.
+    if song.misplaced:
+        say("these cues of yours have no place in the song any more: " + "; ".join(song.misplaced) + ".")
+    order = [i for i, *_ in recorded.order] or range(len(recorded.sections))
+    mine = sorted((at + beat, name) for i, at in zip(order, starts) for j, beat, name in song.placed if i == j and at + beat < handover)
+    spoken = {}
+    for name in dict.fromkeys(name for _, name in mine):
+        spoken[name] = shelf.placed(name, cues_dir)
+    silent = [name for name, got in spoken.items() if got is None]
+    if silent:
+        say("no voice or recording for these cues of yours: " + ", ".join(silent) + ".")
+    mine = [(at, name) for at, name in mine if spoken[name]]
+    for (when, name), after in zip(mine, [at for at, _ in mine[1:]] + [limit]):
+        audio, rel = spoken[name]
+        bpm = [b for t, b in tempos if t <= when + 1e-9][-1]
+        beats = min(audio.seconds * bpm / 60, after - when)
+        if beats > 0.01:
+            live.add_clip(live.cue_track(), name, audio, rel, when, 0.0, beats, [(0.0, 0.0), (32 * 60 / bpm, 32.0)], label=MY_CUES)
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
         for clip in leader:
@@ -1745,6 +2013,36 @@ def sig_number(sig):
     return sig[0] - 1 + 99 * int(math.log2(sig[1]))
 
 
+def keep_template(template):
+    """Keep this version in the Templates folder beside it, once. Returns its mark."""
+    data = template.read_bytes()
+    mark, folder = hashlib.sha256(data).hexdigest()[:12], template.parent / "Templates"
+    if not any(p.stem.endswith(mark) for p in kept_templates(template)):
+        folder.mkdir(exist_ok=True)
+        when = datetime.datetime.now().strftime("%Y-%m-%d %H%M%S")
+        spare = folder / f".{mark}.part"
+        spare.write_bytes(data)
+        os.replace(spare, folder / f"{template.stem} [{when}] {mark}.als")
+    return mark
+
+
+def kept_templates(template):
+    """Every version kept so far, oldest first."""
+    folder = template.parent / "Templates"
+    return sorted(p for p in folder.iterdir() if p.suffix == ".als" and p.name.startswith(f"{template.stem} [")) if folder.is_dir() else []
+
+
+def template_of(als, template):
+    """The version of the template this set was built from, so that changing the template leaves the set alone.
+
+    Sets from before versions were kept belong to the oldest one.
+    """
+    note, kept = als.parent / "Session Builder" / "template.txt", kept_templates(template)
+    mark = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+    own = [p for p in kept if mark and p.stem.endswith(mark)] if mark else kept[:1]
+    return own[0] if own else template
+
+
 def build(songs, name, template, cues_dir, out_dir, log=None):
     """(the new set, notes). `log`, a dict, is filled with what went where."""
     use_sounds(Path(cues_dir).parent)
@@ -1756,7 +2054,7 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
     while (out_dir / f"{label} Project").exists():   # never overwrite a set you may have edited
         label, n = f"{safe} {n}", n + 1
     out_dir.mkdir(parents=True, exist_ok=True)
-    notes = []
+    notes = list(filter(None, [missing_pack()]))
     if live.sections is not None and live.midi_pattern is None:
         notes.append("your Sections track is empty, because the template has no MIDI clip for me to copy. "
                      "Add one to any MIDI track and re-save it.")
@@ -1767,6 +2065,8 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-") as tmp:
         project = Path(tmp) / f"{label} Project"
         (project / "Ableton Project Info").mkdir(parents=True)
+        (project / "Session Builder").mkdir()
+        (project / "Session Builder" / "template.txt").write_text(keep_template(template) + "\n", encoding="utf-8")
         at, locators, tempos, sigs = 0.0, [], [], []
         shelf = Shelf(project, songs[0].folder.parent)
         songs = give_timecodes(songs, notes)

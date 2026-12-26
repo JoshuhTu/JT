@@ -24,7 +24,7 @@ import session_builder as sb
 EPS = 1e-3                       # beats that count as the same place
 FOREVER = float("inf")
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
-MADE = ("Click", "Cues", "Tempo", sb.TIMECODE)
+MADE = ("Click", "Cues", "Tempo", sb.TIMECODE, sb.MY_CUES)
 HOLD = "hold"
 FLOW = -1                        # the section number of the click that loops after a song
 
@@ -132,7 +132,7 @@ def describe(name, changes, song, laid):
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
-            "timecode": song.timecode, "starts": laid["starts"],
+            "timecode": song.timecode, "starts": laid["starts"], "more": [list(m) for m in song.more],
             "locators": [[t - begin, n] for t, n in laid["locators"]], "clips": clips,
             "section clips": [[n, t - begin, beats, list(sig)] for n, t, beats, sig in laid["section clips"]],
             "frozen": ""}
@@ -805,7 +805,7 @@ class Sync:
             if now.edited and not now.frozen:        # compare with what the app would have made of that
                 song = sb.read_setlist(Path("your setlist"), self.songs_dir, line(now.name, now.changes))[0]
                 overlap = now.base["overlap"] if now.changes.get("after") == now.base["changes"].get("after") else 0.0
-                song = dataclasses.replace(song, starts=now.base.get("starts", ""))
+                song = dataclasses.replace(song, starts=now.base.get("starts", ""), more=[])
                 was = self.sketch(song, overlap, now.base["joined"], self.spare, [])
                 plan.base, plan.base_sections, plan.base_marks = was["clips"], was["section clips"], was["locators"]
             if now.frozen:                           # its record no longer lines up
@@ -817,7 +817,10 @@ class Sync:
                 self.sort_pieces(plan)
                 homes = self.homes(now, plan.base, plan.song.routes)
         notes = []
-        plan.laid = self.sketch(plan.song, plan.overlap, plan.joined, self.shelf, notes, homes)
+        # An empty track of yours goes in once. After that it's Ableton's, also if you rename or delete it there.
+        had = now.base.get("more", []) if now else []
+        song = dataclasses.replace(plan.song, more=[m for m in plan.song.more if list(m) not in had])
+        plan.laid = self.sketch(song, plan.overlap, plan.joined, self.shelf, notes, homes)
         plan.record = describe(plan.name, plan.changes, plan.song, plan.laid)
         if not now or not plan.fits:
             self.notes += notes
@@ -1125,8 +1128,16 @@ class Sync:
         if empty:
             self.notes.append(f"nothing plays on {', '.join(empty.values())} any more, so you can delete "
                               f"{'that track' if len(empty) == 1 else 'those tracks'} in Ableton.")
+        wanted = [list(m) for p in self.plans if p.song for m in p.song.more]
+        dropped = {(name, midi) for p in self.plans if p.now and p.song for name, group, midi in
+                   (m for m in p.now.base.get("more", []) if m not in wanted)}
+        bare = [self.live.name(t) for t in self.live.tracks if (self.live.name(t), t.tag == "MidiTrack") in dropped
+                and not any(t is x for x in self.live.wanted) and not any(el.tag in ("AudioClip", "MidiClip") for el in t.iter())]
+        if bare:
+            self.notes.append(f"your songs don't use the empty {'track' if len(bare) == 1 else 'tracks'} {', '.join(bare)} "
+                              f"any more, so you can delete {'it' if len(bare) == 1 else 'them'} in Ableton.")
         for track in self.live.added:                # tracks that turned out not to be needed
-            if not len(self.live.events(track)):
+            if not any(track is t for t in self.live.wanted) and not len(self.live.events(track)):
                 self.live.tracks.remove(track)
 
     # ---- markers and automation

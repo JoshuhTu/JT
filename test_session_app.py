@@ -58,6 +58,13 @@ class SaveSong(unittest.TestCase):
             self.save(text, {"timecode": "later"})
         self.assertEqual((self.song / "song.txt").read_text(), text)      # and nothing was written
 
+    def test_your_cues_and_tracks(self):
+        text = "bpm: 70\nSections:\nVerse 4\n"
+        got = self.save(text, {"my cues": "Drums in @ Verse bar 2 beat 3", "new tracks": "Pad > KEYS; Lead (MIDI)"})
+        song = sb.read_song(self.song)
+        self.assertEqual((song.placed, song.more), ([(0, 6, "Drums in")], [("Pad", "KEYS", False), ("Lead", "", True)]))
+        self.assertEqual(self.save(got, {"my cues": "", "new tracks": ""}), text)
+
     def test_arrangement_in_the_middle_is_replaced(self):
         got = self.save("bpm: 70\ntranspose: 1\nArrangement:\nVerse\nVerse\nSections:\nVerse 4\n", {"transpose": ""}, ["Verse"])
         self.assertEqual(got, "bpm: 70\nSections:\nVerse 4\n\nArrangement:\nVerse\n")
@@ -151,6 +158,49 @@ class Server(unittest.TestCase):
         was = path.read_text()
         self.assertEqual(self.ask("/api/save_map", {**now, "folder": folder, "bpm": "x"})[0], 400)
         self.assertEqual(path.read_text(), was)
+
+    def test_editing_a_map_keeps_your_cues(self):
+        path = self.dir / "Songs/One/song.txt"
+        path.write_text("title: One\nbpm: 70\nmy cues: Go @ Verse bar 3; Up @ Verse #2 beat 2; Big @ Chorus bar 8; Gone @ Tag\nnew tracks: Pad\n\n"
+                        "Sections:\nVerse 8\nChorus 8\nVerse 8\nTag 4\n\nArrangement:\nVerse\nTag\n")
+        folder = str(path.parent)
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        change = {**now, "folder": folder, "rows": [["Verse 2", 8, "", 2], ["Verse 1", 8, "", 0], ["Verse 1", 8, "", None], ["Chorus", 6, "", 1]]}
+        got = json.loads(self.ask("/api/save_map", change)[1])
+        self.assertEqual((got["gone"], got["cues"]), (["arrangement"], ["Gone", "Big"]))
+        song = app.sb.read_song(path.parent)
+        self.assertEqual((song.placed, song.misplaced, song.more), ([(0, 1, "Up"), (1, 8, "Go")], [], [("Pad", "", False)]))
+        # without word of which is which, sections are told apart by name
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Verse 1", 8, ""], ["Verse 2", 8, ""]]})[1])
+        self.assertEqual(got["cues"], [])
+        self.assertIn("my cues: Go @ Verse 1 bar 3; Up @ Verse 2 beat 2\n", path.read_text().replace("Up @ Verse 2 beat 2; Go @ Verse 1 bar 3", "Go @ Verse 1 bar 3; Up @ Verse 2 beat 2"))
+
+    def test_the_template_view(self):
+        path = self.dir / "template.als"
+        path.write_bytes(gzip.compress(TEMPLATE.encode()))
+        desk = app.Desk(self.dir)
+        first = desk.template({})
+        self.assertIn("Drums", [r["name"] for r in first["rows"]])
+        self.assertEqual(desk.template({"saved": first["saved"]}), {"same": True})
+        (self.dir / "Songs/One/song.txt").write_text("bpm: 120\nSections:\nVerse 1\n")
+        old = Path(json.loads(self.ask("/api/build", {"folder": str(self.dir / "Songs/One")})[1])["path"])
+        self.assertEqual(app.sb.template_of(old, path).read_bytes(), path.read_bytes())
+
+        was, renamed = path.read_bytes(), gzip.compress(TEMPLATE.replace('Value="Drums"', 'Value="Kit"').encode())
+        path.write_bytes(renamed[:200])              # Ableton is still writing it
+        self.assertIn("Drums", [r["name"] for r in desk.template({"saved": first["saved"]})["rows"]])
+        os.utime(path, (1, 1))                       # and this one stays broken
+        self.assertIn("error", desk.template({"saved": first["saved"]}))
+        path.write_bytes(renamed)
+        os.utime(path, (2, 2))
+        now = desk.template({"saved": first["saved"]})
+        self.assertIn("Renamed Drums to Kit", now["news"]["text"])
+        self.assertEqual(app.sb.template_of(old, path).read_bytes(), was)        # the set you had keeps the version it was made with
+        new = Path(json.loads(self.ask("/api/build", {"folder": str(self.dir / "Songs/One")})[1])["path"])
+        self.assertEqual(app.sb.template_of(new, path).read_bytes(), renamed)
+        self.assertIn(b'Value="Kit"', gzip.decompress(new.read_bytes()))
+        self.assertEqual(len(list((self.dir / "Templates").glob("*.als"))), 2)
 
     def test_opening_a_folder_with_a_song_txt(self):
         with tempfile.TemporaryDirectory() as other:
