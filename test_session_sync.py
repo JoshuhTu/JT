@@ -310,6 +310,30 @@ class Edited(Base):
         self.assertEqual([c[2] for c in self.clips(als)["Bass"] if "Ant" in c[3]], [0, 24, 8, 40])
         self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
 
+    def test_cues_follow_sections_you_moved_in_live(self):
+        cues = lambda als: next([(c[0], c[3]) for c in clips] for name, clips in self.clips(als).items() if name.startswith("Cues"))
+        for edges, moves in (([0, 12, 28, 44], [0, 28, 12, 44]), ([0, 12, 28], [0, None, 12])):
+            als = self.make(self.two)
+            self.edit(als, lambda root: shift(root, edges, moves))
+            text = sync.compare(self.read(als), self.two, self.dir / "Songs")[1]
+            self.assertNotEqual(cues(als), cues(self.make(text)))
+            sync.adopt(als, text, text)
+            self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[::2], ("mine", ["Ant"]))    # there is something to sync
+            self.assertEqual(self.sync(als, text)["notes"], [])
+            self.assertEqual(cues(als), cues(self.make(text)))
+            self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+        als = self.make(self.two)                    # a cue you took out yourself stays out
+        def edit(root):
+            shift(root, [0, 12, 28, 44], [0, 28, 12, 44])
+            for box in root.iter("Events"):
+                for el in [x for x in box if x.find("Name") is not None and x.find("Name").get("Value") == "Verse"
+                           and float(x.get("Time")) == 8]:
+                    box.remove(el)
+        self.edit(als, edit)
+        text = sync.compare(self.read(als), self.two, self.dir / "Songs")[1]
+        self.sync(als, text)
+        self.assertNotIn(8.0, [at for at, _ in cues(als)])
+
     def test_a_song_i_cannot_write_down_stays_whole(self):
         als = self.make(self.two)
         self.edit(als, lambda root: shift(root, [0, 14, 28], [0, None, 14]))       # two beats of the verse left

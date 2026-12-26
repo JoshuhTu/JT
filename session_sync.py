@@ -244,6 +244,7 @@ class Now:
         self.name = base["name"] if base else mark[1]
         self.changes = dict(base["changes"]) if base else {}
         self.sections, self.count, self.end = [], 0.0, 0.0
+        self.old_cues = []                           # spoken cues for the section that was there before
 
     @property
     def guest(self):
@@ -368,7 +369,23 @@ class Ableton:
         elif not now.frozen:
             for s, (t, n) in zip([s for s in now.sections if any(abs(s["at"] - w) < EPS for w in was)], spots):
                 s["name"] = n
+        now.old_cues = self.cues_left_behind(now)
         self.sound(now)
+
+    @staticmethod
+    def cues_left_behind(now):
+        """A cue is a bar ahead of its section, so it stays where it was when you move the section in Live."""
+        b = now.base
+        if now.frozen or now.changes.get("arrangement") == b["changes"].get("arrangement"):
+            return []
+        says = {c.rel: c.name for c in b["clips"] if c.label == "Cues" and not c.stem}
+        sigs = {x["i"]: x["sig"] for x in b["sections"]}
+        found = []
+        for before, s in zip([None] + now.sections, now.sections):
+            sig = sigs.get((before or s).get("i"), b["sections"][0]["sig"])
+            at = now.begin + s["at"] - sb.bar_beats(sig)
+            found += [p for p in now.pieces if not p.lane and abs(p.at - at) < EPS and says.get(p.rel, s["name"]) != s["name"]]
+        return found
 
     def as_marked(self, now, spots, ends):
         """Sections straight from the markers."""
@@ -549,6 +566,7 @@ def compare(set_now, text, songs_dir):
         here = [s.base for s in set_now.songs if not s.guest]
         times = sb.timecode_tools().starts([b.get("timecode", "") for b in here])
         stale += [b["name"] for b, x in zip(here, times) if b.get("starts", "") != x and b["name"] not in stale]
+    stale += [s.name for s in set_now.songs if s.old_cues and s.name not in stale]
     if same(text, theirs) or same(text, data["seen"]) and same(theirs, data.get("live", data["seen"])) \
             and not same(theirs, data["text"]):
         return ("mine" if stale else "same"), theirs, stale, False
@@ -653,6 +671,7 @@ class Plan:
         self.name, self.changes, self.song, self.now = name, changes, song, now
         self.laid = self.record = None
         self.whole = False                           # move it as it is
+        self.recued = set()                          # which of its cues to put back in place
         self.segments, self.begin, self.length = [], 0.0, 0.0
 
 
@@ -776,7 +795,7 @@ class Sync:
 
     def prepare(self, plan):
         """Work out the app's version of the song, now and before, and which clips in the set are the app's."""
-        now, plan.base, plan.got, plan.extras = plan.now, [], {}, []
+        now, plan.base, plan.got, plan.extras, plan.recued = plan.now, [], {}, [], set()
         if plan.whole:
             plan.extras = list(now.pieces)
             return
@@ -818,6 +837,9 @@ class Sync:
         now = plan.now
         timed = {c.rel for c in now.base["clips"] if c.label == sb.TIMECODE}
         for p in now.pieces:
+            if any(p is x for x in now.old_cues):
+                plan.recued.update(k for k, c in enumerate(plan.base) if c.label == "Cues" and abs(c.at + now.begin - p.at) < EPS)
+                continue
             if p.rel in timed:                       # always made again, so it never jumps back where you moved a section
                 continue
             at, until = p.at - now.begin, p.until - now.begin
@@ -957,7 +979,7 @@ class Sync:
             return self.fresh(plan, new)
         covers.sort()
         used.update(k for *_, k in covers)
-        if len(covers) > 1 and not any(self.touched(plan, k) for *_, k in covers):
+        if any(k in plan.recued for *_, k in covers) or len(covers) > 1 and not any(self.touched(plan, k) for *_, k in covers):
             return self.fresh(plan, new)
 
         near = lambda a, b: abs(a - b) < EPS
