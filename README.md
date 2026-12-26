@@ -129,7 +129,8 @@ numbered copy, so it never overwrites a set you have edited.
 
 On a Mac you can do all of this in a window instead of Terminal. Keep
 `session_app.py`, `session_sync.py`, `session_scenes.py`, `session_import.py`,
-`session_template.py` and the `app` folder next to `session_builder.py`, then run this once in that folder:
+`session_template.py`, `session_timecode.py` and the `app` folder next to
+`session_builder.py`, then run this once in that folder:
 
 ```bash
 python3 session_app.py install
@@ -335,13 +336,49 @@ Goodness of God | after: continue
 python3 session_builder.py build "Setlists/Sunday.txt"
 ```
 
-In the app, the Setlist tab works like the Songs tab. Click a group to open it and
-mute or solo single tracks. Click a track, then **Remove** it from the selected song
-or from every song. **Play in**, **BPM** and **Click** change the selected song.
-**Change every song's key** moves the whole setlist: up or down a half step, back to the
+In the app, the **Setlist** tab shows the whole set as steps, each song starting where
+the last one ends. Beside each song you choose what happens after it: **Stop**, **Next
+song** or **Crossover**. The arrows move a song up or down, and the cross takes it out of
+the setlist. Click a section to change it, or drag it to another place in its song.
+
+**Tracks** opens the tracks under the steps. Click a group to open it and mute or solo
+single tracks. Click a track, then **Remove** it from the selected song or from every
+song. **Key**, **BPM** and **Click** change the selected song.
+**Whole set in…** moves the whole setlist: up or down a half step, back to the
 original keys, or into one key. Minor songs then go to its relative minor, such as Em
 for G. You hear the new keys and tempos in Live. **Play** uses the recorded ones. All of this
 only changes the setlist, and mute and solo only change what you hear in the app.
+
+## Timecode for lights and video
+
+In the app's **Settings**, pick a frame rate under **Timecode for lights and video**: 24,
+25, 29.97 drop or 30. Every set you build or sync from then on has a `TIMECODE` track with
+LTC, a sound that lighting and video software reads as a clock.
+
+The first song starts at `01:00:00:00`, the second at `02:00:00:00`, and so on. Each
+starts with its count-in. To give a song its own time, type it in the song's **Timecode**
+field, or write it in `song.txt` or on a setlist line:
+
+```text
+timecode: 05:00:00:00
+```
+
+`timecode: 5` means the same, and `timecode: none` leaves the song without. There is no
+timecode while only the click loops. In a crossover, the next song's timecode takes over
+at its count-in.
+
+Timecode has a bus of its own, a return track named after `TIMECODE`, and never goes to
+your main speakers. Pick its output in Settings, or in Ableton on that bus. Until you do,
+nothing gets it. If you move the track or the bus yourself, syncing leaves it there. Live
+sets can have 12 returns, so a template that already has 12, or none, gets the output on
+the `TIMECODE` track instead.
+
+The timecode follows the song's tempo changes: if you slow a song down in Ableton, the
+timecode slows down with it. For a changed tempo, set the BPM in the app and sync, and it
+is made again at the right speed.
+
+Live can't send MIDI timecode (MTC) by itself. If your gear needs it, put an LTC to MTC
+converter on the `TIMECODE` track.
 
 ## Voice cues
 

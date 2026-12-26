@@ -1089,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
-        HERE / "session_import.py", HERE / "session_template.py"]
+        HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py"]
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
 <p><strong>Session Builder was updated and is restarting.</strong></p>
