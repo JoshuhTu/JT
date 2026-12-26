@@ -316,7 +316,10 @@ python3 session_builder.py build "Setlists/Sunday.txt"
 
 In the app, the Setlist tab works like the Songs tab. Click a group to open it and
 mute or solo single tracks. Click a track, then **Remove** it from the selected song
-or from every song. **Play in** and **Click** change the selected song. All of this
+or from every song. **Play in**, **BPM** and **Click** change the selected song.
+**Change every song's key** moves the whole setlist: up or down a half step, back to the
+original keys, or into one key. Minor songs then go to its relative minor, such as Em
+for G. You hear the new keys and tempos in Live. **Play** uses the recorded ones. All of this
 only changes the setlist, and mute and solo only change what you hear in the app.
 
 ## Voice cues
