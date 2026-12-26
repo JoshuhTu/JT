@@ -298,6 +298,17 @@ class Server(unittest.TestCase):
             self.assertEqual((got["timecode"], got["output"], sb.sounds["turn"]), ("29.97", 7, 1), wrong)
         self.assertEqual(ask(timecode="")["timecode"], "")
 
+    def test_a_click_for_one_song(self):
+        tones = lambda **x: json.loads(self.ask("/api/tones", x)[1])
+        self.assertEqual(tones(), tones(click="beep"))
+        self.assertNotEqual(tones(), tones(click="stick"))
+        self.assertEqual(tones(click="../secret"), tones())
+        self.assertEqual(self.ask("/api/tones", {"click": "stick"}, X_App="")[0], 403)
+        (self.dir / "Songs/One/song.txt").write_text("bpm: 90\nSections:\nA 2\n")
+        app.save_song(self.dir / "Songs/One", {"click": "Sticks", "cues": "none"})
+        song = sb.read_song(self.dir / "Songs/One")
+        self.assertEqual((song.click, song.sound, song.cues), ("make", "Sticks", "none"))
+
     def test_a_setlist_stays_in_step_with_ableton(self):
         (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
         (self.dir / "Songs/One/song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")

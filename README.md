@@ -86,7 +86,13 @@ With no stems, you get the markers, click and cues only.
 | `loop` | Bars of click that AbleSet loops after the song, or `none` | `4 bars` |
 | `gap` | Empty bars after that | `2` |
 | `after` | `stop`, or `continue` to the next song | `stop` |
-| `click`, `cues` | `make` new ones, use the ones in the `pack`, or `none` | `make` |
+| `click` | `make` one with the sound in Settings, the name of another sound such as `Sticks`, the multitrack's own (`pack`), or `none` | `make` |
+| `cues` | `make` section cues, use the multitrack's own guide (`pack`), or `none` | `make` |
+
+In the app these are **Click** and **Section cues**, on the Songs tab and for each
+song in a setlist. **Settings sound** follows the click you chose in Settings, also
+when you change it later. If a sound you named is gone, or a multitrack has no click
+of its own, the song gets the one in Settings and the app says so.
 
 ### Audio from Session View
 
@@ -120,9 +126,14 @@ section or bar is gone, they go too, and the app says which.
 
 ### Your own cues
 
-In the app, click a section on the Songs or Setlist tab. Under **Your cues here**,
-type what to say and pick the bar and beat. This works for any song, with or
-without stems. In `song.txt` or on a setlist line it's `my cues`:
+The **Cues** lane under the sections shows what is said and when. The section cues
+are on top, and yours are below. Click in the lane to add one there, or use **Add
+cue** to add one at the playhead. Say what it is, or pick a name, then choose its
+section, bar and beat. Click one of yours to hear, change or remove it. In Session
+View, the **Cues** column does the same for each scene. This works for any song, with
+or without stems. When you play the song in the app, you hear these cues too.
+
+In `song.txt` or on a setlist line it's `my cues`:
 
 ```text
 my cues: Drums in @ Verse 1 bar 3 beat 2; Selah @ Chorus #2

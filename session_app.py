@@ -55,7 +55,7 @@ LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
-SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks", "timecode",
+SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
          "my cues", "new tracks"}     # settings the app may change
 
 
@@ -684,7 +684,7 @@ class Desk:
             sb.use_sounds(self.base)
             folder, now, changed, clicked = self.base / "Sounds", {k: sb.sounds[k] for k in sb.PLAIN}, False, False
             cues = self.base / "Cues"
-            if isinstance(ask.get("click"), str) and (ask["click"] in sb.CLICKS or ask["click"] in sb.packs()["clicks"]) and ask["click"] != now["click"]:
+            if self.is_click(ask.get("click")) and ask["click"] != now["click"]:
                 if ask["click"] == "own" and not (folder / "Click 1.wav").exists():
                     raise Refused("Choose a sound for the first beat, then your own click is ready.")
                 now["click"], clicked = ask["click"], True
@@ -734,15 +734,15 @@ class Desk:
                 sb.use_sounds(self.base)
             if clicked:
                 tools.new_clicks(self.base)
-            mine, found = [(n, self.my_cue(n)) for n in self.cue_names()], sb.packs()
-            listed = lambda kind: [[k, name, k.split("/")[0]] for k, (name, _) in found[kind].items()]
+            mine, found, called = [(n, self.my_cue(n)) for n in self.cue_names()], sb.packs(), sb.click_names()
+            listed = lambda kind: [[k, name, k.split("/")[0], called.get(k, name)] for k, (name, _) in found[kind].items()]
             return {"click": now["click"] if now["click"] in (*sb.CLICKS, *found["clicks"]) else "beep",
                     "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
                     "pack": now["pack"] if now["pack"] in found["voices"] else "", "missing": sb.missing_pack(),
                     "packs": {"voices": listed("voices"), "clicks": listed("clicks")},
                     "voices": voices(), "cues": [[n, p.name if p else "", p in self.exact(n),
                                                   self.voice()[0] if not p and sb.pack_cue(n) else ""] for n, p in mine],
-                    "tones": self.tones(), "changed": changed, "timecode": now["timecode"], "output": now["output"]}
+                    "tones": self.tones({}), "changed": changed, "timecode": now["timecode"], "output": now["output"]}
 
     def find_cues(self, ask):
         """The cues in a song's guide, and whether you have each one already. They're cut when you save them."""
@@ -791,14 +791,18 @@ class Desk:
                 path.unlink() if path.exists() else None
         return bool(ready)
 
-    def tones(self):
-        """The click's sounds for the preview, as 16-bit samples."""
+    def tones(self, ask):
+        """A click's sounds for the preview, as 16-bit samples: this one's, or the one in Settings."""
         out = []
-        for sound in sb.ticks():
+        for sound in sb.ticks(ask["click"] if self.is_click(ask.get("click")) else None):
             if sys.byteorder == "big":
+                sound = sound[:]                     # they're kept, so leave them as they are
                 sound.byteswap()
             out.append(base64.b64encode(sound.tobytes()).decode())
         return out
+
+    def is_click(self, name):
+        return isinstance(name, str) and (name in sb.CLICKS or name in sb.packs()["clicks"])
 
     def hear(self, ask):
         """A click or a cue to listen to, as a file."""
@@ -808,7 +812,7 @@ class Desk:
             if ask.get("take"):
                 spoken.cut(*self.take(ask, ask["take"]), path)
                 return path.read_bytes()
-            if ask.get("click") in sb.CLICKS or ask.get("click") in sb.packs()["clicks"]:
+            if self.is_click(ask.get("click")):
                 sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", 1, (4, 4)), sb.Section("", 1, (6, 8))]),
                                sb.tempo_markers([(0.0, 90)], 7), ask["click"])
                 return path.read_bytes()
@@ -1236,7 +1240,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "find_cues", "template"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")

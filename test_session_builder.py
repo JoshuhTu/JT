@@ -284,6 +284,26 @@ class BuildTests(Case):
         self.assertEqual((same(lead[0]), same(lead[3])), (same(clicks[0]), same(clicks[2])))
         self.assertEqual([v for _, v in self.events(built, "8", "FloatEvent")], [120, 120, 90, 90, 80, 80, 70])
 
+    def test_each_song_can_have_its_own_click_sound(self):
+        body = "\nloop: 1 bar\nSections:\nA 2\n"
+        for name, text in {"Usual": "bpm: 120", "Named": "bpm: 90\nclick: Sticks", "Lost": "bpm: 80\nclick: Kazoo",
+                           "Empty": "bpm: 70\nclick: pack"}.items():
+            self.song(name, text + body)
+        (self.dir / "S.txt").write_text("Usual\nNamed\nUsual | click: cowbell\nNamed | click: make\nLost\nEmpty\n")
+        root = self.build(self.dir / "S.txt", "S")
+        sound = {k: sb.ticks(k)[0][:400].tobytes() for k in (None, "stick", "cowbell")}
+        got = {}
+        for clip in self.tracks(root)["Click +CLICK"].iter("AudioClip"):
+            path = self.dir / "Builds/S Project" / clip.find("SampleRef/FileRef/RelativePath").get("Value")
+            with wave.open(str(path)) as w:
+                start = w.readframes(400)
+            got.setdefault(clip.find("Name").get("Value"), []).append(next(k for k, v in sound.items() if v == start))
+        self.assertEqual(got, {"Usual - Click": [None, "cowbell"], "Usual - Loop click": [None, "cowbell"],
+                               "Named - Click": ["stick", None], "Named - Loop click": ["stick", None],
+                               "Lost - Click": [None], "Lost - Loop click": [None], "Empty - Click": [None], "Empty - Loop click": [None]})
+        self.assertIn("Lost: I have no click sound called Kazoo, so it gets the one in Settings.", self.output)
+        self.assertIn("Empty: I found no click among its stems, so it gets the one in Settings.", self.output)
+
     def clips(self, root, name):
         """[(at, to, from, fade in, fade out)] for a track's clips."""
         get = lambda c, path: float(c.find(path).get("Value"))

@@ -127,7 +127,7 @@ def describe(name, changes, song, laid):
                          "out": None, "sig": list(song.sections[order[-1][0]].sig)})
         at += sections[-1]["beats"]
     clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None}) for c in laid["clips"]]
-    return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": song.tempos[0][1],
+    return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": sb.rearrange(song)[0].tempos[0][1],
             "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "routes": {k: list(v) for k, v in song.routes.items()}, "stamp": stamp(song.folder),
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],

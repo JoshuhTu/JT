@@ -68,7 +68,7 @@ class Song:
     gap: int
     after: str
     lead_in: str
-    click: str
+    click: str                   # make, pack (its own recording) or none
     cues: str
     key: str
     sections: list
@@ -84,6 +84,7 @@ class Song:
     placed: list = field(default_factory=list)   # your own cues: [(section number, beats into it, what it says)]
     misplaced: list = field(default_factory=list)            # ones whose place isn't there, as written
     more: list = field(default_factory=list)     # your own empty tracks: [(name, group, whether it's MIDI)]
+    sound: str = ""              # the click sound this song asks for by name, or the one in Settings
 
     @property
     def flow(self):
@@ -339,10 +340,13 @@ def read_song(folder, overrides=None):
     loops = re.fullmatch(r"(\d+)(?:\s*bars?)?|none", get("loop", LOOP_BARS).strip(), re.I)
     if not loops or int(loops[1] or 0) > 64:
         raise BuildError(f"{path}: 'loop' should be a number of bars, like '4 bars', or none.")
-    for name, allowed in (("after", ("stop", "continue", "crossover")), ("click", ("make", "pack", "none")),
-                          ("cues", ("make", "pack", "none"))):
+    for name, allowed in (("after", ("stop", "continue", "crossover")), ("cues", ("make", "pack", "none"))):
         if get(name, allowed[0]).lower() not in allowed:
             raise BuildError(f"{path}: '{name}' should be {' or '.join(allowed)}.")
+
+    # Any other word for the click is the name of a sound, like 'click: Cowbell'.
+    click = get("click", "make").strip()
+    sound = "" if click.lower() in ("make", "pack", "none") else click
 
     # A tempo or time signature on a section lasts until the next one given.
     sections, tempos, now_sig, at = [], {0.0: bpm}, sig, 0.0
@@ -388,7 +392,7 @@ def read_song(folder, overrides=None):
                 count_in=number(get("count-in", "1"), "count-in", 0, 16, whole=True),
                 gap=number(get("gap", "2"), "gap", 1, 64, whole=True),
                 after=get("after", "stop").lower(), lead_in=get("stem lead-in", "0 bars"),
-                click=get("click", "make").lower(), cues=get("cues", "make").lower(),
+                click="make" if sound else click.lower(), sound=sound, cues=get("cues", "make").lower(),
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
@@ -694,7 +698,7 @@ def audio_info(path):
 # `click` can also be one from a pack of sounds, and `pack` is the voice from one. See find_packs.
 # `timecode` is its frame rate, "" for none, and `output` the one it plays from, 0 until you pick one.
 # `turn` goes up with every change, so a sync knows to put the new sounds in.
-CLICKS = ("beep", "wood", "stick", "cowbell", "soft", "own")
+CLICKS = {"beep": "Beep", "wood": "Wood block", "stick": "Sticks", "cowbell": "Cowbell", "soft": "Soft", "own": "Your own sounds"}
 PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0}
 TIMECODES = ("24", "25", "29.97", "30")
 sounds = {**PLAIN, "folder": None}
@@ -797,6 +801,22 @@ def recording(name, cues_dir):
             if path:
                 return path, theirs
     return None, False
+
+
+def click_names():
+    """{click sound: the name a song asks for it by}. One that shares its name says which pack it's from."""
+    found = {k: re.sub(r"[|#;\s]+", " ", name).strip() for k, (name, _) in packs()["clicks"].items()}
+    taken = [squash(n) for n in (*CLICKS.values(), *found.values())]
+    return {**CLICKS, **{k: name if taken.count(squash(name)) == 1 else f"{name} ({k.split('/')[0]})" for k, name in found.items()}}
+
+
+def click_called(name):
+    """The click sound with this name, or None if there's none like it."""
+    names = {k: squash(n) for k, n in click_names().items() if k != "own" or (sounds["folder"] and (sounds["folder"] / "Click 1.wav").exists())}
+    plain = {k: squash(n) for k, (n, _) in packs()["clicks"].items()}      # its pack may have another name by now
+    asked, short = squash(name), squash(re.sub(r"\s*\([^()]*\)\s*$", "", name))
+    return next((k for want, known in ((asked, names), (asked, {k: squash(k) for k in names}), (short, plain))
+                 for k, n in known.items() if n == want), None)
 
 
 def missing_pack():
@@ -1910,9 +1930,13 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     else:
         say("it has no stems, so you get its markers, click and cues.")
 
+    sound = click_called(song.sound) if song.sound else None
+    if song.sound and not sound:
+        say(f"I have no click sound called {song.sound}, so it gets the one in Settings.")
+
     def made_click(name):
         clicks = tempo_markers([(at - begin, bpm) for at, bpm in tempos], end - begin)
-        audio, rel = shelf.make(name, lambda path: write_click(path, song, clicks))
+        audio, rel = shelf.make(name, lambda path: write_click(path, song, clicks, sound))
         return [(audio, rel, begin, 0.0, handover - begin, clicks)]
 
     if sounds["timecode"] and song.starts:
@@ -1923,12 +1947,13 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         live.add_clip(live.timecode_track(), f"{song.title} - Timecode {song.starts}", audio, rel, begin, 0.0,
                       handover - begin, beats, label=TIMECODE)
 
-    if song.click == "make":
+    recorded_click = song.click == "pack" and any(kind(n) == "click" for n, _ in song.stems)
+    if song.click == "pack" and not recorded_click:
+        say("I found no click among its stems, so it gets the one in Settings.")
+    if song.click != "none" and not recorded_click:
         leader = made_click("Click.wav")
         live.add_clip(live.track("Click", "+CLICK"), f"{song.title} - Click", *leader[0],
                       leader=live.tempo is None, label="Click")
-    elif song.click == "pack" and not any(kind(n) == "click" for n, _ in song.stems):
-        say("'click: pack' is set but I found no click among the stems.")
 
     if cue_files:
         times = []
@@ -1968,7 +1993,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         sig, bpm = song.sections[-1].sig, tempos[-1][1]
         bars = replace(song, count_in=0, sections=[Section("", song.flow, sig)])
         beats = tempo_markers([(0.0, bpm)], flow)
-        audio, rel = shelf.make("Loop.wav", lambda path: write_click(path, bars, beats))
+        audio, rel = shelf.make("Loop.wav", lambda path: write_click(path, bars, beats, sound))
         if click_track is None:
             click_track = live.track("Click", "+CLICK")
         lead = leader is not None and live.tempo is None

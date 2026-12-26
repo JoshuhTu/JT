@@ -186,6 +186,20 @@ class Pack(Case):
         self.assertEqual(level((4, 4)), [3000, 2000, 2000, 2000])                # the accent goes on top of the first beat
         self.assertEqual(level((6, 8)), [3000, 3000, 3000, 2000, 3000, 3000])
 
+    def test_a_song_asks_for_a_click_by_name(self):
+        twin = self.pack.with_name("Other Clicks")
+        for name in ("Accent", "Quarter"):
+            save(twin / "Click Tracks/Cowbell" / f"Cowbell - {name}.wav", array.array("h", [500] * 900))
+        wood, bell = (next(k for k in self.found()["clicks"] if k.endswith(end)) for end in ("/Wood", "/Cowbell"))
+        self.pick(click=wood)
+        names = sb.click_names()
+        self.assertEqual((names["stick"], names[wood], names[bell]), ("Sticks", "Wood", f"Cowbell ({bell.split('/')[0]})"))
+        for asked, got in {"wood": wood, "WOOD": wood, "Wood block": "wood", "Cowbell": "cowbell", names[bell].lower(): bell,
+                           "Wood (Elsewhere)": wood, "Your own sounds": None, "Kazoo": None}.items():
+            self.assertEqual(sb.click_called(asked), got, asked)
+        save(self.dir / "Sounds/Click 1.wav", voice(3, .05))
+        self.assertEqual(sb.click_called("your own sounds"), "own")
+
     def found(self):
         self.pick()
         return sb.packs()

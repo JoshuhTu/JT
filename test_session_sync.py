@@ -126,6 +126,8 @@ def random_line(rng):
         parts.append("loop: " + rng.choice(["none", "2 bars"]))
     if rng.random() < .4:
         parts.append("my cues: " + "; ".join(rng.sample(["Selah @ Verse bar 2", "Go @ Chorus beat 3", "Up @ Chorus bar 4 beat 2", "Hi @ Verse"], 2)))
+    if rng.random() < .3:
+        parts.append("click: " + rng.choice(["make", "none", "Sticks", "cowbell", "pack"]))
     parts.append("after: " + rng.choice(["stop", "continue", "crossover"]))
     return " | ".join(parts)
 
@@ -161,6 +163,12 @@ class Untouched(Base):
 
 class UntouchedWithoutTempoTrack(Untouched):
     tempo = False
+
+    def test_a_song_that_starts_at_another_tempo(self):
+        als = self.make("Ant")
+        for text in ("Bee | bpm: 100 | start at: Chorus", "Bee | bpm: 80 | start at: Chorus\nBee | start at: Chorus"):
+            self.assertIn("notes", self.sync(als, text))
+            self.assert_same_set(als, self.make(text))
     test_sync_equals_a_fresh_build = lambda self: Untouched.test_sync_equals_a_fresh_build(self, seed=2)
 
 
