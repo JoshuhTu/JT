@@ -127,7 +127,7 @@ def describe(name, changes, song, laid):
         at += sections[-1]["beats"]
     clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None}) for c in laid["clips"]]
     return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": song.tempos[0][1],
-            "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "stamp": stamp(song.folder),
+            "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "routes": {k: list(v) for k, v in song.routes.items()}, "stamp": stamp(song.folder),
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
@@ -489,8 +489,8 @@ class Ableton:
         for (name, rel), c in first.items():
             hits = [p for p in mine if p.rel == rel]
             if not hits:
-                gone.append(c.label)
-            elif not sb.is_unpitched(c.label):
+                gone.append(c.stem or c.label)
+            elif not sb.fixed_pitch(c.stem or c.label, c.label, b.get("routes", {}).get(c.stem, ("", ""))[1]):
                 moved.append({p.pitch - c.pitch for p in hits})
         if len(moved) > 1 and moved[0] != {0} and len(moved[0]) == 1 and all(m == moved[0] for m in moved):
             total = b["transpose"] + moved[0].copy().pop()
@@ -656,6 +656,7 @@ class Sync:
         self.songs_dir, self.cues_dir = songs_dir, cues_dir
         self.now = read(als, template)
         self.live, self.data = self.now.live, self.now.data
+        self.left = []                               # tracks that clips moved away from
         self.losses, self.notes = [], []             # what won't survive; what is good to know
         self.live.sketch = True
         self.tmp = tempfile.TemporaryDirectory()
@@ -777,20 +778,22 @@ class Sync:
                 rels = {c.rel for c in plan.base}
                 plan.extras = [p for p in now.pieces if p.lane or (p.rel not in rels and p.track is not self.live.sections)]
                 plan.base, plan.base_sections = [], []
-                homes = self.homes(now, now.base["clips"])
+                homes = self.homes(now, now.base["clips"], plan.song.routes)
             else:
                 self.sort_pieces(plan)
-                homes = self.homes(now, plan.base)
+                homes = self.homes(now, plan.base, plan.song.routes)
         notes = []
         plan.laid = self.sketch(plan.song, plan.overlap, plan.joined, self.shelf, notes, homes)
         plan.record = describe(plan.name, plan.changes, plan.song, plan.laid)
         if not now or not plan.fits:
             self.notes += notes
 
-    def homes(self, now, base):
+    def homes(self, now, base, routes):
         """{label: the track its clips are on now}, so a renamed track still gets them."""
-        votes = {}
+        votes, was = {}, now.base.get("routes", {})
         for c in base:
+            if list(was.get(c.stem, ())) != list(routes.get(c.stem, ())):
+                continue                             # you gave it another name or group since
             for p in now.pieces:
                 if not p.lane and (p.name, p.rel) == (c.name, c.rel):
                     votes.setdefault(c.label, []).append(p.track)
@@ -916,8 +919,11 @@ class Sync:
     def merge(self, plan, new, used):
         """Put in the app's clip, as your version of it wherever the recording is the same as before."""
         covers = []
+        rerouted = new.stem and list(plan.now.base.get("routes", {}).get(new.stem, ())) != list(plan.song.routes.get(new.stem, ())) \
+            if plan.now else False
         for k, c in enumerate(plan.base):
-            if (c.label, c.name, c.rel) != (new.label, new.name, new.rel):
+            if (c.label, c.name, c.rel) != (new.label, new.name, new.rel) and not (
+                    rerouted and (c.stem or c.label, c.rel) == (new.stem, new.rel)):
                 continue
             for a, b, d in plan.segments:
                 if abs((c.start - c.at) - (new.start - new.at + d)) > EPS:
@@ -965,13 +971,19 @@ class Sync:
         for p, frm, to, fade_in, fade_out, d, c, _, _ in items:
             fade_in = fade_in if fade_in is not None else new.fade_in if near(frm, new.at) else 0.0
             fade_out = fade_out if fade_out is not None else new.fade_out if near(to, new.until) else 0.0
-            self.put(p.box, plan.begin + frm, plan.begin + to, p, False,
+            if rerouted and p.track is not new.track:
+                self.left.append(p.track)
+            self.put(self.live.events(new.track) if rerouted else p.box, plan.begin + frm, plan.begin + to, p, False,
                      lambda p, c=c, fades=(fade_in, fade_out): self.update(p, c, new, fades),
                      moved=plan.begin + d - plan.now.begin)
 
     def update(self, p, was, new, fades):
         """Bring your version of a clip up to date with the app's."""
         el = p.el
+        if was.name != new.name and p.name == was.name:
+            sb.val(el, "Name", new.name)
+        if new.track is not None and p.track is not new.track:
+            sb.val(el, "Color", new.track.find("Color").get("Value"))
         for side, beats, before in zip(("In", "Out"), fades, p.fades):
             if abs(beats - before) > EPS:
                 sb.val(el, f"Fades/Fade{side}Length", float(beats))
@@ -1066,6 +1078,10 @@ class Sync:
             for k, el in enumerate(made):
                 el.set("Id", str(k))
                 box.append(el)
+        empty = {id(t): self.live.name(t) for t in self.left if not len(self.live.events(t))}
+        if empty:
+            self.notes.append(f"nothing plays on {', '.join(empty.values())} any more, so you can delete "
+                              f"{'that track' if len(empty) == 1 else 'those tracks'} in Ableton.")
         for track in self.live.added:                # tracks that turned out not to be needed
             if not len(self.live.events(track)):
                 self.live.tracks.remove(track)

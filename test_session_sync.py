@@ -86,6 +86,25 @@ class Base(Case):
             self.assertEqual(self.curve(a, param, beats), self.curve(b, param, beats), param)
 
 
+class Routes(Base):
+    def test_new_name_and_group_after_building(self):
+        als = self.make("Ant | after: stop\nBee | after: stop\n")
+
+        def louder(root):                            # your own edit on the stem that moves
+            clip = next(c for c in root.iter("AudioClip") if c.find("Name").get("Value") == "Ant - Keys")
+            clip.set("Mine", "1")
+        self.edit(als, louder)
+        text = "Ant | tracks: Keys = Rhodes | after: stop\nBee | after: stop\n"
+        got = self.sync(als, text)
+        self.assertEqual(got.get("losses", []), [])
+        clips = self.clips(als)
+        self.assertEqual([c[3] for c in clips["Rhodes"]], ["Ant - Rhodes"])
+        self.assertNotIn("Keys", clips)
+        self.assertIn('Mine="1"', gzip.decompress(als.read_bytes()).decode())
+        self.sync(als, "Ant | after: stop\nBee | after: stop\n")
+        self.assertEqual([c[3] for c in self.clips(als)["Keys"]], ["Ant - Keys"])
+
+
 def random_line(rng):
     name = rng.choice(list(SONGS))
     parts = [name]

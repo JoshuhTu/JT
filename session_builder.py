@@ -72,6 +72,7 @@ class Song:
     order: list = field(default_factory=list)   # [(section number, fade in, fade out)], if rearranged
     recorded_key: str = ""       # the key the stems are in
     left_out: str = ""           # stems that 'leave out' names
+    routes: dict = field(default_factory=dict)  # {stem: (track name, group)} from 'tracks'; "" group: work it out
     loop: int = 4                # bars of click to loop after the song
 
     @property
@@ -151,7 +152,7 @@ def parse_sig(text):
 
 
 SETTINGS = {"title", "audio from", "bpm", "original bpm", "time", "key", "play in", "transpose",
-            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop"}
+            "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
@@ -326,6 +327,7 @@ def read_song(folder, overrides=None):
     view = get("audio from", "arrangement").lower()
     if view not in ("arrangement", "session"):
         raise BuildError(f"{path}: 'audio from' has to be 'arrangement' or 'session'.")
+    found = find_stems(from_session().audio(folder) if view == "session" else folder)
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -336,8 +338,7 @@ def read_song(folder, overrides=None):
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
-                stems=leave_out(find_stems(from_session().audio(folder) if view == "session" else folder),
-                                get("leave out"), path),
+                stems=leave_out(found, get("leave out"), path), routes=read_routes(found, get("tracks"), path),
                 order=order, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0))
 
@@ -377,17 +378,60 @@ ALIASES = {"gtr": "guitar", "gtrs": "guitar", "guitars": "guitar", "ac": "acoust
            "aco": "acoustic", "acous": "acoustic", "elec": "electric", "el": "electric",
            "kit": "drums", "drum": "drums", "perc": "percussion", "keyboard": "keys",
            "synths": "synth", "pads": "pad", "loops": "loop", "vox": "vocals",
-           "vocal": "vocals", "bgv": "bgvs", "bv": "bgvs", "bvs": "bgvs", "strings": "strings"}
-WHOLE = {"ag": "acoustic guitar", "eg": "electric guitar"}
+           "vocal": "vocals", "bgv": "bgvs", "bv": "bgvs", "bvs": "bgvs", "strings": "strings",
+           "arps": "arp", "fxs": "fx", "basses": "bass", "choirs": "choir"}
+WHOLE = {"ag": "acoustic guitar", "eg": "electric guitar", "ags": "acoustic guitar", "egs": "electric guitar"}
 UNPITCHED = {"drums", "kick", "snare", "hat", "hats", "hihat", "tom", "toms", "cymbal",
              "cymbals", "overhead", "overheads", "percussion", "shaker", "tambourine",
-             "clap", "claps", "click", "clicktrack", "metronome", "guide", "cue", "cues"}
+             "clap", "claps", "click", "clicktrack", "metronome", "guide", "cue", "cues", "rim", "rims",
+             "snap", "snaps", "stomp", "stomps", "tamb", "conga", "congas", "bongo", "bongos", "cajon",
+             "djembe", "cowbell"}
 
 
 def is_unpitched(name):
     """Drums and the like. A plain 'Loop' is a drum loop; a 'Synth Loop' isn't."""
     found = set(words(name))
     return bool(found & UNPITCHED) or {w for w in found if not w.isdigit()} == {"loop"}
+
+
+def fixed_pitch(stem, label, group=""):
+    """Whether a stem stays put in another key: by its own name, or what you call it, or where you put it."""
+    drums = lambda name: bool(set(words(name)) & UNPITCHED)
+    return is_unpitched(label) or drums(stem) or drums(group)
+
+
+# What a stem is, by the words in its name. The first line that fits counts, so 'Alto Sax' is brass
+# and 'Bass Drum' is drums. app/index.html has the same list.
+FAMILIES = [(name, set(found.split())) for name, found in (
+    ("drums", "drums kick snare hat hats hihat tom toms cymbal cymbals overhead overheads beat beats breakbeat rim rims"),
+    ("percussion", "percussion shaker shakers tambourine tamb clap claps snap snaps stomp stomps conga congas bongo "
+                   "bongos cajon timpani djembe cowbell triangle"),
+    ("brass", "brass horn horns trumpet trumpets trombone trombones sax saxophone flute clarinet oboe woodwind woodwinds"),
+    ("bass", "bass sub 808"),
+    ("choir", "choir"),
+    ("vocals", "vocals bgvs soprano alto tenor baritone voice voices singer singers ooh oohs oo oos ohs aah aahs ahh ahhs ahs "
+               "whoa whoas woah hum hums humming harmony harmonies gang chant chants shout shouts"),
+    ("acoustic", "acoustic mandolin banjo ukulele uke dobro nylon"),
+    ("keys", "piano pianos organ organs rhodes wurli wurly wurlis wurlitzer clav clavinet ep hammond harpsichord celeste mellotron "
+             "accordion glockenspiel glock vibraphone vibes marimba"),
+    ("synth", "synth pad arp arpeggio pluck plucks lead moog juno prophet"),
+    ("strings", "strings string violin violins viola violas cello cellos orchestra orchestral harp"),
+    ("electric", "electric guitar pedal slide lap steel"),
+    ("synth", "synthesizer sequence sequencer"),
+    ("keys", "keys"),
+    ("fx", "fx sfx riser risers impact impacts sweep sweeps swell swells reverse noise ambience ambient atmosphere atmos "
+           "texture textures drone drones transition transitions foley boom booms crowd"),
+    ("percussion", "loop"))]
+# Where it goes when the template has no group for it.
+INSTEAD = {"percussion": "drums", "brass": "strings synth keys", "strings": "synth keys", "choir": "vocals",
+           "vocals": "choir", "acoustic": "electric", "electric": "acoustic", "keys": "synth", "synth": "keys", "fx": "synth"}
+
+
+def family(name):
+    found = set(words(name))
+    if {"guitar", "guitars"} & found and not found & {"acoustic", "nylon", "bass"}:
+        return "electric"                        # 'Lead Guitar' isn't a synth lead
+    return next((f for f, these in FAMILIES if these & found), "")
 
 
 CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
@@ -488,6 +532,37 @@ def leave_out(stems, text, path):
             raise BuildError(f"{path}: 'leave out' names '{name}', but there's no such stem. You have: "
                              + ", ".join(label for label, _ in stems) + ".")
     return [stem for stem in stems if not names(*stem) & set(unwanted)]
+
+
+NO_GROUP = "no group"
+
+
+def read_routes(stems, text, path):
+    """{stem: (track name, group)} from 'Wurli = Rhodes > KEYS; Oohs > CHOIR'. The name or the group can be missing."""
+    routes = {}
+    for part in filter(None, (x.strip() for x in text.split(";"))):
+        m = re.fullmatch(r"([^=>]+?)\s*(?:=\s*([^=>]+?)\s*)?(?:>\s*([^=>]+?))?", part)
+        if not m or not (m[2] or m[3]):
+            raise BuildError(f"{path}: I can't read '{part}' in 'tracks'. Write it like 'Wurli = Rhodes > KEYS', "
+                             "'Wurli = Rhodes' or 'Wurli > KEYS'.")
+        wanted = m[1].strip().lower()
+        stem = next((label for label, file in stems if wanted in (label.lower(), file.name.lower(), file.stem.lower())), None)
+        if stem is None:
+            raise BuildError(f"{path}: 'tracks' names '{m[1]}', but there's no such stem. You have: "
+                             + ", ".join(label for label, _ in stems) + ".")
+        name = (m[2] or stem).strip()
+        if kind(stem) != "stem":
+            raise BuildError(f"{path}: '{stem}' is the click or the guide, so it always goes on that track.")
+        if kind(name) != "stem":
+            raise BuildError(f"{path}: '{name}' would make '{stem}' a click or guide track. Pick another name.")
+        routes[stem] = (name, (m[3] or "").strip())
+    seen = {}
+    for label, _ in stems:
+        name = routes.get(label, (label,))[0].lower()
+        if name in seen and (label in routes or seen[name] in routes):
+            raise BuildError(f"{path}: '{seen[name]}' and '{label}' would both be called '{name}'. Give one another name.")
+        seen[name] = label
+    return routes
 
 
 # ------------------------------------------------------------ audio files
@@ -623,6 +698,7 @@ class Clip:
     fade_out: float = 0.0
     track: object = None
     audio: object = None
+    stem: str = ""              # the stem it plays, whatever its track is called
 
     @property
     def until(self):
@@ -777,16 +853,41 @@ class LiveSet:
                              "Re-save the template from Live 12.")
         return el
 
-    def track(self, label, flag="", taken=()):
+    def groups(self):
+        """The groups a stem can go in."""
+        return [g for g in self.tracks.findall("GroupTrack") if not self.is_tool(g)]
+
+    @staticmethod
+    def parent(track):
+        el = track.find("TrackGroupId")
+        return "-1" if el is None else el.get("Value")
+
+    def is_texture(self, track):
+        """'arp' among your live loops isn't the place for a stem called Arp, if there's a group for those."""
+        if not self.name(track).islower() or self.parent(track) == "-1":
+            return False
+        home = self.home_group(family(self.name(track)))
+        return home is not None and not self.name(home).islower() and self.parent(track) != home.get("Id")
+
+    def named_group(self, name):
+        same = [g for g in self.groups() if self.name(g).strip().lower() == name.strip().lower()]
+        return next((g for g in same if self.name(g).strip() == name.strip()), same[0] if same else None)
+
+    def track(self, label, flag="", taken=(), group=""):
         """The track for this name, or a new copy of 'Stem'.
 
         `taken` holds tracks this song already uses, so two stems never overlap.
+        `group` is the one you asked for, if you did.
         """
+        asked = self.named_group(group) if group and group.lower() != NO_GROUP else None
+        apart = group.lower() == NO_GROUP
         home = self.homes.get(label)
         if home is not None and not any(home is other for other in taken):
             return home
         key = track_key(label)
-        same = [t for t in self.originals + self.added if track_key(self.name(t)) == key]
+        same = [t for t in self.originals + self.added if track_key(self.name(t)) == key
+                and not (asked is None and self.is_texture(t))
+                and (asked is None or self.parent(t) == asked.get("Id")) and not (apart and self.parent(t) != "-1")]
         # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
         # lower-case names tend to be textures, not stems.
         same.sort(key=lambda t: (words(self.name(t)) != words(label), self.name(t).islower()))
@@ -806,7 +907,17 @@ class LiveSet:
         val(t, "Name/EffectiveName", name)
         val(t, "Name/UserName", name)
         val(t, "Color", color(label))
-        friend = self.relative(label)
+        if asked is None and not apart and kind(label) == "stem":
+            asked = self.home_group(family(label))
+        friend = self.relative(label, asked)
+        if asked is not None and friend is None:     # an empty group, or one with only MIDI tracks in it
+            val(t, "TrackGroupId", asked.get("Id"))
+            val(t, "Color", asked.find("Color").get("Value"))
+            for path, value in (("Target", "AudioOut/GroupTrack"), ("UpperDisplayString", "Group"), ("LowerDisplayString", "")):
+                val(t, f"DeviceChain/AudioOutputRouting/{path}", value)
+            self.tracks.insert(max(i for i, x in enumerate(self.tracks) if x is asked or self.parent(x) == asked.get("Id")) + 1, t)
+            self.added.append(t)
+            return t
         if friend is not None:       # join its group and use the same output
             for path in ("TrackGroupId", "Color"):
                 val(t, path, friend.find(path).get("Value"))
@@ -823,18 +934,31 @@ class LiveSet:
         self.added.append(t)
         return t
 
-    def relative(self, label):
-        """A grouped template track of the same sort: vocals for 'Tenor', say."""
-        if kind(label) != "stem":
+    def relative(self, label, group):
+        """A track in the group this stem belongs in: the most alike one, like 'Bass' for 'Synth Bass 2'."""
+        if group is None:
             return None
+        near = [t for t in self.originals if self.parent(t) == group.get("Id")]
         mine = {w for w in words(label) if not w.isdigit()}
-        family = next((g for g, _ in COLORS if mine & g), set())
-        near = [t for t in self.originals if kind(self.name(t)) == "stem" and not self.name(t).islower()
-                and t.find("TrackGroupId") is not None and t.find("TrackGroupId").get("Value") != "-1"]
-        for wanted in (mine, family):
-            for t in near:
-                if set(words(self.name(t))) & wanted:
-                    return t
+        return max(near, key=lambda t: len(mine & set(words(self.name(t)))), default=None)
+
+    def home_group(self, sort):
+        """The group for this family of instruments. Lower-case groups tend to hold textures you play live, so they come last."""
+        if not sort:
+            return None
+        def members(g):
+            return [t for t in self.originals if self.parent(t) == g.get("Id") and kind(self.name(t)) == "stem"]
+        for small in (False, True):
+            here = [g for g in self.groups() if self.name(g).islower() == small]
+            for want in [sort] + INSTEAD.get(sort, "").split():
+                named = next((g for g in here if family(self.name(g)) == want), None)
+                if named is not None:
+                    return named
+                held = [(sum(family(self.name(t)) == want and not (self.name(t).islower() and not small) for t in members(g)), g)
+                        for g in here]
+                best = max(held, key=lambda x: x[0], default=(0, None))
+                if best[0]:
+                    return best[1]
         return None
 
     def new_id(self):
@@ -842,12 +966,12 @@ class LiveSet:
         return self.next_id - 1
 
     def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
-                 leader=False, fades=(0.0, 0.0), label=""):
+                 leader=False, fades=(0.0, 0.0), label="", stem=""):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
         # Fades can't cross, so long ones share a short clip.
         fit = min(1.0, (end - start) / (sum(fades) or 1.0))
         clip = Clip(label, name, rel_path, float(at), float(start), float(end), markers, pitch, leader,
-                    fades[0] * fit, fades[1] * fit, track, audio)
+                    fades[0] * fit, fades[1] * fit, track, audio, stem)
         self.clips.append(clip)
         if not self.sketch:
             self.events(track).append(self.element(clip))
@@ -1243,11 +1367,16 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     lengths, taken, added, leader, click_track = [], [], len(live.added), None, None
     # Exact names choose first, so 'Drums 1' can't take the track 'Drums' needs.
     exact = [words(live.name(t)) for t in live.originals + live.added]
-    for label, path in sorted(song.stems, key=lambda x: (words(x[0]) not in exact, len(words(x[0])))):
-        role = kind(label)
+    called = lambda stem: song.routes.get(stem, (stem, ""))
+    lost = sorted({group for stem, _ in song.stems for group in [called(stem)[1]]
+                   if group and group.lower() != NO_GROUP and live.named_group(group) is None})
+    if lost:
+        say("your template has no group called " + ", ".join(lost) + ", so I picked the group myself.")
+    for stem, path in sorted(song.stems, key=lambda x: (words(called(x[0])[0]) not in exact, len(words(called(x[0])[0])))):
+        role, (label, group) = kind(stem), called(stem)
         if (role == "click" and song.click != "pack") or (role == "cues" and not use_pack_cues):
             continue
-        audio, rel = shelf.add(path, path.name, f"{label}{path.suffix}")
+        audio, rel = shelf.add(path, path.name, f"{stem}{path.suffix}")
         reach = content_beat(markers, audio.seconds)
         if role == "stem":
             lengths.append(reach)
@@ -1261,17 +1390,17 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
                 continue         # it only plays in sections you left out
             say(f"'{path.name}' is too short to use, so I left it out.")
             continue
-        pitch = 0 if is_unpitched(label) else song.transpose
+        pitch = 0 if fixed_pitch(stem, label, group) else song.transpose
         # A leader plays at its recorded speed, so it can't lead a song at another bpm.
         leads = role == "click" and leader is None and not stretched \
             and reach >= lead_beats + recorded.tempos[-1][0]
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
-        track = live.track(name, flag, taken)
+        track = live.track(name, flag, taken, group)
         taken.append(track)
         clips = [(audio, rel, at, a, b, markers) for at, a, b, _ in spans]
         for clip, (*_, fades) in zip(clips, spans):
             live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None,
-                          fades, name)
+                          fades, name, stem)
         if leads:
             leader = clips
         if role == "click":
@@ -1279,6 +1408,10 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
+    loose = [live.name(t) for t in live.added[added:] if live.parent(t) == "-1" and kind(live.name(t)) == "stem"
+             and not any(label == live.name(t) and group.lower() == NO_GROUP for label, group in song.routes.values())]
+    if loose and live.groups():
+        say("I couldn't tell which group these belong in: " + ", ".join(loose) + ". Pick one in the app: click the track, then Group.")
     if lengths:
         bar = bar_beats(song.sections[-1].sig)
         extra = (max(lengths) - total) / bar

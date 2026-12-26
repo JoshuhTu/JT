@@ -48,7 +48,7 @@ IDLE = 300                       # seconds without a window before the server st
 LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
-SAVED = {"play in", "transpose", "click", "after", "leave out", "loop"}     # settings the app may change
+SAVED = {"play in", "transpose", "click", "after", "leave out", "loop", "tracks"}     # settings the app may change
 
 
 class Refused(Exception):
@@ -234,7 +234,12 @@ def switch(folder, view):
         names = {n.lower() for label, p in stems for n in (label, p.name, p.stem)}
         out = [x.strip() for x in was.get("leave out", "").split(";") if x.strip().lower() in names]
         keep = {k: was.get(k, "") for k in ("play in", "transpose", "after", "loop")}
-        save_song(folder, {**keep, "leave out": "; ".join(out)})
+        routes = [x.strip() for x in was.get("tracks", "").split(";") if re.split("[=>]", x)[0].strip().lower() in names]
+        try:
+            sb.read_routes(stems, "; ".join(routes), path)
+        except sb.BuildError:
+            routes = []
+        save_song(folder, {**keep, "leave out": "; ".join(out), "tracks": "; ".join(routes)})
 
 
 def write(path, text):
@@ -305,7 +310,14 @@ def template_report(path):
                 and t.find("TrackGroupId").get("Value") == g.get("Id"))
         if n:
             groups.append([live.name(g), n])
-    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows}
+    # Where a stem with the same name as a template track goes: capitalised tracks first, like the builder.
+    inside = {g.get("Id"): live.name(g) for g in live.groups()}
+    homes = {}
+    for t in sorted((t for t in live.originals if not live.is_texture(t)), key=lambda t: live.name(t).islower()):
+        homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
+    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows,
+            "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None},
+            "tracks": homes}
 
 
 # ------------------------------------------------------------ the server's work

@@ -3,6 +3,7 @@
 The template here is a small stand-in for a Live set, written by hand. These
 tests check the builder's own logic, not that Live opens the result.
 """
+import copy
 import contextlib
 import gzip
 import io
@@ -379,10 +380,46 @@ class BuildTests(Case):
                 sb.read_song(folder)
 
     def test_new_track_joins_a_related_group(self):
+        live = self.grouped()
+        where = lambda label, **more: live.parent(live.track(label, **more))
+        self.assertEqual(where("Snare"), "77")
+        self.assertEqual(where("Shaker"), "77")          # no percussion group, so it goes with the drums
+        self.assertEqual(where("Wurli"), "88")
+        self.assertEqual(where("Tenor"), "-1")
+        self.assertEqual(where("Tenor", group="keys"), "88")
+        self.assertEqual(where("Piano", group="no group"), "-1")
+        self.assertEqual(where("Mystery"), "-1")
+
+    def grouped(self):
+        """The template with its Drums in a DRUMS group, and an empty KEYS group."""
         live = sb.LiveSet(self.dir / "template.als")
         live.originals[0].find("TrackGroupId").set("Value", "77")
-        self.assertEqual(live.track("Snare").find("TrackGroupId").get("Value"), "77")
-        self.assertEqual(live.track("Tenor").find("TrackGroupId").get("Value"), "-1")
+        for i, name in ((77, "DRUMS"), (88, "KEYS")):
+            group = copy.deepcopy(live.originals[0])
+            group.tag = "GroupTrack"
+            group.set("Id", str(i))
+            group.find("TrackGroupId").set("Value", "-1")
+            group.find("Name/EffectiveName").set("Value", name)
+            live.tracks.insert(0, group)
+        return live
+
+    def test_families(self):
+        for name, wanted in {"Wurli": "keys", "Oohs": "vocals", "Lead Guitar": "electric", "Lead Vocal": "vocals", "AG 2": "acoustic",
+                             "Alto Sax": "brass", "Bass Drum": "drums", "Synth Bass": "bass", "Electric Piano": "keys", "FXs": "fx",
+                             "EGS": "electric", "Loop 2": "percussion", "Cello": "strings", "Tag": ""}.items():
+            self.assertEqual(sb.family(name), wanted, name)
+
+    def test_tracks_setting(self):
+        text = "bpm: 120\nkey: C\nplay in: D\ntracks: Wurli = Rhodes; Stem 4 = Congas > Drums; Loop.wav > nowhere\nSections:\nA 4\n"
+        folder = self.song("Named", text, ("Wurli.wav", "Stem 4.wav", "Loop.wav", "Bass.wav"))
+        root = self.build(folder, "Named")
+        self.assertEqual({t for t in map(sb.LiveSet.name, root.iter("AudioTrack")) if t in ("Rhodes", "Congas", "Wurli", "Stem 4")}, {"Rhodes", "Congas"})
+        pitch = {c.find("Name").get("Value"): c.find("PitchCoarse").get("Value") for c in root.iter("AudioClip")}
+        self.assertEqual((pitch["Named - Rhodes"], pitch["Named - Congas"]), ("2", "0"))
+        for bad, says in (("Tuba > KEYS", "no such stem"), ("Wurli", "can't read"), ("Wurli = Click", "click or guide"),
+                          ("Wurli = Bass", "both be called")):
+            with self.assertRaisesRegex(sb.BuildError, says):
+                sb.read_song(folder, {"tracks": bad})
 
     def test_sections_track_mirrors_the_markers(self):
         self.song("One", SIMPLE)
