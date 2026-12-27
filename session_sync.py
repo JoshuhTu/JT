@@ -113,25 +113,26 @@ def digest(als):
 
 def describe(name, changes, song, laid):
     """The record of one song. `laid` is what add_song did with it; places count from the song's start."""
-    begin = laid["begin"]
-    order = song.order or [(i, None, None) for i in range(len(song.sections))]
+    begin, plays = laid["begin"], sb.plays_of(song)
     source, recorded = 0.0, []
     for s in song.sections:
         recorded.append([s.name, source, s.beats])
         source += s.beats
+    recorded += [[s.name, None, s.beats, "" if s.sig == song.sections[0].sig else f" {s.sig[0]}/{s.sig[1]}", sb.bar_beats(s.sig)]
+                 for s in song.empty]                # nobody recorded these
     ends = [(t, n) for t, n in laid["locators"] if is_flow(n) or is_end(n)]
     flow = ends if len(ends) == 2 else None
-    count = song.count_in * sb.bar_beats(song.sections[order[0][0]].sig)
+    count = song.count_in * sb.bar_beats(plays[0].section.sig)
     at, sections = count, []
-    for i, fade_in, fade_out in order:
-        s = song.sections[i]
-        sections.append({"name": s.name, "at": at, "beats": s.beats, "i": i, "in": fade_in, "out": fade_out,
-                         "sig": list(s.sig)})
+    for p in plays:
+        s, t = p.section, p.turn
+        sections.append({"name": s.name, "at": at, "beats": s.beats, "i": t.i, "in": t.fade_in, "out": t.fade_out,
+                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again})
         at += s.beats
     song_end = at
     if flow:                                         # the looping click counts as its last section
         sections.append({"name": flow[0][1][2:], "at": at, "beats": flow[1][0] - flow[0][0], "i": FLOW, "in": None,
-                         "out": None, "sig": list(song.sections[order[-1][0]].sig)})
+                         "out": None, "sig": list(plays[-1].section.sig)})
         at += sections[-1]["beats"]
     clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None, "like": None}) for c in laid["clips"]]
     return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": sb.rearrange(song)[0].tempos[0][1],
@@ -417,7 +418,7 @@ class Ableton:
         if b["count"] == 0 and (not spots or spots[0][0] > EPS):
             spots = [(0.0, b["sections"][0]["name"])] + spots
         base_sections = [s for s in b["sections"] if s["i"] != FLOW]
-        order, trouble = [], not spots
+        order, longs, trouble = [], [], not spots
         for k, (t, name) in enumerate(spots):
             until = spots[k + 1][0] if k + 1 < len(spots) else ends[0][0] if ends else None
             votes = Counter()
@@ -425,38 +426,44 @@ class Ableton:
                 at = p.at - now.begin
                 if p.rel in stems and not p.lane and at <= t + EPS < p.until - now.begin:
                     content = p.start + t - at - b["lead"]
-                    votes.update(i for i, (_, source, _) in enumerate(recorded) if abs(source - content) < 0.02)
-            names = [i for i, (n, _, _) in enumerate(recorded) if n.lower() == name.lower()]
+                    votes.update(i for i, (_, source, *_) in enumerate(recorded) if source is not None and abs(source - content) < 0.02)
+            names = [i for i, (n, *_) in enumerate(recorded) if n.lower() == name.lower()]
             follows = order[-1] + 1 if order else 0
             i = votes.most_common(1)[0][0] if votes else follows if follows in names else names[0] if names else None
-            if i is None or (until is not None and abs(until - t - recorded[i][2]) > EPS):
+            known = [] if i is None else [s["beats"] for s in base_sections[k:k + 1] + base_sections if s["i"] == i] + [recorded[i][2]]
+            long = next((x for x in known if until is None or abs(until - t - x) < EPS), None)
+            if long is None:
                 trouble = True
                 break
             order.append(i)
+            longs.append(long)
         if not trouble and crossing:                 # its last sections play under the next song
             hidden = [s for s in base_sections if s["at"] >= b["end"] - b["overlap"] - EPS]
-            order += [s["i"] for s in hidden]
+            order, longs = order + [s["i"] for s in hidden], longs + [s["beats"] for s in hidden]
             length = now.stop - now.begin
-            trouble = abs(spots[0][0] + sum(recorded[i][2] for i in order) - b["overlap"] - length) > EPS
+            trouble = abs(spots[0][0] + sum(longs) - b["overlap"] - length) > EPS
         bar = sb.bar_beats(b["sections"][0]["sig"])
         count = spots[0][0] / bar if spots else 0
         if trouble or abs(count - round(count)) > EPS or not 0 <= count <= 16:
             now.sections = self.as_marked(now, spots, ends)
             now.frozen = "its sections were changed in Ableton in a way I can't write down"
             return
-        if order != [s["i"] for s in base_sections]:
-            fades = {}                               # keep the ones you chose, where the section is still there
-            old = [s["i"] for s in base_sections]
-            for x, y, n in difflib.SequenceMatcher(None, old, order, autojunk=False).get_matching_blocks():
-                fades.update({y + k: base_sections[x + k] for k in range(n)})
+        old, new = [(s["i"], round(s["beats"], 3)) for s in base_sections], [(i, round(x, 3)) for i, x in zip(order, longs)]
+        was = {}                                     # keep the fades you chose, where the section is still there
+        for x, y, n in difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks():
+            was.update({y + k: base_sections[x + k] for k in range(n)})
+        for k, x in enumerate(new):                  # a copy of one that's longer or shorter than it was recorded
+            if k not in was and x in old:
+                was[k] = {**base_sections[old.index(x)], "in": None, "out": None}
+        if old != new:
             now.changes.pop("start at", None)
-            now.changes["arrangement"] = "; ".join(self.section_text(b, i, fades.get(k)) for k, i in enumerate(order))
+            now.changes["arrangement"] = "; ".join(self.section_text(b, i, x, was.get(k)) for k, (i, x) in enumerate(new))
         if abs(spots[0][0] - b["count"]) > EPS:
             now.changes["count-in"] = str(round(count))
         at, now.sections = spots[0][0], []
-        for k, i in enumerate(order):
-            now.sections.append({"name": recorded[i][0], "at": at, "beats": recorded[i][2], "i": i})
-            at += recorded[i][2]
+        for i, long in zip(order, longs):
+            now.sections.append({"name": recorded[i][0], "at": at, "beats": long, "i": i})
+            at += long
         if now.flow:
             now.sections.append({**now.flow, "at": at})
             at += now.flow["beats"]
@@ -487,10 +494,14 @@ class Ableton:
         return spots[:-1], [(at, ends[0][1] if ends else "STOP")]
 
     @staticmethod
-    def section_text(b, i, was):
-        name = b["recorded"][i][0]
-        alike = [k for k, (n, _, _) in enumerate(b["recorded"]) if n.lower() == name.lower()]
-        text = name if alike[0] == i else f"{name} #{alike.index(i) + 1}"
+    def section_text(b, i, beats, was):
+        name, source, _, *own = b["recorded"][i]
+        alike = [k for k, (n, *_) in enumerate(b["recorded"]) if n.lower() == name.lower()]
+        text = name if alike[0] == i or source is None else f"{name} #{alike.index(i) + 1}"
+        if source is None:
+            text += f" empty {round(beats / own[1])} bars{own[0]}"
+        elif was and was.get("bars"):
+            text += f" play {was['bars']} bars" + (f" {was['fill']}" if was["fill"] else f" repeat {was['again']}" if was["again"] else "")
         for side in ("in", "out"):
             if was and was[side] is not None:
                 text += f" fade {side} {was[side] * was['sig'][1] / 4:g} beats"
@@ -895,11 +906,14 @@ class Sync:
         else:
             shift = plan.record["count"] - now.count
             found = [(max(0.0, -shift), now.count, shift)]
-            blocks = difflib.SequenceMatcher(None, shape(old), shape(new), autojunk=False).get_matching_blocks()
-            for x, y, n in blocks:
-                for k in range(n):
-                    s = old[x + k]
-                    found.append((s["at"], s["at"] + s["beats"], new[y + k]["at"] - s["at"]))
+            blocks = difflib.SequenceMatcher(None, shape(old), shape(new), autojunk=False).get_opcodes()
+            for tag, x, x2, y, y2 in blocks:
+                left = list(range(y, y2))
+                for s in old[x:x2]:                  # one that's longer or shorter now keeps what it still has
+                    hit = next((k for k in left if tag == "equal" or shape([s])[0][0] == shape([new[k]])[0][0]), None)
+                    if hit is not None:
+                        left = [k for k in left if k > hit]
+                        found.append((s["at"], s["at"] + min(s["beats"], new[hit]["beats"]), new[hit]["at"] - s["at"]))
             found.append((now.end, FOREVER, plan.record["end"] - now.end))
             plan.segments = []
             for a, b, d in found:

@@ -140,6 +140,19 @@ class SessionView(Base):
         self.assertEqual([samples[int(beat * 4000)] for beat in (1, 3.9, 4.5, 5.1, 15)], [16000, 16000, 0, 16000, 16000])
         self.assertEqual([m.get("BeatTime") for m in el.iter("WarpMarker")][0], "0")
 
+    def test_longer_and_empty_sections(self):
+        als = self.make("Ant | arrangement: Intro; Verse play 6 bars; Break empty 2 bars; Chorus play 6 bars ring out; Outro | click: pack\n")
+        _, rows = self.scenes(als)
+        self.assertEqual([(r[0], r[4]) for r in rows[:6]], [("Ant", 4), ("Intro", 8), ("Verse", 24), ("Break", 8), ("Chorus", 24), ("Outro", 8)])
+        verse, chorus = self.row(2)["Bass"], self.row(4)["Bass"]         # each one clip, though the arrangement has two
+        self.assertEqual((verse[:3], chorus[:3]), ((0, 24, False), (0, 20, False)))
+        self.assertNotIn("Bass", self.row(3))
+        self.assertEqual(self.row(3)["Click +CLICK"][1] - self.row(3)["Click +CLICK"][0], 8)
+        sound = scenes.Sound(als.parent / value(chorus[3], "SampleRef/FileRef/RelativePath"))
+        samples = sound.read(0, sound.frames)
+        self.assertEqual(samples[int(15 * 4000)], 16000)
+        self.assertAlmostEqual(samples[int(18 * 4000)], 8000, delta=60)  # halfway through the bar it rings out in
+
     def test_one_tempo_each(self):
         (self.dir / "Songs/Ant/song.txt").write_text("bpm: 120\nSections:\nVerse 2\nEnd 2\nTempo changes:\nbar 4 @60\n")
         _, rows = self.scenes(self.make("Ant\n"))

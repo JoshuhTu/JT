@@ -4,6 +4,7 @@ The sets here are changed the way Live would save them, but Live itself isn't
 involved. The main check: syncing an untouched set must give what building the
 new setlist from scratch gives.
 """
+import copy
 import gzip
 import json
 import random
@@ -106,6 +107,11 @@ class Routes(Base):
         self.assertEqual([c[3] for c in self.clips(als)["Keys"]], ["Ant - Keys"])
 
 
+LONGER = ["Verse play 6 bars; Chorus; Break empty 3 bars; Verse", "Break empty 2 bars; Chorus play 9 bars ring out; Verse play 3 bars",
+          "Verse play 8 bars repeat 2; Break empty 4 bars; Chorus play 1 bar; Chorus play 7 bars then empty fade out 2 beats",
+          "Chorus; Break empty 1 bar 3/4; Break empty 2 bars 3/4; Outro; Tail empty 2 bars"]
+
+
 def random_line(rng):
     name = rng.choice(list(SONGS))
     parts = [name]
@@ -118,7 +124,7 @@ def random_line(rng):
     if rng.random() < .3:
         parts.append("start at: Chorus")
     elif rng.random() < .4:
-        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"]))
+        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"] + LONGER))
     if rng.random() < .3:
         parts.append("count-in: " + rng.choice(["0", "1", "2"]))
     if rng.random() < .2:
@@ -126,7 +132,7 @@ def random_line(rng):
     if rng.random() < .3:
         parts.append("loop: " + rng.choice(["none", "2 bars"]))
     if rng.random() < .4:
-        parts.append("my cues: " + "; ".join(rng.sample(["Selah @ Verse bar 2", "Go @ Chorus beat 3", "Up @ Chorus bar 4 beat 2", "Hi @ Verse"], 2)))
+        parts.append("my cues: " + "; ".join(rng.sample(["Selah @ Verse bar 2", "Go @ Chorus beat 3", "Up @ Chorus bar 4 beat 2", "Hi @ Verse", "Now @ Break", "Yes @ Verse bar 6"], 2)))
     if rng.random() < .3:
         parts.append("cues: " + rng.choice(["count", "names", "none", "make"]))
     if rng.random() < .3:
@@ -295,6 +301,11 @@ class Edited(Base):
         self.assertEqual(als.read_bytes(), before)   # nothing happens until you say so
         self.assertIn("notes", self.sync(als, text, sure=True))
 
+    def heard(self, als):
+        """What each track plays at every beat."""
+        return {name: {beat: (round(c[2] + beat - c[0], 3), c[3]) for c in clips for beat in range(int(c[0]), int(c[1]))}
+                for name, clips in self.clips(als).items()}
+
     def test_songs_moved_in_live(self):
         als = self.make(self.two)
         bee, end = self.begins(als)["Bee"], 200
@@ -322,6 +333,42 @@ class Edited(Base):
         self.assertEqual(self.marks(als), self.marks(self.make(text)))
         self.assertEqual([c[2] for c in self.clips(als)["Bass"] if "Ant" in c[3]], [0, 24, 8, 40])
         self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+
+    def test_longer_and_empty_sections_moved_in_live(self):
+        line = "Ant | arrangement: {} | after: stop | my cues: Go @ Verse bar 5\n"
+        # count-in 0-4, Intro 4-12, Break 12-20, Verse 20-44, Chorus 44-52, Outro 52-60, loop
+        text = line.format("Intro; Break empty 2 bars; Verse play 6 bars; Chorus play 2 bars; Outro")
+        edges = [0, 12, 20, 44, 52, 60]
+        for moves, now in (([0, 28, 36, 12, 20, 60], "Intro; Chorus play 2 bars; Outro; Break empty 2 bars; Verse play 6 bars"),
+                           ([0, 44, 12, 36, 52, 60], "Intro; Verse play 6 bars; Chorus play 2 bars; Break empty 2 bars; Outro"),
+                           ([0, 12, None, 20, 28, 36], "Intro; Break empty 2 bars; Chorus play 2 bars; Outro")):
+            als = self.make(text)
+            self.edit(als, lambda root: shift(root, edges, moves))
+            who, theirs, _, _ = sync.compare(self.read(als), text, self.dir / "Songs")
+            self.assertEqual((who, theirs), ("theirs", line.format(now)))
+            self.assertIn("notes", self.sync(als, theirs))
+            fresh = self.make(theirs)
+            self.assertEqual(self.marks(als), self.marks(fresh))
+            self.assertEqual(self.clips(als)["SECTIONS"], self.clips(fresh)["SECTIONS"])
+            was, want = self.heard(als)["Bass"], self.heard(fresh)["Bass"]
+            self.assertEqual(was, {t: x for t, x in want.items() if t in was})
+            self.assertTrue(all(t in was or x[0] >= 48 for t, x in want.items()))       # only the ring into Break is new
+            self.assertEqual(sync.compare(self.read(als), theirs, self.dir / "Songs")[0], "same")
+
+    def test_your_own_clips_stay_when_a_section_gets_longer(self):
+        def mine(root):                              # a clip of your own in the Chorus, and one in the Outro
+            for at in (30, 46):
+                clip = copy.deepcopy(named(root, "Bass").find(".//Events/AudioClip"))
+                clip.find("Name").set("Value", f"mine {at}")
+                for path, value in (("CurrentStart", at), ("CurrentEnd", at + 2)):
+                    clip.find(path).set("Value", str(value))
+                clip.set("Time", str(at))
+                named(root, "Loop").find(".//Events").append(clip)
+        als = self.make("Ant | after: stop\n")       # Verse 12, Chorus 28, Outro 44
+        self.edit(als, mine)
+        self.assertIn("notes", self.sync(als, "Ant | arrangement: Intro; Verse play 6 bars; Break empty 1 bar; Chorus play 2 bars; Outro play 3 bars | after: stop\n"))
+        own = [(c[0], c[1], c[3]) for c in self.clips(als)["Loop"] if c[3].startswith("mine")]
+        self.assertEqual(own, [(42.0, 44.0, "mine 30"), (50.0, 52.0, "mine 46")])
 
     def test_cues_follow_sections_you_moved_in_live(self):
         cues = lambda als: next([(c[0], c[3]) for c in clips] for name, clips in self.clips(als).items() if name.startswith("Cues"))

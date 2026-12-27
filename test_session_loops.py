@@ -302,6 +302,14 @@ class Loops(Base):
         for text in ("Verse bar 9", "Verse bar 0", "Verse bars 4-2", "Nope bar 1"):
             self.assertEqual(loops.read(f"RIMS > perc @ {text}", song, "x"), ([], [f"RIMS @ {text}"]), text)
 
+    def test_longer_and_empty_sections(self):
+        # count-in 0-4, Intro 4-12, Break 12-20, Verse 20-44, Chorus 44-52
+        song = "Ant | arrangement: Intro; Break empty 2 bars; Verse play 6 bars; Chorus play 2 bars"
+        _, got = self.set("RIMS > perc @ Break, Verse bars 5-6; neroli > loops @ all; Altar > drones @ Break bar 2, Chorus", song)
+        at = lambda name: [(a, b) for a, b, _ in got[name]]
+        self.assertEqual((at("RIMS > perc"), at("neroli > loops"), at("Altar > drones")), ([(12, 20), (36, 44)], [(4, 52)], [(16, 20), (44, 52)]))
+        self.assertEqual(sb.read_setlist(None, self.dir / "Songs", f"{song} | loops: RIMS > perc @ Break bar 3")[0].lost_loops, ["RIMS @ Break bar 3"])
+
     def test_moving_part_of_a_section(self):
         text = "RIMS > perc @ Verse bars 3-6, Chorus; neroli > loops @ Verse #2 bar 1"
         got, lost = loops.moved(text, ["Verse", "Chorus", "Verse"], ["Verse", "Verse", "Refrain"], [2, 0, 1])

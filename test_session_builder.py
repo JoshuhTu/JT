@@ -355,6 +355,100 @@ class BuildTests(Case):
         self.assertEqual([(float(w.get("SecTime")), float(w.get("BeatTime"))) for w in warp],
                          [(0, 0), (12, 12), (16, 20)])
 
+    def lengths(self, name, order, more="click: pack\ncues: pack", tempo="", stems=("Drums.wav", "Click.wav", "Guide.wav")):
+        """120 bpm, a 1-bar count-off, then A 2 bars, B 4 and C 2: beats 4, 12, 28 to 36 of the recording. It ends at 40 s."""
+        return self.build(self.song(name, f"bpm: 120\nkey: E\nstem lead-in: 1 bar\n{more}\nSections:\nA 2\nB 4\nC 2\n{tempo}Arrangement:\n"
+                                    + order.replace("; ", "\n") + "\n", stems, 40), name)
+
+    def test_longer_sections_repeat_their_last_bars(self):
+        jump, seam = sb.JUMP_IN, sb.SEAM
+        for name, order, drums, end in (
+                ("All", "A; B play 8 bars; C", [(0, 28, 0, 0, seam), (28, 52, 12, jump, 0)], 52),
+                ("Two", "A; B play 6 bars; C", [(0, 28, 0, 0, seam), (28, 44, 20, jump, 0)], 44),          # its last 2, and on to C
+                ("Own", "A; B play 10 bars repeat 2; C", [(0, 28, 0, 0, seam), (28, 36, 20, jump, seam), (36, 44, 20, jump, seam), (44, 60, 20, jump, 0)], 60),
+                ("Odd", "A; B play 7 bars repeat 2; C", [(0, 28, 0, 0, seam), (28, 32, 24, jump, seam), (32, 36, 24, jump, seam), (36, 48, 24, jump, 0)], 48),
+                ("Fade", "A play 4 bars fade out 1 bar; C fade in 1 bar", [(0, 12, 0, 0, seam), (12, 20, 4, jump, 4), (20, 28, 28, 4, 0)], 28)):
+            root = self.lengths(name, order)
+            got = self.clips(root, "Drums")
+            self.assertEqual(got, drums, name)
+            self.assertEqual(self.locators(root)[-1], (end, "STOP"), name)
+            # the click follows, and the guide calls what comes next once, a bar ahead of it
+            self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [c[:3] for c in got], name)
+        self.assertEqual([c[:3] for c in self.clips(root, "Cues +GUIDE")], [(0, 8, 0), (16, 28, 24)])
+        root = self.lengths("Short", "A play 1 bar; B play 3 bars; C")
+        self.assertEqual(self.clips(root, "Drums"), [(0, 8, 0, 0, 1), (8, 20, 12, jump, 1), (20, 28, 28, jump, 0)])
+        self.assertEqual([n for _, n in self.locators(root)][1:], ["> A", "> B", "> C", "STOP"])
+
+    def test_what_fills_the_extra_bars(self):
+        jump = sb.JUMP_IN
+        root = self.lengths("Ring", "A; B play 6 bars ring out; C play 4 bars ring out")
+        # B rings on for a bar. After C the recording just goes on.
+        self.assertEqual(self.clips(root, "Drums"), [(0, 32, 0, 0, 4), (36, 52, 28, jump, 1)])
+        self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [(0, 28, 0), (28, 44, 20), (44, 52, 28)])
+        root = self.lengths("Long", "A; B play 6 bars ring out fade out 2 bars; C")
+        self.assertEqual(self.clips(root, "Drums")[0], (0, 36, 0, 0, 8))
+        root = self.lengths("Bare", "A; B play 6 bars then empty; C")
+        self.assertEqual(self.clips(root, "Drums"), [(0, 28, 0, 0, 1), (36, 44, 28, jump, 0)])
+
+    def test_empty_sections(self):
+        root = self.lengths("Break", "A; Break empty 2 bars; B; Break empty 2 bars; C; End empty 1 bar", "click: pack\ncues: pack\nmy cues: Go @ Break bar 2")
+        self.assertEqual([x for x in self.locators(root)][1:],
+                         [(4, "> A"), (12, "> Break"), (20, "> B"), (36, "> Break"), (44, "> C"), (52, "> End"), (56, "STOP")])
+        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, 1), (20, 36, 12, sb.JUMP_IN, 1), (44, 56, 28, sb.JUMP_IN, 1)])     # the last one rings into End
+        clicks = self.clips(root, "Click +CLICK")
+        self.assertEqual((clicks[0][0], clicks[-1][1], all(a[1] == b[0] for a, b in zip(clicks, clicks[1:]))), (0, 56, True))
+        # the guide can't call these, so the voice does. It doesn't call what isn't there either.
+        self.assertEqual([c[:3] for c in self.clips(root, "Cues +GUIDE")], [(0, 8, 0), (16, 32, 8), (40, 48, 24)])
+        self.assertEqual(self.said(root, "MY CUES +GUIDE"), [(8, "Break"), (16, "Go"), (32, "Break"), (40, "Go"), (48, "End")])
+        root = self.lengths("Voice", "Start empty 1 bar 6/8; A", "click: make\ncues: make")
+        self.assertEqual(self.said(root, "Cues +GUIDE")[0], (0, "Start"))
+        self.assertEqual(self.locators(root)[1:3], [(3, "> Start"), (6, "> A")])
+        root = self.lengths("Only", "Vamp empty 4 bars")
+        self.assertEqual((self.locators(root)[-1], self.clips(root, "Click +CLICK")[0][:2]), ((20, "STOP"), (0, 20)))
+        self.assertEqual(self.clips(root, "Drums"), [])
+
+    def test_bars_nobody_recorded_in_another_tempo(self):
+        # C is at 60 from its second bar on, so an empty section after it is too, and A's click won't do there.
+        root = self.lengths("Slow", "A; C; Break empty 2 bars; B", tempo="Tempo changes:\nbar 8 @60\n")
+        self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [(0, 12, 0), (12, 20, 28), (20, 24, 32), (24, 28, 32), (28, 44, 12)])
+        # Nothing on the recording is in 3/4, so those bars get a click of their own.
+        root = self.lengths("Waltz", "A; Break empty 2 bars 3/4; B")
+        files = [c.find("SampleRef/FileRef/RelativePath").get("Value") for c in self.tracks(root)["Click +CLICK"].iter("AudioClip")]
+        self.assertEqual(sorted((c[:2], f == files[0]) for c, f in zip(self.clips(root, "Click +CLICK"), files)),
+                         [((0, 12), True), ((12, 18), False), ((18, 34), True)])
+
+    def test_reading_lengths(self):
+        read = lambda text, more="": sb.read_song(self.song(f"R{len(list((self.dir / 'Songs').glob('*')))}",
+                                                            f"bpm: 120\n{more}Sections:\nVerse 4\nVamp play 2 4\nVerse 6 6/8\nArrangement:\n{text}\n"))
+        T = sb.Turn
+        self.assertEqual(read("Verse #2 play 12 bars repeat 3 bars fade out 2 beats\nVamp play 2\nVamp play 2 play 1 bar\nverse PLAY 5 then  empty\nVerse play 4 bars ring out").order,
+                         [T(2, None, 1.0, 12, "", 3), T(1), T(1, bars=1), T(0, bars=5, fill="then empty"), T(0, fill="ring out")])
+        song = read("Break empty 4 bars\nVerse\nbreak empty 2 bars 3/4\nOut empty 1 fade in 1 bar", "my cues: Go @ Break bar 2\n")
+        self.assertEqual(([t.i for t in song.order], song.empty, song.placed), ([3, 0, 3, 4], [sb.Section("break", 2, (3, 4)), sb.Section("Out", 1, (4, 4))], [(3, 3, "Go")]))
+        self.assertEqual(read("Verse play 9 bars\nVerse", "my cues: Go @ Verse bar 9; No @ Verse bar 10\n").misplaced, ["No @ Verse bar 10"])
+        for text, says in (("Nope play 4 bars", "no section 'Nope'"), ("Verse play 0 bars", "bar count"), ("Break empty 4 bars 4/5", "time"), ("Verse play lots", "no section")):
+            with self.assertRaisesRegex(sb.BuildError, says):
+                read(text)
+
+    def test_a_setlist_can_change_the_lengths(self):
+        folder = self.song("Own", "bpm: 120\nmy cues: Go @ Break\nSections:\nA 2\nB 2\nArrangement:\nA\nBreak empty 3 bars\nB\n")
+        (self.dir / "set.txt").write_text("Own | arrangement: A play 4 bars; Out empty 2 bars\nOwn | arrangement: B; Break empty 1 bar\n")
+        one, two = sb.read_setlist(self.dir / "set.txt", self.dir / "Songs")
+        self.assertEqual([(s.name, s.bars) for s in sb.rearrange(one)[0].sections], [("A", 4), ("Out", 2)])
+        self.assertEqual((one.placed, one.misplaced), ([(2, 0, "Go")], []))     # it's still in the song, just not in this set
+        self.assertEqual([(s.name, s.bars) for s in sb.rearrange(two)[0].sections], [("B", 2), ("Break", 1)])
+
+    def test_crossover_after_a_longer_ending(self):
+        stems, body = ("Drums.wav",), "bpm: 120\nstem lead-in: 1 bar\nSections:\nA 4\nB 4\n"
+        self.song("Next", body, stems, 40)
+        for name, order, drums in (("Longer", "A\nB play 8 bars", [(0, 36, 0, 0, sb.SEAM), (36, 52, 20, sb.JUMP_IN, 8)]),
+                                   ("Emptier", "A\nB\nOut empty 4 bars", [(0, 52, 0, 0, 8)])):
+            self.song(name, body + "Arrangement:\n" + order + "\n", stems, 40)
+            (self.dir / f"To {name}.txt").write_text(f"{name} | after: crossover\nNext | count-in: 2\n")
+            root = self.build(self.dir / f"To {name}.txt", f"To {name}")
+            self.assertEqual(self.clips(root, "Drums"), drums + [(52, 84, 4, 0, 0)], name)
+            self.assertIn((44, "Next {120 BPM}"), self.locators(root))
+
     def crossover(self, first="", second="count-in: 2"):
         stems = ("Drums.wav", "Click.wav", "Guide.wav")
         body = "\nkey: E\nstem lead-in: 1 bar\nclick: pack\ncues: pack\nSections:\n"

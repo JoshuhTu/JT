@@ -162,6 +162,19 @@ def move_cues(text, old, new, was):
     return kept, lost
 
 
+def empties_in(lines):
+    """The names of the sections that an Arrangement's lines make up: 'Break empty 4 bars'."""
+    found = {}
+    for x in lines:
+        x = re.sub(r"(^|\s)#(\s.*|$)", "", x).strip()
+        while (m := sb.FADE.search(x)):
+            x = x[:m.start()]
+        m = sb.EMPTY.fullmatch(x)
+        if m:
+            found.setdefault(m["name"].lower(), m["name"])
+    return list(found.values())
+
+
 def same_rows(old, new):
     """Which old section each new one is, going by the name, when the window didn't say."""
     left = list(enumerate(n.lower() for n in old))
@@ -212,14 +225,17 @@ def write_map(path, ask):
     while top and not top[-1].strip():
         top.pop()
     gone, old_names = [], [r[0] for r in map_in(old)["rows"]]
+    if not any(len(r) > 3 for r in ask["rows"]):
+        came = same_rows(old_names, names)
+    more = empties_in(parts.get("arrangement:", []))         # cues and loops can be in those too
+    came += range(len(old_names), len(old_names) + len(more))
+    old_names, names = old_names + more, names + more
     if was.get("my cues"):
-        told = any(len(r) > 3 for r in ask["rows"])
-        kept, lost = move_cues(was["my cues"], old_names, names, came if told else same_rows(old_names, names))
+        kept, lost = move_cues(was["my cues"], old_names, names, came)
         top = [x for x in top if x.partition(":")[0].strip().lower() != "my cues"] + [f"my cues: {'; '.join(kept)}"] * bool(kept)
         gone += [lost] * bool(lost)                  # a list is cues
     if was.get("loops"):
-        told = any(len(r) > 3 for r in ask["rows"])
-        kept, lost = sounds.moved(was["loops"], old_names, names, came if told else same_rows(old_names, names))
+        kept, lost = sounds.moved(was["loops"], old_names, names, came)
         top = [x for x in top if x.partition(":")[0].strip().lower() != "loops"] + [f"loops: {kept}"] * bool(kept)
         gone += [tuple(lost)] * bool(lost)           # and these are loops
     head = [f"{k}: {v}".rstrip() for k, v in fresh.items()] + [x for x in top if x.strip()]
@@ -236,7 +252,7 @@ def write_map(path, ask):
                 if fresh["key"]:
                     sb.key_number(fresh["key"])
                 if song.lost_loops:                  # they only played in bars their section doesn't have any more
-                    kept = sounds.said(song.loops, song.sections)
+                    kept = sounds.said(song.loops, song.known)
                     head = [x for x in head if not x.startswith("loops:")] + [f"loops: {kept}"] * bool(kept)
                     gone.append(tuple(song.lost_loops))
                     song.lost_loops = []

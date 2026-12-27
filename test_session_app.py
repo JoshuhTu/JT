@@ -195,6 +195,21 @@ class Server(unittest.TestCase):
         self.assertEqual(got["cues"], [])
         self.assertIn("my cues: Go @ Verse 1 bar 3; Up @ Verse 2 beat 2\n", path.read_text().replace("Up @ Verse 2 beat 2; Go @ Verse 1 bar 3", "Go @ Verse 1 bar 3; Up @ Verse 2 beat 2"))
 
+    def test_editing_a_map_keeps_your_empty_sections(self):
+        path = self.dir / "Songs/One/song.txt"
+        order = "Arrangement:\nVerse play 12 bars\nBreak empty 4 bars fade in 1 bar # mine\nVerse\n"
+        path.write_text("title: One\nbpm: 70\nmy cues: Go @ Break bar 3; Up @ Verse bar 11\nloops: RIMS > perc @ Break, Verse bar 12\n\nSections:\nVerse 8\nTag 2\n\n" + order)
+        folder = str(path.parent)
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Tag", 2, "", 1], ["Verse", 4, "", 0]]})[1])
+        self.assertEqual((got["gone"], got["cues"], got["loops"]), ([], [], []))
+        text = path.read_text()
+        self.assertIn("my cues: Go @ Break bar 3; Up @ Verse bar 11\nloops: RIMS > perc @ Verse bar 12, Break\n", text)
+        self.assertIn(order, text)
+        # without the arrangement there's no Break either
+        got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Tag", 2, "", 0], ["End", 4, "", 1]]})[1])
+        self.assertEqual((got["gone"], got["cues"]), (["arrangement"], ["Go", "Up"]))
+
     def test_the_template_view(self):
         path = self.dir / "template.als"
         path.write_bytes(gzip.compress(TEMPLATE.encode()))

@@ -443,9 +443,8 @@ def guess(seconds, near):
 
 # ------------------------------------------------------------ into a set
 
-def lay(live, song, recorded, starts, shelf, base, taken, say):
-    """Put a song's loops in, each on its own track. `starts` is where its sections go, in the order they play."""
-    order = [i for i, *_ in recorded.order] or range(len(recorded.sections))
+def lay(live, song, order, starts, shelf, base, taken, say):
+    """Put a song's loops in, each on its own track. `order` is its sections as they play, and `starts` is where they go."""
     target, busy, here, unkeyed, raised, switched = song_key(song), {}, [], [], [], False
     for use in song.loops:
         got = (from_file if use.file else from_template)(live, song, use, target, shelf, base, [*taken, *here], say)
@@ -470,10 +469,10 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
         alike = [use] if use.view == "session" else [x for x in song.loops if x.view != "session" and x.label in (use.label, f"loop: {use.what} > ".lower())
                                                     and (x.warp, x.stay, x.bpm) == (use.warp, use.stay, use.bpm)]
         edges = [set(), set()]                       # where one of them starts, and where one stops
-        for i, at in zip(order, starts):
-            beats = recorded.sections[i].beats
+        for p, at in zip(order, starts):
+            i, beats = p.turn.i, p.section.beats
             for x in alike:
-                for a, b in x.spans(i, recorded.sections[i]) if i in x.where else ():
+                for a, b in x.spans(i, p.section) if i in x.where else ():
                     edges[0].add(round(at + a, 4))
                     edges[1].add(round(at + b, 4))
             if not any(i in x.where for x in alike):
@@ -485,7 +484,7 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
                 runs.append([at, at + beats])
             if i not in use.where:
                 continue
-            for a, b in use.spans(i, recorded.sections[i]):      # where you cut it short, the rest stays where it was
+            for a, b in use.spans(i, p.section):     # where you cut it short, the rest stays where it was
                 if plays and plays[-1][0] == runs[-1][0] and abs(plays[-1][2] - at - a) < EPS:
                     plays[-1][2] = at + b
                 else:
