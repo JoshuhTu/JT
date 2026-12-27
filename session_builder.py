@@ -1148,9 +1148,11 @@ def audio_info(path):
 # `click` can also be one from a pack of sounds, and `pack` is the voice from one. See find_packs.
 # `timecode` is its frame rate, "" for none, and `output` the one it plays from, 0 until you pick one.
 # `rings` lets a section that was cut ring on over the next one, or else it fades out in its last beat.
+# `library` is the folder for clicks and cues, which can be anywhere, so every folder you work in has them.
 # `turn` goes up with every change, so a sync knows to put the new sounds in.
 CLICKS = {"beep": "Beep", "wood": "Wood block", "stick": "Sticks", "cowbell": "Cowbell", "soft": "Soft", "own": "Your own sounds"}
-PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0, "rings": True}
+PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0, "rings": True, "library": ""}
+OWN_CUES, OWN_CLICKS = "My Cues", "My Clicks"        # what's yours in there. The rest is for packs
 TIMECODES = ("24", "25", "29.97", "30")
 sounds = {**PLAIN, "folder": None}
 
@@ -1177,6 +1179,25 @@ def use_sounds(base):
     if now["timecode"] not in TIMECODES:
         now["timecode"] = ""
     sounds.update(now)
+
+
+def library():
+    """The folder for your clicks and cues, or None if you haven't picked one or it isn't there now."""
+    path = Path(os.path.expanduser(sounds["library"])) if sounds.get("library") else None
+    return path if path and path.is_dir() else None
+
+
+def own_click(n):
+    """The file for the first beat of your own click, or for the others with 2. None if you have none."""
+    spots = ([library() / OWN_CLICKS] if library() else []) + ([sounds["folder"]] if sounds["folder"] else [])
+    home = next((d for d in spots if (d / "Click 1.wav").exists()), None)
+    return home / f"Click {n}.wav" if home and (home / f"Click {n}.wav").exists() else None
+
+
+def recordings(cues_dir):
+    """[[file]]: your recordings of cues, in the folder for clicks and cues and in the 'Cues' one here. The first ones win."""
+    spots = ([library() / OWN_CUES] if library() else []) + [Path(cues_dir)]
+    return [[p for p in sorted(d.iterdir()) if p.suffix.lower() in AUDIO and not p.name.startswith(".")] for d in spots if d.is_dir()]
 
 
 def squash(name):
@@ -1235,39 +1256,59 @@ def cue_called(stem):
     return name if not both else both[2] if is_cue(both[2]) and not is_cue(both[1]) else both[1]
 
 
-def find_packs(base):
+def find_packs(base, whole=False, skip=None, rest=None):
     """The packs of sounds in the builder's own folder, like MultiTracks' Click and Guide Samples.
+    `whole` is for the folder with only clicks and cues, which can be a pack itself. The files in it that aren't in one go in `rest`.
 
     {"voices": {id: (name, {cue: file})}, "clicks": {id: (name, {note: file})}}. An id is the end of the
     folder's path, so a pack can move. A voice may be split over folders like 'Song Sections' and 'Dynamic Cues'.
     """
     ours = {"songs", "setlists", "setlist builds", "builds", "cues", "sounds", "samples", "backup", "app", "ableset",
             "edits", "ableton project info", "__macosx"}
-    voices, clicks = {}, {}
+    if whole:
+        ours = {OWN_CUES.lower(), OWN_CLICKS.lower(), "replaced", "backup", "ableton project info", "__macosx"}
+    voices, clicks, files = {}, {}, {}
     for here, folders, names in os.walk(base):
         here = Path(here)
         deep = len(here.relative_to(base).parts)
         folders[:] = sorted(d for d in folders if deep < 6 and d.lower() not in ours
-                            and not d.startswith(".") and not d.lower().endswith(" project"))
-        for path in sorted(here / n for n in names if deep and not n.startswith(".")):
+                            and not d.startswith(".") and not d.lower().endswith(" project") and here / d != skip)
+        for path in sorted(here / n for n in names if (deep or whole) and not n.startswith(".")):
             if path.suffix.lower() not in AUDIO:
                 continue
             note = re.fullmatch(r"(.*?)[\s_-]*\b(accent|quarter|eighth|sixteenth)s?", path.stem.replace("_", " "), re.I)
             if note:
                 name = re.split(r"\s+-\s+", note[1])[-1].strip() or here.name
-                clicks.setdefault("/".join((*here.parts[-2:], name)), (name, {}))[1].setdefault(note[2].lower(), path)
+                id = "/".join((*here.parts[-2:], name))
+                clicks.setdefault(id, (name, {}))[1].setdefault(note[2].lower(), path)
+                files.setdefault(id, []).append(path)
                 continue
-            home = here.parent if deep > 1 and re.search(r"section|cue", here.name, re.I) else here
+            home = here.parent if deep > (not whole) and re.search(r"section|cue|\bcounts?\b|\bnumbers?\b", here.name, re.I) else here
             name = re.sub(r"(?i)\s*\b(guides?|cues?|samples?)\b", "", home.name).strip().replace("Portugese", "Portuguese")
             voices.setdefault("/".join(home.parts[-2:]), (name or home.name, {}))[1].setdefault(cue_called(path.stem), path)
-    return {"voices": {k: v for k, v in voices.items() if sum(map(is_cue, v[1])) >= 5},
-            "clicks": {k: v for k, v in clicks.items() if set(v[1]) - {"accent"}}}
+            files.setdefault("/".join(home.parts[-2:]), []).append(path)
+    found = {"voices": {k: v for k, v in voices.items() if sum(map(is_cue, v[1])) >= 5},
+             "clicks": {k: v for k, v in clicks.items() if set(v[1]) - {"accent"}}}
+    if rest is not None:
+        rest += sorted(p for k, some in files.items() if k not in found["voices"] and k not in found["clicks"] for p in some)
+    return found
 
 
 def packs():
     if sounds.get("found") is None:
-        sounds["found"] = find_packs(sounds["folder"].parent) if sounds["folder"] else {"voices": {}, "clicks": {}}
+        spot, rest = library(), []
+        found = find_packs(sounds["folder"].parent, skip=spot) if sounds["folder"] else {"voices": {}, "clicks": {}}
+        if spot:
+            more = find_packs(spot, True, rest=rest)
+            found = {kind: {**found[kind], **more[kind]} for kind in found}
+        sounds["found"], sounds["rest"] = found, rest
     return sounds["found"]
+
+
+def loose():
+    """The files in your folder for clicks and cues that aren't in a pack, and that you haven't named yet."""
+    packs()
+    return sounds.get("rest") or []
 
 
 def pack_cue(name, exact=False):
@@ -1302,7 +1343,7 @@ def click_names():
 
 def click_called(name):
     """The click sound with this name, or None if there's none like it."""
-    names = {k: squash(n) for k, n in click_names().items() if k != "own" or (sounds["folder"] and (sounds["folder"] / "Click 1.wav").exists())}
+    names = {k: squash(n) for k, n in click_names().items() if k != "own" or own_click(1)}
     plain = {k: squash(n) for k, (n, _) in packs()["clicks"].items()}      # its pack may have another name by now
     asked, short = squash(name), squash(re.sub(r"\s*\([^()]*\)\s*$", "", name))
     return next((k for want, known in ((asked, names), (asked, {k: squash(k) for k in names}), (short, plain))
@@ -1311,6 +1352,8 @@ def click_called(name):
 
 def missing_pack():
     """What to say when sounds you picked from a pack are gone, or ''."""
+    if sounds.get("library") and not library():
+        return f"Your folder for clicks and cues isn't there: {sounds['library']}. Until it's back, some of its sounds are replaced."
     gone = [k.split("/")[0] for kind, k in (("voices", sounds["pack"]), ("clicks", sounds["click"])) if "/" in k and k not in packs()[kind]]
     return f"'{gone[0]}' isn't in your folder any more, so some of its sounds are replaced." if gone else ""
 
@@ -1393,11 +1436,10 @@ def ticks(kind=None):
             + (noise * (rng.random() * 2 - 1) * math.exp(-i / (RATE * .004)) if noise else 0))) for i in range(int(RATE * long))))
     if kind == "own":
         try:
-            first = read_sound(sounds["folder"] / "Click 1.wav")
-            other = sounds["folder"] / "Click 2.wav"
-            again = read_sound(other) if other.exists() else array.array("h", (int(v * .6) for v in first))
+            first, other = read_sound(own_click(1)), own_click(2)
+            again = read_sound(other) if other else array.array("h", (int(v * .6) for v in first))
             return first, again, array.array("h", (int(v * .8) for v in again))
-        except (BuildError, OSError, TypeError):
+        except (BuildError, OSError, TypeError, AttributeError):
             kind = "beep"
     if kind == "wood":
         return [make(v, .08, [(f, .7, .012), (f * 2.42, .3, .006)], noise=.12) for f, v in ((1180, .85), (900, .7), (780, .5))]
@@ -1467,14 +1509,15 @@ def spoken_as(name, pack=False):
 
 def find_cue(name, cues_dir, exact=False):
     """Your own recording: 'Verse 1.wav', else 'Verse.wav'."""
-    if not cues_dir.is_dir():
-        return None
-    recordings = {}
-    for p in sorted(cues_dir.iterdir()):
-        if p.suffix.lower() in AUDIO and not p.name.startswith("."):
-            recordings[p.stem.lower()] = p
-            recordings.setdefault(squash(p.stem), p)
-    return next((recordings[k] for k in cue_keys(name, exact) if k in recordings), None)
+    for files in recordings(cues_dir):
+        there = {}
+        for p in files:
+            there[p.stem.lower()] = p
+            there.setdefault(squash(p.stem), p)
+        found = next((there[k] for k in cue_keys(name, exact) if k in there), None)
+        if found:
+            return found
+    return None
 
 
 # ------------------------------------------------------------ the Live set

@@ -6,6 +6,7 @@ something like "Drums in" half a bar later. A count-in goes 1, 2, the first sect
 import array
 import collections
 import operator
+import re
 import sys
 import tempfile
 import wave
@@ -16,6 +17,7 @@ import session_builder as sb
 STEP = .005                      # seconds in each point of a sound's outline
 SLOW = 4000                      # samples a second, for telling whether two sounds are the same
 PAUSE, SHORT = .16, .15          # a new cue starts after this much quiet; anything shorter isn't one
+MOST = 30 * 60                   # seconds of one recording to listen to
 LONG = 1.15                      # seconds; longer than this is probably two cues that run together
 
 
@@ -101,23 +103,56 @@ def guide_of(folder):
     return song, found[0]
 
 
-def look(folder, mine=()):
-    """The cues in a song's guide, each once. `mine` is [(name, file)] of the ones you have."""
-    song, path = guide_of(folder)
+def heard(path, what):
+    """(its samples, rate, channels, outline, how loud it gets, [[from, to]] of what's between two quiet moments)"""
     with tempfile.TemporaryDirectory() as tmp, wave.open(str(sb.as_wav(path, tmp)), "rb") as w:
         rate, channels = w.getframerate(), w.getnchannels()
+        if w.getnframes() > MOST * rate:
+            raise sb.BuildError(f"{what} is longer than {MOST // 60} minutes. Cut it into shorter files first.")
         samples = samples_of(w.readframes(w.getnframes()), w.getsampwidth())
     shape = outline(samples, rate, channels)
     top = max(shape, default=0)
     if top < 30:
-        raise sb.BuildError(f"The guide of {song.title} is silent.")
+        raise sb.BuildError(f"{what} is silent.")
     spoken, last = [], -9999
     for i, v in enumerate(shape):
         if v > top * .02:
             if i - last > PAUSE / STEP:
                 spoken.append([i, i])
             last = spoken[-1][1] = i
+    return samples, rate, channels, shape, top, spoken
 
+
+def named(names, takes):
+    """Name the takes of a recording by its file: 'Selah.wav' is one cue, and 'Count 1-4.wav' or '1 2 3 4.wav' are numbers."""
+    called = sb.cue_called(names)
+    if len(takes) == 1:
+        takes[0].name = called if sb.is_cue(called) else re.sub(r"\s+", " ", called.replace("_", " ")).strip()
+        return
+    numbers = [int(n) for n in re.findall(r"(?<![\d.])\d{1,2}(?![\d.])", names)]
+    if len(numbers) != len(takes) or numbers != sorted(set(numbers)):
+        numbers = range(1, len(takes) + 1) if re.search(r"(?i)count|number", names) else []
+    for take, n in zip(takes, numbers):
+        if 1 <= n <= len(sb.NUMBERS):
+            take.name = str(n)
+
+
+def look_in(path, mine=()):
+    """The cues in any recording, each once: one you made yourself, or a guide without its song."""
+    samples, rate, channels, shape, _, spoken = heard(path, path.name)
+    takes = []
+    for i, j in spoken:
+        if (j + 1 - i) * STEP >= SHORT:
+            x, y = (round(k * STEP * rate) * channels for k in (i, j + 1))
+            takes.append(Take(i * STEP, (j + 1) * STEP, shape=shape[i:j + 1], slow=slowed(samples[x:y], rate, channels)))
+    named(path.stem, takes)
+    return sorted(once(takes, [(n, k) for n, p in mine for k in [known(p)] if k]), key=lambda t: t.start)
+
+
+def look(folder, mine=()):
+    """The cues in a song's guide, each once. `mine` is [(name, file)] of the ones you have."""
+    song, path = guide_of(folder)
+    samples, rate, channels, shape, top, spoken = heard(path, f"The guide of {song.title}")
     scale = song.original_bpm / song.bpm
     lead, first = sb.lead_in(song, scale)
     beats = sb.tempo_markers(song.tempos, sum(s.beats for s in song.sections), scale, lead, first)

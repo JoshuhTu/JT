@@ -4,13 +4,16 @@ import gzip
 import json
 import math
 import random
+import shutil
 import unittest
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
+from unittest import mock
 
 import session_app as app
 import session_builder as sb
 import session_cues as cues
+import session_template as tools
 from test_session_builder import Case
 from test_session_scenes import SessionView
 from test_session_sync import Base
@@ -271,6 +274,112 @@ class Pack(Case):
         folder = self.song("Own", "bpm: 120\nSections:\nVerse 1 4\n")
         self.build(folder, "Own")
         self.assertIn("isn't in your folder any more", self.output)
+
+
+class Library(Pack):
+    """The folder for clicks and cues, somewhere else than the folder you work in."""
+
+    def setUp(self):
+        super().setUp()
+        self.far = self.dir.with_name(self.dir.name + " sounds")
+        (self.dir / "Stuff").rename(self.far)
+        self.addCleanup(shutil.rmtree, self.far)
+        for patch in (mock.patch.object(app, "HOME", self.dir / "home"), mock.patch.object(app, "pick_folder", return_value=str(self.far) + "/")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    test_finds_it_and_your_own_come_first = test_the_click_plays_its_own_sounds = test_a_song_asks_for_a_click_by_name = test_a_pack_that_went_away = None
+
+    def names(self, folder):
+        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+    def test_you_pick_it_once(self):
+        save(self.dir / "Cues/Selah.wav", voice(20))
+        save(self.dir / "Sounds/Click 1.wav", voice(21, .05))
+        desk = app.Desk(self.dir)
+        self.assertEqual(desk.sounds({})["library"]["path"], "")
+        got = desk.sounds({"library": "choose"})
+        self.assertEqual((got["library"]["there"], got["library"]["voices"], got["library"]["clicks"], got["library"]["mine"]), (True, ["English"], ["Wood"], 1))
+        self.assertTrue(got["pack"].endswith("English Guides"))                  # nothing was picked before, so it speaks
+        self.assertEqual((self.names(self.far / "My Cues"), self.names(self.far / "My Clicks")), (["Selah.wav"], ["Click 1.wav"]))
+        self.assertEqual(self.names(self.dir / "Cues"), ["Selah.wav"])           # and yours stay where they were too
+        desk.sounds({"click": got["packs"]["clicks"][0][0]})
+
+        other = self.dir / "Other place"                                         # the next folder has it all, without picking anything
+        other.mkdir()
+        got = app.Desk(other).sounds({})
+        self.assertEqual((got["pack"].split("/")[-1], got["click"].split("/")[-1], got["own"]), ("English Guides", "Wood", [True, False]))
+        self.assertEqual(sb.recording("Selah", other / "Cues")[0], self.far / "My Cues/Selah.wav")
+        self.assertEqual(sb.recording("4", other / "Cues"), (None, False))
+        self.assertEqual(sb.recording("1", other / "Cues")[0].name, "English - 1.wav")
+
+    def test_what_you_add_goes_in_there(self):
+        desk = app.Desk(self.dir)
+        desk.sounds({"library": "choose"})
+        save(self.dir / "take.wav", voice(30))
+        with mock.patch.object(app, "pick_files", return_value=[self.dir / "take.wav"]):
+            was = sb.sounds["turn"]
+            desk.sounds({"cue": "Verse 1", "do": "choose"})
+            got = desk.sounds({"own": 1})
+        self.assertEqual((self.names(self.far / "My Cues"), self.names(self.far / "My Clicks")), (["Verse 1.wav"], ["Click 1.wav"]))
+        self.assertEqual((got["click"], sb.sounds["turn"] > was, self.names(self.dir / "Cues")), ("own", True, []))
+        folder = self.song("Own", "bpm: 120\nSections:\nVerse 1 4\n")
+        self.build(folder, "Own")                    # a build has the sounds from there, and the count-in too
+        there = {p.name for p in (self.dir / "Builds/Own Project").rglob("*.wav")}
+        self.assertIn("Placed cue - Verse 1.wav", there)
+        got = desk.sounds({"cue": "Verse 1", "do": "drop"})
+        self.assertEqual([p.name for p in (self.far / "My Cues").glob("*.wav")], [])
+        self.assertIn("English", next(c for c in got["cues"] if c[0] == "Verse 1")[3])
+
+    def test_loose_files_and_the_counts_in_them(self):
+        said, quiet = [voice(40 + k, .3) for k in range(4)], array.array("h", bytes(2 * RATE // 2))
+        save(self.far / "Mine/Count 1-4.wav", sum((w + quiet for w in said), array.array("h")))
+        save(self.far / "Mine/Selah.wav", voice(50))
+        desk = app.Desk(self.dir)
+        loose = {q["name"]: q for q in desk.sounds({"library": "choose"})["library"]["loose"]}
+        self.assertEqual(sorted(loose), ["Count 1-4.wav", "Selah.wav"])
+        self.assertEqual(loose["Count 1-4.wav"]["seconds"], 3.2)
+        self.assertTrue(desk.hear({"file": loose["Selah.wav"]["path"]}).startswith(b"RIFF"))
+        with self.assertRaises(app.Refused):
+            desk.hear({"file": str(self.dir / "template.als")})
+        self.assertEqual([t["name"] for t in desk.find_cues({"file": loose["Selah.wav"]["path"]})["takes"]], ["Selah"])
+        got = desk.find_cues({"file": loose["Count 1-4.wav"]["path"]})
+        self.assertEqual([t["name"] for t in got["takes"]], ["1", "2", "3", "4"])
+        now = desk.sounds({"cut": {"folder": got["folder"], "takes": [[k, t["name"]] for k, t in enumerate(got["takes"])]}})
+        self.assertEqual(self.names(self.far / "My Cues"), ["1.wav", "2.wav", "3.wav", "4.wav"])
+        self.assertEqual([c[1] for c in now["cues"][:5]], ["1.wav", "2.wav", "3.wav", "4.wav", ""])
+        self.assertEqual(dict(now["counts"])["4/4"], [["1 2 3 4", [[0, "1"], [1, "2"], [2, "3"], [3, "4"]]], ["2 3 4", [[1, "2"], [2, "3"], [3, "4"]]], ["3 4", [[2, "3"], [3, "4"]]]])
+        job = tools.Template(self.dir / "template.als")                          # LIVE CUES counts with them as well
+        out = job.count_clips(self.dir / "Cues", self.dir, [(4, 4)])
+        self.assertEqual([name for name, *_ in out], ["1 2 3 4 (4/4)", "2 3 4 (4/4)", "3 4 (4/4)"])
+
+    def test_a_pack_can_be_the_folder_itself(self):
+        desk, pack = app.Desk(self.dir), self.far / "Click and Guide Samples"
+        for spot, voices, clicks in ((pack, ["English"], ["Wood"]), (pack / "English Guides", ["English"], []), (pack / "Click Tracks/Wood", [], ["Wood"])):
+            with mock.patch.object(app, "pick_folder", return_value=str(spot)):
+                got = desk.sounds({"library": "choose"})["library"]
+            self.assertEqual((got["voices"], got["clicks"], got["loose"]), (voices, clicks, []), spot)
+
+    def test_when_it_is_gone_or_wrong(self):
+        desk = app.Desk(self.dir)
+        for wrong in (self.dir, self.dir.parent, self.dir / "Songs/In here"):
+            with mock.patch.object(app, "pick_folder", return_value=str(wrong)), self.assertRaisesRegex(app.Refused, "only for clicks and cues"):
+                desk.sounds({"library": "choose"})
+        with mock.patch.object(app, "pick_folder", return_value=""):
+            self.assertEqual(desk.sounds({"library": "choose"})["library"]["path"], "")
+        desk.sounds({"library": "choose"})
+        away = self.far.with_name("unplugged " + self.far.name)
+        self.far.rename(away)
+        got = desk.sounds({})
+        self.assertEqual((got["library"]["there"], got["library"]["mine"]), (False, 0))
+        self.assertIn("isn't there", got["missing"])
+        with mock.patch.object(app, "pick_files", return_value=[self.dir / "Songs/x.wav"]), self.assertRaisesRegex(app.Refused, "Connect its drive"):
+            desk.sounds({"cue": "Tag", "do": "choose"})
+        away.rename(self.far)
+        self.assertEqual(desk.sounds({})["library"]["voices"], ["English"])
+        got = desk.sounds({"library": "none"})
+        self.assertEqual((got["library"]["path"], got["library"]["voices"], app.Desk(self.dir).sounds({})["library"]["path"]), ("", [], ""))
+        self.assertTrue((self.far / "My Cues").is_dir())
 
 
 class Cutter(Case):

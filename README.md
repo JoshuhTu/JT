@@ -688,7 +688,11 @@ Goodness of God | after: continue
 python3 session_builder.py build "Setlists/Sunday.txt"
 ```
 
-In the app, the **Setlist** tab shows the whole set as steps, each song starting where
+In the app, a new setlist starts out empty. Add a song from your folders, make a **New
+song** with only a BPM, a key and sections to put your own tracks on, or bring in a plan
+from Planning Center.
+
+The **Setlist** tab then shows the whole set as steps, each song starting where
 the last one ends. Beside each song you choose what happens after it: **Stop**, **Next
 song** or **Crossover**. The arrows move a song up or down, and the cross takes it out of
 the setlist. Click a section to change it, or drag it to another place in its song.
@@ -793,7 +797,7 @@ converter on the `TIMECODE` track.
 
 In the app's **Settings** you can pick another click sound or voice, or use your
 own recordings for the click and for any cue. What you replace is kept in
-`Cues/Replaced`. Sync a setlist you built before to put the new sounds in.
+a `Replaced` folder next to it. Sync a setlist you built before to put the new sounds in.
 
 The section cues count like a multitrack's guide does: 1, 2, Intro, 2, 3, 4. How far
 they count depends on the time signature, and they leave out a number that the
@@ -805,17 +809,44 @@ Cues use your computer's built-in voice. To use your own recordings, put them in
 `Cues`, named after the section: `Verse 1.wav`, or `Verse.wav` for every verse.
 
 If you have a pack of clicks and guides, such as MultiTracks' Click and Guide
-Samples, put its folder anywhere in this one. Its voices and clicks then show up in
-Settings. For `Verse 1`, the builder uses the first of these it finds: your
+Samples, put its folder anywhere in this one, or in your
+[clicks and cues folder](#the-clicks-and-cues-folder). Its voices and clicks then show
+up in Settings. For `Verse 1`, the builder uses the first of these it finds: your
 `Verse 1`, the pack's `Verse 1`, your `Verse`, the pack's `Verse`, the computer's
 voice.
 
-**From a song** in Settings finds the cues in a song's guide track. Listen to each,
-tick the ones you want, correct their names and save them. They become recordings
-in `Cues`. Check that your licence lets you use a guide that way.
+**Cut cues from** in Settings finds the cues in a song's guide track, or in any
+recording you pick. Listen to each, tick the ones you want, correct their names and
+save them. They become recordings of your own. Check that your licence lets you use a
+guide that way.
 
 If you use the AbleSet Cues plugin to announce sections, set `cues: none` so you
 don't hear both.
+
+### The clicks and cues folder
+
+Settings has one folder for all of this. Pick it once, anywhere on your Mac, and every
+folder you work in uses it: your packs, your own recordings, your own click and what
+you cut. Inside it are two folders for what's yours:
+
+- `My Cues` has your recordings, named after what they say: `Verse 1.wav`, `Selah.wav`,
+  or `1.wav` for the counts.
+- `My Clicks` has `Click 1.wav` for the first beat and `Click 2.wav` for the others.
+
+Everything else in there can be a pack. When you pick the folder, the recordings you
+already have in `Cues` and `Sounds` are copied into it, and the old ones stay where
+they are. A recording in this folder comes before one in `Cues`.
+
+The app reads the folder again each time it builds, and **Scan again** shows what's new
+right away. Files that aren't in a pack and that you haven't named yet are listed too.
+**Find its cues** cuts one up: a file called `Count 1-4.wav` becomes `1`, `2`, `3` and
+`4`, and one with a single cue in it gets the name of its file.
+
+**Count-ins** plays the counts of every time signature with your own numbers, so you
+can hear them before a build.
+
+The folder is kept in `sounds.json` as `library`, and for the next folder you work in,
+in the app's own settings.
 
 ## Tests
 

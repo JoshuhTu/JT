@@ -513,6 +513,22 @@ def what_changed(was, now):
 
 # ------------------------------------------------------------ the server's work
 
+def lend_sounds(base, places):
+    """Have this folder use your folder for clicks and cues, and if it's new, what you picked from there."""
+    want, path = places.get("library"), base / "Sounds" / "sounds.json"
+    if not isinstance(want, str):
+        return
+    try:
+        was = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        was = None
+    now = was if isinstance(was, dict) else {}
+    if now.get("library", "") != want:
+        picks = places.get("picks") if want and was is None and isinstance(places.get("picks"), dict) else {}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write(path, json.dumps({**picks, **now, "library": want}))
+
+
 class Desk:
     """What the window can ask for. `base` is the folder with session_builder.py in it."""
 
@@ -524,8 +540,7 @@ class Desk:
         self.built = set()                           # the sets this window may open
         self.reading, self.joining = threading.Lock(), threading.Lock()
         self.gate = threading.Semaphore(4)
-        sb.use_sounds(base)
-        self.takes = None                            # the guide you're cutting cues from
+        self.takes = None                            # the guide or the file you're cutting cues from
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
         self.report, self.rows = (None, None), None  # the same for the template
         self.news, self.peeking = None, threading.Lock()     # what changed in it while the app was open
@@ -554,9 +569,13 @@ class Desk:
         try:
             self.places = json.loads((HOME / "settings.json").read_text())
             self.places = {k: v for k, v in self.places.items()
-                           if k in ("own", "songs", "sets") or v in LOOKS.get(k, ())}
+                           if k in ("own", "songs", "sets", "library", "picks") or v in LOOKS.get(k, ())}
         except (OSError, ValueError, AttributeError):
             self.places = {}
+        lend_sounds(base, self.places)
+        sb.use_sounds(base)
+        if "library" not in self.places and sb.library():        # a folder you picked in Terminal, or on another Mac
+            self.keep_places({**self.places, "library": sb.sounds["library"]})
 
     # Where finished sets go. Songs go into their own folder unless you pick one folder for all.
     def usual(self, which):
@@ -572,6 +591,12 @@ class Desk:
 
     def looks(self):
         return {what: self.places.get(what, known[0]) for what, known in LOOKS.items()}
+
+    def keep_places(self, places):
+        if places != self.places:
+            self.places = places
+            HOME.mkdir(parents=True, exist_ok=True)
+            write(HOME / "settings.json", json.dumps(places))
 
     def settings(self, ask):
         """Change where sets go or how the window looks, and say how things are now."""
@@ -595,10 +620,7 @@ class Desk:
                             raise Refused("That's inside your song folders, where builds would look like songs. "
                                           "Pick a folder outside them.")
                     places[which] = str(path)
-        if places != self.places:
-            self.places = places
-            HOME.mkdir(parents=True, exist_ok=True)
-            write(HOME / "settings.json", json.dumps(places))
+        self.keep_places(places)
         return {"own": places.get("own", True), "home": str(self.base), **self.looks(),
                 **{w: {"path": str(places.get(w) or self.usual(w)), "usual": w not in places}
                    for w in ("songs", "sets")}}
@@ -1001,9 +1023,8 @@ class Desk:
     # ---- the click and the cues
 
     def cue_names(self):
-        folder, names = self.base / "Cues", [str(n + 1) for n in range(len(tools.NUMBERS))] + tools.SAY
-        mine = sorted(p.stem for p in folder.iterdir() if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")) \
-            if folder.is_dir() else []
+        names = [str(n + 1) for n in range(len(tools.NUMBERS))] + tools.SAY
+        mine = sorted(p.stem for files in sb.recordings(self.base / "Cues") for p in files)
         there = set(map(sb.squash, names))
         return names + [n for n in dict.fromkeys(mine + self.voice()[1]) if sb.squash(n) not in there]
 
@@ -1019,9 +1040,58 @@ class Desk:
 
     def exact(self, name):
         """The files that are this very cue. 'Pre-Chorus' can be called 'Pre Chorus', and '1' can be 'One'."""
-        folder, called = self.base / "Cues", sb.cue_keys(name, True)
-        return [p for p in sorted(folder.iterdir()) if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")
-                and set(called) & set(sb.cue_keys(p.stem, True))] if folder.is_dir() else []
+        called = set(sb.cue_keys(name, True))
+        return [p for files in sb.recordings(self.base / "Cues") for p in files if called & set(sb.cue_keys(p.stem, True))]
+
+    def kept(self, what):
+        """Where your own cues or clicks are saved: in your folder for them, or in this one if you haven't picked any."""
+        if sb.sounds["library"]:
+            if not sb.library():
+                raise Refused(f"Your folder for clicks and cues isn't there: {sb.sounds['library']}. Connect its drive, or change it in Settings.")
+            return sb.library() / what
+        return self.base / ("Cues" if what == sb.OWN_CUES else "Sounds")
+
+    def collect(self, how):
+        """Pick the folder for clicks and cues, or stop using it. Every folder you work in has what's in there. Returns whether a cue sounds different now."""
+        spot = ""
+        if how == "choose":
+            picked = pick_folder("Choose the folder for your clicks and cues")
+            if not picked:
+                return False
+            path = Path(os.path.abspath(picked))
+            if path == self.base or path in self.base.parents or any(path == r or r in path.parents for r in [self.songs] + [Path(x["path"]) for x in self.added]):
+                raise Refused("Pick a folder that's only for clicks and cues, outside your songs. It can be a new one.")
+            spot = f"~/{path.relative_to(Path.home()).as_posix()}" if Path.home() in path.parents else str(path)
+        sizes = lambda: {n: p.stat().st_size for n in self.cue_names() for p in [sb.recording(n, self.base / "Cues")[0]] if p}
+        was, click = sizes(), [sb.own_click(n) for n in (1, 2)]
+        if how == "choose":
+            for name, files in ((sb.OWN_CUES, [p for some in sb.recordings(self.base / "Cues") for p in some]), (sb.OWN_CLICKS, [p for p in click if p])):
+                (path / name).mkdir(exist_ok=True)       # what you have comes along. The files you have now stay where they are
+                there = {k for p in (path / name).iterdir() for k in sb.cue_keys(p.stem, True)}
+                for p in files:
+                    if not there & set(sb.cue_keys(p.stem, True)):
+                        shutil.copyfile(p, path / name / p.name)
+        self.keep_places({**self.places, "library": spot})
+        lend_sounds(self.base, self.places)
+        sb.use_sounds(self.base)
+        if spot:
+            tools.pick_guide(self.base)
+        return was != sizes()
+
+    def shelf(self):
+        """What's in the folder for clicks and cues, as the window shows it."""
+        spot, files, got = sb.library(), sb.loose(), []
+        for p in files[:100]:
+            try:
+                key = (str(p), p.stat().st_mtime)
+                if key not in self.lengths:
+                    self.lengths[key] = 0 if away(p) else round(sb.audio_info(p).seconds, 1)
+                got.append({"path": str(p), "name": p.name, "seconds": self.lengths[key]})
+            except (OSError, sb.BuildError):
+                continue
+        inside = lambda kind: [name for _, (name, some) in sb.packs()[kind].items() if spot and any(spot in p.parents for p in some.values())]
+        return {"path": sb.sounds["library"], "there": bool(spot), "voices": inside("voices"), "clicks": inside("clicks"), "loose": got,
+                "mine": len(next(iter(sb.recordings(self.base / "Cues")), [])) if spot and (spot / sb.OWN_CUES).is_dir() else 0}
 
     def retire(self, path):
         """Your old recordings go into a folder of their own."""
@@ -1034,10 +1104,13 @@ class Desk:
         """Change the click, the voice, your own cues or the timecode, and say what they are now."""
         with self.lock:
             sb.use_sounds(self.base)
-            folder, now, changed, clicked = self.base / "Sounds", {k: sb.sounds[k] for k in sb.PLAIN}, False, False
-            cues = self.base / "Cues"
+            changed, clicked, folder = False, False, self.base / "Sounds"
+            if ask.get("library") in ("choose", "none"):
+                before = {k: sb.sounds[k] for k in ("click", "pack", "voice")}
+                changed = self.collect(ask["library"]) or before != {k: sb.sounds[k] for k in before}
+            now = {k: sb.sounds[k] for k in sb.PLAIN}
             if self.is_click(ask.get("click")) and ask["click"] != now["click"]:
-                if ask["click"] == "own" and not (folder / "Click 1.wav").exists():
+                if ask["click"] == "own" and not sb.own_click(1):
                     raise Refused("Choose a sound for the first beat, then your own click is ready.")
                 now["click"], clicked = ask["click"], True
             if ask.get("own") in (1, 2):
@@ -1046,9 +1119,9 @@ class Desk:
                     fade = min(len(sound), sb.RATE // 100)
                     for i in range(fade):
                         sound[-1 - i] = sound[-1 - i] * i // fade
-                    folder.mkdir(exist_ok=True)
-                    sb.write_wav(folder / f"Click {ask['own']}.wav", sound)
-                    if (folder / "Click 1.wav").exists():
+                    self.kept(sb.OWN_CLICKS).mkdir(exist_ok=True)
+                    sb.write_wav(self.kept(sb.OWN_CLICKS) / f"Click {ask['own']}.wav", sound)
+                    if sb.own_click(1):
                         now["click"] = "own"
                     clicked = True
             if "voice" in ask and ask["voice"] in [""] + [v for v, _ in voices()] and (ask["voice"] != now["voice"] or now["pack"]):
@@ -1059,7 +1132,7 @@ class Desk:
             if name and name in self.cue_names():
                 picked = pick_files(f"Choose your recording of {name}") if ask.get("do") == "choose" else []
                 if picked or ask.get("do") == "drop":
-                    old = self.exact(name)
+                    old, cues = self.exact(name), self.kept(sb.OWN_CUES) if picked else None
                     ready = keep_sound(picked[0], cues, name) if picked else None
                     for path in old:
                         self.retire(path)
@@ -1069,6 +1142,7 @@ class Desk:
             if ask.get("add"):
                 for picked in pick_files("Choose your cue recordings. Each file's name is its cue", True):
                     name = sb.cue_called(picked.stem) if sb.is_cue(sb.cue_called(picked.stem)) else picked.stem
+                    cues = self.kept(sb.OWN_CUES)
                     ready = keep_sound(picked, cues, name)
                     for path in self.exact(name):
                         self.retire(path)
@@ -1084,12 +1158,16 @@ class Desk:
                 folder.mkdir(exist_ok=True)
                 write(folder / "sounds.json", json.dumps(now))
                 sb.use_sounds(self.base)
+            if now["library"]:                       # the next folder you work in starts with these
+                self.keep_places({**self.places, "picks": {k: now[k] for k in ("click", "voice", "pack")}})
             if clicked:
                 tools.new_clicks(self.base)
             mine, found, called = [(n, self.my_cue(n)) for n in self.cue_names()], sb.packs(), sb.click_names()
             listed = lambda kind: [[k, name, k.split("/")[0], called.get(k, name)] for k, (name, _) in found[kind].items()]
             return {"click": now["click"] if now["click"] in (*sb.CLICKS, *found["clicks"]) else "beep",
-                    "own": [(folder / f"Click {n}.wav").exists() for n in (1, 2)], "voice": now["voice"],
+                    "own": [bool(sb.own_click(n)) for n in (1, 2)], "voice": now["voice"], "library": self.shelf(),
+                    "counts": [[f"{a}/{b}", [[name.replace(f"({a}/{b}", "").strip(" )"), [[at, str(n)] for at, n in run]] for name, run in tools.counts((a, b))]]
+                               for a, b in tools.METERS],
                     "pack": now["pack"] if now["pack"] in found["voices"] else "", "missing": sb.missing_pack(),
                     "packs": {"voices": listed("voices"), "clicks": listed("clicks")},
                     "voices": voices(), "cues": [[n, p.name if p else "", p in self.exact(n),
@@ -1097,23 +1175,33 @@ class Desk:
                     "tones": self.tones({}), "changed": changed, "timecode": now["timecode"], "output": now["output"], "rings": now["rings"]}
 
     def find_cues(self, ask):
-        """The cues in a song's guide, and whether you have each one already. They're cut when you save them."""
-        folder = self.folder(ask["folder"])
+        """The cues in a song's guide or any recording, and whether you have each one already. They're cut when you save them."""
+        file = None
+        if ask.get("pick"):
+            file = next(iter(pick_files("Choose a recording with your cues or counts in it")), None)
+            if not file:
+                return {"folder": "", "takes": []}
+        elif ask.get("file"):
+            file = next((p for p in sb.loose() if str(p) == ask["file"]), None)
+            if not file:
+                raise Refused("That file isn't in your folder any more.")
+        folder = file or self.folder(ask["folder"])
         with self.lock:
-            if not (folder / "song.txt").exists():
+            if not file and not (folder / "song.txt").exists():
                 write(folder / "song.txt", draft(folder)[0])
             sb.use_sounds(self.base)
-        _, guide = spoken.guide_of(folder)
+        guide = file or spoken.guide_of(folder)[1]
         if away(guide):
-            raise Refused(f"The guide of this song is still in Dropbox. In Finder, right-click '{folder.name}' and choose Make Available Offline.")
+            raise Refused(f"{'This file' if file else 'The guide of this song'} is still in Dropbox. In Finder, right-click '{folder.name}' and choose Make Available Offline.")
         own = [(p.stem, p) for n in self.cue_names() for p in self.exact(n)]
         found = sb.packs()["voices"]
         theirs = found.get(sb.sounds["pack"]) or next(iter(found.values()), ("", {}))
-        takes, guide = spoken.look(folder, own + list(theirs[1].items()))
+        having = own + list(theirs[1].items())
+        takes = spoken.look_in(file, having) if file else spoken.look(folder, having)[0]
         self.takes = {"folder": str(folder), "guide": guide, "takes": takes}
         have = lambda n: "Your recording" if n and self.exact(n) else \
             self.voice()[0] if n and sb.squash(n) in map(sb.squash, self.voice()[1]) else ""
-        return {"folder": str(folder), "takes": [{"name": t.name, "at": round(t.start, 2), "place": t.place, "have": have(t.name)} for t in takes]}
+        return {"folder": str(folder), "file": file.name if file else "", "takes": [{"name": t.name, "at": round(t.start, 2), "place": t.place, "have": have(t.name)} for t in takes]}
 
     def take(self, ask, n):
         if not self.takes or self.takes["folder"] != ask.get("folder") or not str(n).isdigit() or int(n) >= len(self.takes["takes"]):
@@ -1122,7 +1210,7 @@ class Desk:
 
     def keep_cut(self, ask):
         """Save the cues you picked from a guide: [[which, name]]."""
-        cues, ready = self.base / "Cues", {}
+        cues, ready = self.kept(sb.OWN_CUES), {}
         try:
             for n, name in ask["takes"]:
                 name = plain(name, "cue name", 80)
@@ -1163,6 +1251,12 @@ class Desk:
             path = Path(tmp) / "sound.wav"
             if ask.get("take"):
                 spoken.cut(*self.take(ask, ask["take"]), path)
+                return path.read_bytes()
+            if ask.get("file"):                      # one that's in your folder for clicks and cues
+                found = next((p for p in sb.loose() if str(p) == ask["file"]), None)
+                if not found or away(found):
+                    raise Refused("That file isn't in your folder any more." if not found else "That file is still in Dropbox.")
+                sb.write_wav(path, sb.read_sound(found))
                 return path.read_bytes()
             if self.is_click(ask.get("click")):
                 sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", 1, (4, 4)), sb.Section("", 1, (6, 8))]),
@@ -1522,6 +1616,9 @@ class Desk:
                 raise Refused("There's no template.als in your folder.")
             self.template()                          # so I can tell what you change
             show(path, how)
+            return {}
+        if ask.get("library"):
+            show(self.kept(sb.OWN_CUES).parent, "finder")
             return {}
         path, how = Path(os.path.abspath(plain(ask["path"], "path", 4000))), ask.get("how")
         if how in ("live", "finder") and path in self.built:
@@ -1907,6 +2004,8 @@ def inside():
     base = Path(ask["folder"])
     if ask.get("new"):
         tools.progress = lambda part: FRAME.say(done=round(part, 3))
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            lend_sounds(base, json.loads((HOME / "settings.json").read_text()))
         tools.set_up(base, english_voice())
     try:
         server, desk, token = make_server(base, ask.get("port") or 0, ask.get("token"))

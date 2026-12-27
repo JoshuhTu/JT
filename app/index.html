@@ -354,12 +354,13 @@ b.next{margin-left:16px}
 <button class="btn" onClick="{{ own.add }}">Add cue here</button><sc-if value="{{ mineHere.on }}" hint-placeholder-val="{{ true }}"><b class="next">Your tracks here</b><sc-for list="{{ mineHere.rows }}" as="k" hint-placeholder-count="0"><button class="btn" onClick="{{ k.go }}">{{ k.name }} <span class="soft">{{ k.at }}</span></button></sc-for><button class="btn" onClick="{{ mineHere.add }}" title="Or drop files from Finder on the song">Add audio…</button><button class="btn" onClick="{{ mineHere.addTrack }}" title="An empty track, to record or play on in this section">Add empty track</button></sc-if></div></sc-if><sc-if value="{{ showText }}" hint-placeholder-val="{{ false }}"><div class="sep"><label for="order">{{ orderHelp }}</label><textarea class="area code" id="order" readonly rows="7" value="{{ orderText }}" onFocus="{{ selectAll }}"></textarea></div></sc-if></section>
 </sc-if></div></main>
 </sc-if></div></sc-if>
+<sc-if value="{{ empty.on }}" hint-placeholder-val="{{ false }}"><main class="page"><section class="card" id="emptyset"><div class="row" style="justify-content: space-between"><input class="disp big" id="setname" type="text" aria-label="Setlist name" placeholder="Setlist name" value="{{ setTitle }}" onChange="{{ setSetTitle }}" spellcheck="false" style="flex: 1 1 240px"><div class="row tight"><sc-if value="{{ empty.undo }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ undoSet }}">Undo</button></sc-if><sc-if value="{{ empty.opens }}" hint-placeholder-val="{{ false }}"><select class="sel" id="openset" aria-label="Open a setlist" value="" onChange="{{ openSet }}"><option value="">Open a setlist…</option><sc-for list="{{ savedSets }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.v }}</option></sc-for></select></sc-if><sc-if value="{{ empty.named }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ newSet }}">New setlist</button></sc-if></div></div><p style="margin: 6px 0">Nothing in here yet. Add your first song, and the rest of the setlist opens up around it.</p><div class="line"><select class="sel way" id="addsong" aria-label="Add a song" value="" onChange="{{ addSong }}"><option value="">Add a song…</option><sc-for list="{{ addable }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select><span>One from your song folders.</span></div><div class="line"><button class="btn way" onClick="{{ empty.blank }}">New song</button><span>Type in its BPM, key and sections, then add your own tracks, loops and cues to it right here.</span></div><div class="line"><button class="btn way" id="fromplan" onClick="{{ plan.open }}">Planning Center…</button><span>Import a whole service plan at once.</span></div></section></main></sc-if>
 <sc-if value="{{ isSet }}" hint-placeholder-val="{{ false }}"><div class="body"><sc-if value="{{ lp.on }}" hint-placeholder-val="{{ false }}"><aside class="side lpside" aria-label="Where your sounds come from"><div><h3>Library</h3><sc-for list="{{ lp.sources }}" as="k" hint-placeholder-count="5"><button class="pick" onClick="{{ k.go }}" aria-pressed="{{ k.on }}" title="{{ k.tip }}"><b>{{ k.name }}</b><span class="num">{{ k.n }}</span></button></sc-for></div><div><h3>Goes in</h3><sc-for list="{{ lp.kinds }}" as="k" hint-placeholder-count="5"><button class="pick" onClick="{{ k.go }}" aria-pressed="{{ k.on }}" style="--c: {{ k.color }}"><i></i><b>{{ k.label }}</b><span class="num">{{ k.n }}</span></button></sc-for></div><div class="watch"><b style="font-weight: 650">Splice</b><span class="soft" role="status">{{ lp.spliceSays }}</span><a class="btn wide alink" href="https://splice.com/sounds" target="_blank" rel="noopener noreferrer">Find more on Splice</a></div><div class="stack"><button class="btn wide" onClick="{{ lp.addFolder }}">Add a sample folder…</button><sc-if value="{{ lp.dropsFolder }}" hint-placeholder-val="{{ false }}"><button class="btn wide" onClick="{{ lp.dropFolder }}">Stop using this folder</button></sc-if></div></aside></sc-if><main class="main"><sc-if value="{{ link.on }}" hint-placeholder-val="{{ true }}"><section class="note row {{ link.tone }}" aria-label="Ableton set"><div class="any" role="status" style="flex: 1 1 300px; min-width: 0"><strong style="font-weight: 600">{{ link.title }}</strong> {{ link.note }}<sc-for list="{{ link.losses }}" as="x" hint-placeholder-count="0"><span style="display: block; padding-top: 2px">{{ x.text }}</span></sc-for>
 </div><div class="row tight"><sc-for list="{{ link.buttons }}" as="b" hint-placeholder-count="2"><button class="btn" onClick="{{ b.go }}" disabled="{{ b.off }}">{{ b.label }}</button></sc-for>
 </div></section>
 </sc-if><div class="sheet set"><div class="band"><input class="disp big" id="setname" type="text" aria-label="Setlist name" placeholder="Setlist name" value="{{ setTitle }}" onChange="{{ setSetTitle }}" spellcheck="false"><span class="soft num">{{ setCount }}</span><sc-if value="{{ lp.on }}" hint-placeholder-val="{{ false }}"><span class="soft num">{{ lp.about }}</span><div class="row tight end lp"><button class="btn" onClick="{{ lp.undo }}" disabled="{{ lp.noUndo }}">Undo</button><sc-if value="{{ lp.toSes.show }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ lp.toSes.go }}" title="{{ lp.toSes.tip }}">{{ lp.toSes.label }}</button></sc-if><sc-if value="{{ lp.toArr.show }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ lp.toArr.go }}" title="{{ lp.toArr.tip }}">{{ lp.toArr.label }}</button></sc-if></div></sc-if><div class="row tight end"><sc-if value="{{ app }}" hint-placeholder-val="{{ false }}"><select class="sel" id="openset" aria-label="Open a setlist" value="" onChange="{{ openSet }}"><option value="">Open a setlist…</option><sc-for list="{{ savedSets }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.v }}</option></sc-for>
 </select><button class="btn" onClick="{{ newSet }}">New setlist</button></sc-if><button class="btn" id="fromplan" onClick="{{ plan.open }}">Import from Planning Center…</button><select class="sel" id="allkeys" aria-label="Key of the whole setlist" value="" onChange="{{ allKeys }}"><option value="">Whole set in…</option><sc-for list="{{ keyMoves }}" as="k" hint-placeholder-count="4"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
-</select><select class="sel" style="max-width: 190px" id="addsong" aria-label="Add a song" value="" onChange="{{ addSong }}"><option value="">Add a song…</option><sc-for list="{{ addable }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
+</select><select class="sel" style="max-width: 190px" id="addsong" aria-label="Add a song" value="" onChange="{{ addSong }}"><option value="">Add a song…</option><option value="new">New song…</option><sc-for list="{{ addable }}" as="k" hint-placeholder-count="1"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
 </select></div></div><div class="opts"><b>In Ableton</b><div class="seg" role="group" aria-label="How your songs sit in Ableton" style="--n: {{ 2 }}; --i: {{ way.at }}"><sc-for list="{{ way.kinds }}" as="k" hint-placeholder-count="2"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" title="{{ k.tip }}">{{ k.label }}</button></sc-for></div><label class="fld">Busses<select class="sel" id="setbusses" value="{{ way.bus }}" onChange="{{ way.setBus }}" title="{{ way.busTip }}"><sc-for list="{{ way.busses }}" as="k" hint-placeholder-count="4"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></select></label><span class="soft grow" role="status">{{ way.says }}</span><sc-if value="{{ way.differs }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ way.build }}" disabled="{{ way.off }}">Build a new set</button></sc-if></div><sc-if value="{{ plan.said }}" hint-placeholder-val="{{ false }}"><div class="note news row" role="status" style="flex-wrap: nowrap"><span class="grow any">{{ plan.said }}</span><button class="btn" onClick="{{ plan.hush }}">OK</button></div></sc-if><sc-if value="{{ showArr }}" hint-placeholder-val="{{ true }}"><section class="view" id="arrview" aria-label="Whole setlist"><div class="lanes {{ lanesCls }}" style="min-width: {{ setW }}; width: {{ laneW }}; border-right: {{ laneGap }} solid transparent"><div class="behind" aria-hidden="true"><sc-for list="{{ setGrid }}" as="g" hint-placeholder-count="10"><i class="gridline" style="left: {{ g.left }}"></i></sc-for>
 </div><div class="lane"><div class="lab"></div><div class="time rule" onClick="{{ setSeek }}"><sc-for list="{{ setGrid }}" as="g" hint-placeholder-count="10"><span style="left: {{ g.left }}">{{ g.time }}</span></sc-for>
 </div></div><div class="stairs" id="setstrip" onPointerDown="{{ grabSet }}"><sc-for list="{{ steps }}" as="g" hint-placeholder-count="3"><div class="step {{ g.cls }}" data-step data-a="{{ g.a }}" data-b="{{ g.b }}" style="--from: {{ g.left }}; --long: {{ g.wide }}"><div class="tell" style="{{ g.room }}"><div class="name"><button class="disp" onClick="{{ g.pick }}" aria-pressed="{{ g.on }}" title="{{ g.title }}">{{ g.title }}</button><span class="row tight" style="flex: none; gap: 0"><button class="mini" onClick="{{ g.up }}" disabled="{{ g.first }}" aria-label="{{ g.upAria }}" title="Move up"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M1 8h8L5 1z" fill="currentColor"></path></svg></button><button class="mini" onClick="{{ g.down }}" disabled="{{ g.last }}" aria-label="{{ g.downAria }}" title="Move down"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M1 2h8L5 9z" fill="currentColor"></path></svg></button><button class="mini" onClick="{{ g.remove }}" disabled="{{ g.alone }}" aria-label="{{ g.removeAria }}" title="Remove from this setlist"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></button></span></div><span class="soft num">{{ g.about }}</span><div class="seg" role="group" aria-label="{{ g.asks }}" style="--n: {{ 3 }}; --i: {{ g.choiceAt }}"><sc-for list="{{ g.choices }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ k.off }}">{{ k.label }}</button></sc-for>
@@ -409,11 +410,14 @@ b.next{margin-left:16px}
 </select><span class="soft" style="flex: 1 1 240px">{{ ltc.outSays }}</span></div><div class="line"><span class="k">MIDI timecode</span><span class="soft" style="flex: 1 1 240px">Ableton Live can’t send MTC by itself. If your gear needs it, put an LTC to MTC converter on the TIMECODE track in Ableton.</span></div></sc-if></section>
 <section class="card"><h2 class="disp">Where a section is cut</h2><p>When you move or cut a section, what was playing can ring on over the next one, like in a room. A fade you set yourself always comes first.</p><div class="line"><span class="k" id="ringlabel">The band</span><div class="seg" role="group" aria-labelledby="ringlabel" style="--n: {{ 2 }}; --i: {{ rung.at }}"><sc-for list="{{ rung.list }}" as="k" hint-placeholder-count="2"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ rung.busy }}">{{ k.label }}</button></sc-for>
 </div><span class="soft" style="flex: 1 1 240px" role="status">{{ rung.says }}</span></div></section>
-<sc-if value="{{ snd.on }}" hint-placeholder-val="{{ false }}"><section class="card"><h2 class="disp">Click and cues</h2><p>These go into everything you build from now on. Sync a setlist you already built to put them in there too.</p><div class="line"><label class="k" for="clicksound">Click sound</label><select class="sel" id="clicksound" value="{{ snd.click }}" onChange="{{ snd.setClick }}" disabled="{{ snd.busy }}"><sc-for list="{{ snd.clicks }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
+<sc-if value="{{ snd.on }}" hint-placeholder-val="{{ false }}"><section class="card" id="soundfolder"><h2 class="disp">Clicks and cues folder</h2><p>One folder for your MultiTracks clicks and guides, your own recordings and the cues you cut. Everything you build uses it, whichever folder you work in.</p><div class="line"><span class="k">Folder</span><span class="any grow">{{ shelf.path }}</span><div class="row tight"><button class="btn" onClick="{{ shelf.choose }}" disabled="{{ snd.busy }}">{{ shelf.chooseLabel }}</button><sc-if value="{{ shelf.on }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ shelf.show }}" disabled="{{ shelf.lost }}">Show in Finder</button><button class="btn" onClick="{{ shelf.scan }}" disabled="{{ snd.busy }}">Scan again</button><button class="btn" onClick="{{ shelf.stop }}" disabled="{{ snd.busy }}">Stop using it</button></sc-if></div></div><div class="line"><span class="k">What’s in it</span><span class="any soft" style="flex: 1 1 260px" role="status">{{ shelf.says }}</span></div><sc-if value="{{ shelf.news }}" hint-placeholder-val="{{ false }}"><div class="line" role="status">{{ shelf.news }}</div></sc-if><sc-if value="{{ shelf.some }}" hint-placeholder-val="{{ false }}"><section class="cuts" aria-label="Other files in this folder"><p class="soft" style="margin: 0 0 4px">{{ shelf.looseSays }}</p><sc-for list="{{ shelf.files }}" as="f" hint-placeholder-count="3"><div class="line" style="padding: 5px 0"><strong class="any" style="flex: 1 1 190px; font-weight: 600">{{ f.name }}</strong><span class="soft num">{{ f.long }}</span><div class="row tight"><button class="btn" onClick="{{ f.hear }}" aria-label="{{ f.hearAria }}">Listen</button><button class="btn" onClick="{{ f.cut }}" disabled="{{ cut.busy }}" aria-label="{{ f.cutAria }}">Find its cues</button></div></div></sc-for>
+<sc-if value="{{ shelf.more }}" hint-placeholder-val="{{ false }}"><div class="line"><button class="btn" onClick="{{ shelf.showAll }}">{{ shelf.allLabel }}</button></div></sc-if></section></sc-if><div class="line"><label class="k" for="cutsong">Cut cues from</label><select class="sel" id="cutsong" value="{{ cut.song }}" onChange="{{ cut.setSong }}" disabled="{{ cut.busy }}"><option value="">Choose a song</option><sc-for list="{{ cut.songs }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
+</select><button class="btn" onClick="{{ cut.find }}" disabled="{{ cut.cannot }}">{{ cut.findLabel }}</button><button class="btn" onClick="{{ cut.pick }}" disabled="{{ cut.busy }}">Or pick a recording…</button><span class="soft" style="flex: 1 1 240px" role="status">{{ cut.says }}</span></div><sc-if value="{{ cut.on }}" hint-placeholder-val="{{ false }}"><section class="cuts" aria-label="{{ cut.head }}"><sc-for list="{{ cut.takes }}" as="t" hint-placeholder-count="4"><div class="line" style="padding: 5px 0"><input type="checkbox" checked="{{ t.on }}" onChange="{{ t.flip }}" aria-label="{{ t.flipAria }}"><input class="inp" value="{{ t.name }}" onChange="{{ t.rename }}" placeholder="What does it say?" aria-label="{{ t.nameAria }}" style="flex: 0 1 190px"><span class="soft any" style="flex: 1 1 180px">{{ t.about }}</span><button class="btn" onClick="{{ t.hear }}" aria-label="{{ t.hearAria }}">Listen</button></div></sc-for>
+<div class="line"><button class="btn" onClick="{{ cut.save }}" disabled="{{ cut.none }}">{{ cut.saveLabel }}</button><sc-if value="{{ cut.more }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ cut.showAll }}">{{ cut.allLabel }}</button></sc-if><button class="btn" onClick="{{ cut.close }}">Close</button></div></section></sc-if><div class="line"><label class="k" for="countsig">Count-ins</label><select class="sel" id="countsig" value="{{ tally.sig }}" onChange="{{ tally.setSig }}"><sc-for list="{{ tally.sigs }}" as="k" hint-placeholder-count="10"><option value="{{ k.v }}">{{ k.v }}</option></sc-for>
+</select><div class="row tight"><sc-for list="{{ tally.runs }}" as="k" hint-placeholder-count="3"><button class="btn" onClick="{{ k.hear }}" aria-label="{{ k.aria }}">{{ k.label }}</button></sc-for></div><span class="soft" style="flex: 1 1 240px">{{ tally.says }}</span></div></section>
+<section class="card"><h2 class="disp">Click and cues</h2><p>These go into everything you build from now on. Sync a setlist you already built to put them in there too.</p><div class="line"><label class="k" for="clicksound">Click sound</label><select class="sel" id="clicksound" value="{{ snd.click }}" onChange="{{ snd.setClick }}" disabled="{{ snd.busy }}"><sc-for list="{{ snd.clicks }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
 </select><button class="btn" onClick="{{ snd.hearClick }}">Listen</button><button class="btn" onClick="{{ snd.first }}" disabled="{{ snd.busy }}">{{ snd.firstLabel }}</button><button class="btn" onClick="{{ snd.other }}" disabled="{{ snd.busy }}">{{ snd.otherLabel }}</button></div><div class="line"><label class="k" for="voice">Cue voice</label><select class="sel" id="voice" value="{{ snd.voice }}" onChange="{{ snd.setVoice }}" disabled="{{ snd.busy }}"><sc-for list="{{ snd.voices }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
-</select><button class="btn" onClick="{{ snd.hearVoice }}">Listen</button><button class="btn" onClick="{{ snd.add }}" disabled="{{ snd.busy }}">Add your recordings…</button><span class="soft" style="flex: 1 1 260px">Name each file after its cue, like Verse 1 or Selah. Files called 1, 2, 3 and 4 are used for the counts.</span></div><sc-if value="{{ snd.tip }}" hint-placeholder-val="{{ false }}"><div class="line soft" role="status">{{ snd.tip }}</div></sc-if><div class="line"><label class="k" for="cutsong">From a song</label><select class="sel" id="cutsong" value="{{ cut.song }}" onChange="{{ cut.setSong }}" disabled="{{ cut.busy }}"><option value="">Choose a song</option><sc-for list="{{ cut.songs }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
-</select><button class="btn" onClick="{{ cut.find }}" disabled="{{ cut.cannot }}">{{ cut.findLabel }}</button><span class="soft" style="flex: 1 1 260px" role="status">{{ cut.says }}</span></div><sc-if value="{{ cut.on }}" hint-placeholder-val="{{ false }}"><section class="cuts" aria-label="Cues in this guide"><sc-for list="{{ cut.takes }}" as="t" hint-placeholder-count="4"><div class="line" style="padding: 5px 0"><input type="checkbox" checked="{{ t.on }}" onChange="{{ t.flip }}" aria-label="{{ t.flipAria }}"><input class="inp" value="{{ t.name }}" onChange="{{ t.rename }}" placeholder="What does it say?" aria-label="{{ t.nameAria }}" style="flex: 0 1 190px"><span class="soft any" style="flex: 1 1 180px">{{ t.about }}</span><button class="btn" onClick="{{ t.hear }}" aria-label="{{ t.hearAria }}">Listen</button></div></sc-for>
-<div class="line"><button class="btn" onClick="{{ cut.save }}" disabled="{{ cut.none }}">{{ cut.saveLabel }}</button><sc-if value="{{ cut.more }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ cut.showAll }}">{{ cut.allLabel }}</button></sc-if><button class="btn" onClick="{{ cut.close }}">Close</button></div></section></sc-if><sc-if value="{{ snd.stale }}" hint-placeholder-val="{{ false }}"><div class="note warn row" role="status"><span style="flex: 1 1 260px">LIVE CUES in your template still has the cues from before.</span><button class="btn" onClick="{{ prepare }}" disabled="{{ preparing }}">Update the template</button></div></sc-if><sc-if value="{{ snd.says }}" hint-placeholder-val="{{ false }}"><div class="line" role="status">{{ snd.says }}</div></sc-if><sc-for list="{{ snd.cues }}" as="c" hint-placeholder-count="8"><div class="line" style="padding: 5px 0"><strong class="any" style="flex: 0 0 130px; font-weight: 600">{{ c.name }}</strong><span class="any soft" style="flex: 1 1 130px">{{ c.from }}</span><div class="row tight"><button class="btn" onClick="{{ c.hear }}" aria-label="{{ c.hearAria }}">Listen</button><button class="btn" onClick="{{ c.choose }}" disabled="{{ snd.busy }}" aria-label="{{ c.chooseAria }}">{{ c.chooseLabel }}</button><button class="btn" onClick="{{ c.drop }}" disabled="{{ c.plain }}" aria-label="{{ c.dropAria }}">Use the voice</button></div></div></sc-for>
+</select><button class="btn" onClick="{{ snd.hearVoice }}">Listen</button><button class="btn" onClick="{{ snd.add }}" disabled="{{ snd.busy }}">Add your recordings…</button><span class="soft" style="flex: 1 1 260px">Name each file after its cue, like Verse 1 or Selah. Files called 1, 2, 3 and 4 are used for the counts.</span></div><sc-if value="{{ snd.tip }}" hint-placeholder-val="{{ false }}"><div class="line soft" role="status">{{ snd.tip }}</div></sc-if><sc-if value="{{ snd.stale }}" hint-placeholder-val="{{ false }}"><div class="note warn row" role="status"><span style="flex: 1 1 260px">LIVE CUES in your template still has the cues from before.</span><button class="btn" onClick="{{ prepare }}" disabled="{{ preparing }}">Update the template</button></div></sc-if><sc-if value="{{ snd.says }}" hint-placeholder-val="{{ false }}"><div class="line" role="status">{{ snd.says }}</div></sc-if><sc-for list="{{ snd.cues }}" as="c" hint-placeholder-count="8"><div class="line" style="padding: 5px 0"><strong class="any" style="flex: 0 0 130px; font-weight: 600">{{ c.name }}</strong><span class="any soft" style="flex: 1 1 130px">{{ c.from }}</span><div class="row tight"><button class="btn" onClick="{{ c.hear }}" aria-label="{{ c.hearAria }}">Listen</button><button class="btn" onClick="{{ c.choose }}" disabled="{{ snd.busy }}" aria-label="{{ c.chooseAria }}">{{ c.chooseLabel }}</button><button class="btn" onClick="{{ c.drop }}" disabled="{{ c.plain }}" aria-label="{{ c.dropAria }}">Use the voice</button></div></div></sc-for>
 </section>
 </sc-if></main>
 </sc-if>
@@ -508,7 +512,7 @@ class DiskFile {
 }
 const snap = (x) => JSON.stringify([x.arr, x.key, x.click, x.after, x.out, x.loop, x.routes, x.code || '', x.cues || [], x.more || [], x.guide, x.loops || []]);
 // The song without the tracks that were removed from it.
-const NOT_HERE = (list) => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+const listed = (list) => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
 const without = (song, out) => !out.length ? song : { ...song, sound: song.sound && song.sound.filter((x) => x.role !== 'stem' || !out.includes(x.id)), tracks: song.tracks.map((t) => t[2] ? [t[0], t[1], t[2].filter((k) => !out.includes(k[2] || k[0]))] : t).filter((t) => !t[2] || t[2].length) };
 // A real waveform: `beat` turns a place in the drawing into a beat of the recording. `more` has other songs that play in it: [{ song, list, beat }].
 const peakPath = (from, width, song, list, beat, more = []) => {
@@ -1306,7 +1310,7 @@ const silenced = (song, arr, ids, spread, a, b, off) => arr.map((x, k) => {
 });
 // Where at least one of these stems plays, going by the sections.
 const leftOf = (o, from, to) => { const list = []; if (o === true) return []; let at = from; for (const [a, b] of o || []) { list.push([at, from + a]); at = from + b; } return [...list, [at, to]].filter(([a, b]) => b > a + 0.001); };
-const runsLeft = (song, x, id) => NOT_HERE(leftOf((x.out || {})[id], 0, barsIn(song, x) * barOf(song, x.s)).map((z) => spanText(song, x.s, z).trim()));
+const runsLeft = (song, x, id) => listed(leftOf((x.out || {})[id], 0, barsIn(song, x) * barOf(song, x.s)).map((z) => spanText(song, x.s, z).trim()));
 const runsOf = (song, arr, ids, spread) => merged(spread.flatMap((z) => ids.flatMap((id) => idsFor(song, z[0], id)).flatMap((id) => leftOf((arr[z[5]].out || {})[id], z[1], z[2]))));
 // With `past`, a place can go on after the section's end.
 const placeIn = (song, text, past) => {
@@ -2055,7 +2059,7 @@ class Component extends DCLogic {
     return false;
   }
   // Whether there's something for it to do here. A key that does nothing is left to the page.
-  can(name) { return name === 'help' || name === 'plan' || name === 'mixes' || (name === 'save' && !!this.state.map) || (name === 'find' ? !!(document.getElementById('loopfind') || document.getElementById('find')) : this.viewing() && !this.state.loading && !!this.nav); }
+  can(name) { return this.hollow() && /^(undo|redo)$/.test(name) ? !this.state.blank : name === 'help' || name === 'plan' || name === 'mixes' || (name === 'save' && !!this.state.map) || (name === 'find' ? !!(document.getElementById('loopfind') || document.getElementById('find')) : this.viewing() && !this.state.loading && !!this.nav); }
   act(name) {
     const st = this.state, { nav, loopNav } = this, inSet = st.view === 'set', tab = { songs: 'song', setlist: 'set', template: 'template' }[name];
     if (st.plan || st.mix) return;
@@ -2118,7 +2122,9 @@ class Component extends DCLogic {
   }
   asNow(inSet) { const { list, now, setPick, arr, pick, out, routes, cues, more, loops } = this.state; return inSet ? { list, now, setPick } : { arr, pick, out, routes, cues, more, loops }; }
   // Whether the window shows a song or a setlist, so there is something to see in either view.
-  viewing() { const st = this.state; return !st.blank && (st.view === 'set' || (st.view === 'song' && !st.map)); }
+  // A setlist with nothing in it yet. It has a page of its own, so there's nothing to play, move or build.
+  hollow() { return this.state.view === 'set' && !this.state.list.length; }
+  viewing() { const st = this.state; return !st.blank && !this.hollow() && (st.view === 'set' || (st.view === 'song' && !st.map)); }
   spot(id) { const st = this.state; return id + st.view + (st.view === 'song' ? st.song.id : ''); }
   // Back and forth between the views. Nothing you selected, changed or are playing is touched.
   lookAt(look) { if (look !== this.state.look) { this.setState({ look }); this.remember({ views: look }); } }
@@ -2135,10 +2141,11 @@ class Component extends DCLogic {
   now(id) { const st = this.state; return id === st.song.id && !st.loading ? st : this.kept.get(id); }
   dirty(id) { const x = this.now(id); return !!x && this.base.has(id) && snap(x) !== this.base.get(id); }
   setText() {
-    const list = this.state.list, set = layOut(this.setList(), (x) => this.arrOf(x));
+    const list = this.state.list; if (!list.length) return this.saved.head || '';
+    const set = layOut(this.setList(), (x) => this.arrOf(x));
     return (this.saved.head || '') + set.songs.map((g, i) => [g.song.setName || g.song.folder || g.song.title, g.secs.length < g.all.length && 'start at: ' + g.secs[0][2], g.joined && 'count-in: ' + g.x.count, ...(g.x.extra || []).filter((q) => !g.joined || !/^count-in/i.test(q)).map((q) => q.startsWith('my cues: ') && list[i].song.ownCues ? 'my cues: ' + cueText(list[i].song, list[i].song.ownCues) : q.startsWith('loops: ') && list[i].song.ownLoops ? 'loops: ' + loopText(list[i].song, list[i].song.ownLoops) : q), g.x.loop !== undefined && 'loop: ' + g.x.loop, 'after: ' + (g.x.after === 'crossover' && i === list.length - 1 ? 'stop' : g.x.after)].filter(Boolean).join(' | ')).join('\n') + '\n';
   }
-  setDirty() { return !this.state.list.some((x) => x.song.sample) && (this.saved.name ? this.setText() !== this.saved.text || this.state.setTitle.trim() !== this.saved.name : this.state.list.length > 1); }
+  setDirty() { return !this.state.list.some((x) => x.song.sample) && (this.saved.name ? this.setText() !== this.saved.text || this.state.setTitle.trim() !== this.saved.name : this.state.list.length > 0); }
   unsaved() { return this.mapDirty() || !!this.state.preparing || [...this.base.keys()].some((id) => this.dirty(id)) || this.setDirty(); }
   // Lists every song folder again. Reads song.txt afresh, so changes made by hand show up.
   async load(pick) {
@@ -2166,8 +2173,7 @@ class Component extends DCLogic {
       await this.show(first);
       const list = [];
       for (const x of was) { const song = songs.find((q) => q.id === x.song.id); if (song) { try { list.push(await dressed(x, await loadSong(song))); } catch (e) { this.setState({ failed: song.title + ': ' + e.message }); } } }
-      if (!list.length) list.push(item(this.state.song, this.state.song.after === 'continue' ? 'continue' : 'stop'));
-      this.setState({ list, now: Math.min(this.state.now, list.length - 1), setPick: null, setPast: [] }); list.forEach((x) => this.draw(x.song));
+      this.setState({ list, now: Math.max(0, Math.min(this.state.now, list.length - 1)), setPick: null, setPast: [] }); list.forEach((x) => this.draw(x.song));
     } catch (e) { this.setState({ failed: e.message, folder: 'Couldn’t read your songs', ...(this.state.blank ? { blank: 'lost' } : {}) }); }
   }
   // A song to try things with.
@@ -2266,10 +2272,11 @@ class Component extends DCLogic {
   openMap(map) { this.halt(0); this.rowId = 0; const rows = map.rows.map((r) => ({ ...r, id: ++this.rowId })); const full = { paste: '', failed: '', wait: false, ...map, rows }; full.was = this.mapText(full); this.setState({ map: full, view: 'song', step: -1, sent: false, failed: '' }); }
   mapText(m) { return JSON.stringify([m.title, m.bpm, m.key, m.time, m.count, m.rows.map((r) => [r.name, r.bars, r.rest]), m.paste]); }
   mapDirty() { const m = this.state.map; return !!m && this.mapText(m) !== m.was; }
-  closeMap() { if (this.mapDirty() && !window.confirm('Close this map without saving it?')) return false; this.setState({ map: null }); return true; }
+  closeMap() { if (this.mapDirty() && !window.confirm('Close this map without saving it?')) return false; const { inSet } = this.state.map; this.setState({ map: null }); if (inSet) this.goTab('set'); return true; }
   setMap(change) { this.setState((st) => st.map ? { map: { ...st.map, failed: '', ...change } } : null); }
   setRows(change) { this.setState((st) => st.map ? { map: { ...st.map, failed: '', rows: change(st.map.rows) } } : null); }
-  newMap() { if (!this.state.map || this.closeMap()) this.openMap({ folder: '', title: '', bpm: '', key: '', time: '4/4', count: '1', rows: [] }); }
+  // `inSet`: it goes in your setlist when you save it.
+  newMap(inSet = false) { if (!this.state.map || this.closeMap()) this.openMap({ inSet, folder: '', title: '', bpm: '', key: '', time: '4/4', count: '1', rows: [] }); }
   async editMap() {
     const { song } = this.state;
     if (!APP) { const [, ...rest] = song.sections; this.openMap({ folder: song.id, title: song.title, bpm: String(song.bpm || ''), key: song.key || '', time: song.sig.join('/'), count: String(song.sections[0][1]), rows: rest.map(([name, bars]) => ({ name, bars: String(bars), rest: '' })) }); return; }
@@ -2283,13 +2290,13 @@ class Component extends DCLogic {
     if (fail) { this.setMap({ failed: fail }); return; }
     if (!APP) {
       const sig = m.time.split('/').map(Number), song = { ...item(example(m.title.trim(), +m.bpm, m.key, []), 'stop').song, id: 'map ' + m.title, info: [m.key, tidy(+m.bpm) + ' BPM', 'no stems'].filter(Boolean).join(', '), sig, sections: [['Count-off', +m.count || 0], ...m.rows.map((r) => [r.name.trim(), +r.bars])], tempo: [[0, +m.bpm]] };
-      this.setState((st) => ({ map: null, songs: [...st.songs.filter((x) => x.id !== song.id), song] }), () => this.show(song)); return;
+      this.setState((st) => ({ map: null, songs: [...st.songs.filter((x) => x.id !== song.id), song] }), () => m.inSet ? this.putInSet(song.id) : this.show(song)); return;
     }
     if (!await this.settle()) return;
     this.setMap({ wait: true });
     try {
       const got = await api('save_map', { folder: m.folder || undefined, title: m.title.trim(), bpm: String(+m.bpm), key: m.key, time: m.time, count: String(+m.count || 0), rows: m.rows.map((r) => [r.name.trim(), +r.bars, r.rest || '', ...(m.folder ? [r.was === undefined ? null : r.was] : [])]) });
-      this.setState({ map: null }); await this.load(got.folder);
+      this.setState({ map: null }); await this.load(got.folder); if (m.inSet) await this.putInSet(got.folder);
       const went = [got.gone.length && 'The new sections don’t fit the old ' + got.gone.join(' and ') + ', so I took that out.', got.cues.length && 'These cues had no place any more, so I took them out: ' + got.cues.join(', ') + '.', got.loops && got.loops.length && 'These loops had no place any more, so I took them out: ' + got.loops.join(', ') + '.'].filter(Boolean); if (went.length) this.setState({ folder: went.join(' ') });
     } catch (e) { this.setMap({ wait: false, failed: e.message }); }
   }
@@ -2434,44 +2441,48 @@ class Component extends DCLogic {
     } catch (e) { say(e.message); }
   }
   // ---- the click and the cues, in Settings
-  async tune(change = {}) {
-    if (this.tuning) return; this.tuning = true; this.setState({ sounding: true });
+  async tune(change = {}, saysIn = '') {
+    if (this.tuning) return; this.tuning = true; this.setState({ sounding: true, saysIn });
     try {
       const got = await api('sounds', change); KEPT.rings = got.rings !== false; this.player.tones = new Map([['', got.tones]]); this.player.ticks = null; this.player.said = new Map(); this.learn((this.state.cues || []).filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(this.state.song, c.s)).map((q) => q[1])));
       this.setState((st) => ({ sounds: got, staleCues: st.staleCues || (got.changed && !!this.lib.template.cues), soundSays: '' })); if (this.state.view === 'set') this.check();
     } catch (e) { this.setState({ soundSays: e.message }); }
     this.tuning = false; this.setState({ sounding: false });
   }
-  async hear(what) {
+  // The folder for clicks and cues, in Settings. What went wrong or right shows in its own card.
+  async shelfDo(change, done = '') { await this.tune(change, 'shelf'); if (done && !this.state.soundSays) this.setState({ soundSays: done }); }
+  async hear(what, saysIn = '') {
     const turn = this.hearing = (this.hearing || 0) + 1; this.halt(); if (this.listen) this.listen.pause();
     try {
       const r = await fetch('/api/hear?' + new URLSearchParams(what), { headers: { 'X-App': APP } }); if (!r.ok) throw Error((await r.json()).error);
       const url = URL.createObjectURL(await r.blob()); if (turn !== this.hearing) return;
       this.listen = new Audio(url); this.listen.volume = this.state.volume; this.listen.onended = () => URL.revokeObjectURL(url); await this.listen.play(); this.setState({ soundSays: '' });
-    } catch (e) { if (turn === this.hearing && e.name !== 'AbortError') this.setState({ soundSays: 'I couldn’t play that. ' + e.message }); }
+    } catch (e) { if (turn === this.hearing && e.name !== 'AbortError') this.setState({ saysIn, soundSays: 'I couldn’t play that. ' + e.message }); }
   }
   // ---- cutting cues out of a song's guide track
-  async findCues() {
-    const folder = this.state.cutSong, had = this.state.cut; if (!folder || (had && had.busy)) return;
-    this.setState({ cut: { folder, busy: true } });
+  // `other` is { pick } for a recording you choose, or { file } for one in your folder.
+  async findCues(other) {
+    const folder = this.state.cutSong, had = this.state.cut; if (!(folder || other) || (had && had.busy)) return;
+    this.setState({ cut: { folder, busy: true, other } });
     try {
-      const got = await api('find_cues', { folder }), takes = got.takes.map((t, id) => ({ ...t, id, on: !!t.name && !t.have }));
-      this.setState({ cut: { folder: got.folder, takes, all: takes.every((t) => t.have) } });
+      const got = await api('find_cues', other || { folder }); if (!got.folder) { this.setState({ cut: null }); return; }
+      const takes = got.takes.map((t, id) => ({ ...t, id, on: !!t.name && !t.have }));
+      this.setState({ cut: { folder: got.folder, file: got.file, takes, all: takes.every((t) => t.have) } });
     } catch (e) { this.setState({ cut: { folder, says: e.message } }); }
   }
   async keepCues() {
     const { cut } = this.state, takes = cut.takes.filter((t) => t.on); if (this.tuning) return;
     if (takes.some((t) => !t.name.trim())) { this.setState({ cut: { ...cut, says: 'Give every cue you ticked a name.' } }); return; }
-    await this.tune({ cut: { folder: cut.folder, takes: takes.map((t) => [t.id, t.name.trim()]) } });
-    const wrong = this.state.soundSays; this.setState(wrong ? { cut: { ...cut, says: wrong }, soundSays: '' } : { cut: { says: 'Added ' + takes.map((t) => t.name.trim()).join(', ') + '.' } });
+    await this.tune({ cut: { folder: cut.folder, takes: takes.map((t) => [t.id, t.name.trim()]) } }, 'shelf');
+    const wrong = this.state.soundSays; this.setState(wrong ? { cut: { ...cut, says: wrong }, soundSays: '' } : { cut: { says: 'Added ' + takes.map((t) => t.name.trim()).join(', ') + (this.state.sounds.library.there ? ' to My Cues in your folder.' : '.') } });
   }
   cutVals(st) {
     const x = st.cut || {}, takes = x.takes || [], change = (id, more) => this.setState((s) => ({ cut: { ...s.cut, says: '', takes: s.cut.takes.map((t) => (t.id === id ? { ...t, ...more } : t)) } }));
     const fresh = takes.filter((t) => !t.have), old = takes.length - fresh.length, n = takes.filter((t) => t.on).length, count = (k) => k + (k === 1 ? ' cue' : ' cues');
-    return { song: st.cutSong || '', setSong: (e) => this.setState({ cutSong: e.target.value, cut: null }), songs: st.songs.filter((s) => s.dir).map((s) => ({ v: s.dir, label: s.title })), busy: !!x.busy, cannot: !st.cutSong || !!x.busy, find: () => this.findCues(), findLabel: x.busy ? 'Listening…' : 'Find its cues',
-      says: x.says || (x.busy ? 'Listening to the whole guide track. This can take a few seconds.' : !x.takes ? 'Cuts the spoken cues out of a song’s guide track.' : !takes.length ? 'I couldn’t find any cues in this guide.' : !fresh.length ? 'You already have every cue in this guide.' : 'Found ' + count(fresh.length) + ' you don’t have. Listen before you add them, because names are a best guess.'),
+    return { song: st.cutSong || '', setSong: (e) => this.setState({ cutSong: e.target.value, cut: null }), songs: st.songs.filter((s) => s.dir).map((s) => ({ v: s.dir, label: s.title })), busy: !!x.busy, cannot: !st.cutSong || !!x.busy, find: () => this.findCues(), findLabel: x.busy && !x.other ? 'Listening…' : 'Find its cues', pick: () => this.findCues({ pick: true }), head: x.file ? 'Cues in ' + x.file : 'Cues in this guide',
+      says: x.says || (x.busy ? x.other && x.other.pick ? 'Pick a recording, and I’ll listen for the cues in it.' : 'Listening to the whole ' + (x.other ? 'recording' : 'guide track') + '. This can take a few seconds.' : !x.takes ? 'Cuts every spoken cue and count into a file of its own.' : !takes.length ? 'I couldn’t find any cues in ' + (x.file || 'this guide') + '.' : !fresh.length ? 'You already have every cue in ' + (x.file || 'this guide') + '.' : 'Found ' + count(fresh.length) + ' you don’t have. Listen before you add them, because names are a best guess.'),
       on: takes.length > 0, none: !n || st.sounding, save: () => this.keepCues(), saveLabel: n ? 'Add ' + count(n) : 'Add cues', close: () => this.setState({ cut: null }), more: old > 0 && fresh.length > 0, showAll: () => this.setState({ cut: { ...x, all: !x.all } }), allLabel: x.all ? 'Hide the ones you have' : 'Show the ' + old + ' you already have',
-      takes: (x.all ? takes : fresh).map((t) => { const at = clockText(t.at), who = t.name || 'the cue at ' + at; return { name: t.name, on: t.on, about: at + ', ' + t.place + (t.have ? '. You have this one: ' + t.have : ''), flip: () => change(t.id, { on: !t.on }), rename: (e) => change(t.id, { name: e.target.value, on: !!e.target.value.trim() }), hear: () => this.hear({ take: t.id, folder: x.folder }), flipAria: 'Add ' + who, nameAria: 'Name of the cue at ' + at, hearAria: 'Listen to ' + who }; }) };
+      takes: (x.all ? takes : fresh).map((t) => { const at = clockText(t.at), who = t.name || 'the cue at ' + at; return { name: t.name, on: t.on, about: [at, t.place].filter(Boolean).join(', ') + (t.have ? '. You have this one: ' + t.have : ''), flip: () => change(t.id, { on: !t.on }), rename: (e) => change(t.id, { name: e.target.value, on: !!e.target.value.trim() }), hear: () => this.hear({ take: t.id, folder: x.folder }, 'shelf'), flipAria: 'Add ' + who, nameAria: 'Name of the cue at ' + at, hearAria: 'Listen to ' + who }; }) };
   }
   // The click sounds there are: [what a song asks for it by, its id, its pack, its name there].
   clickSounds() { const x = this.state.sounds; return [...CLICKS.filter(([v]) => v !== 'own' || (x && x.own[0])).map(([v, name]) => [name, v, '', name]), ...(x ? x.packs.clicks : []).map(([v, name, pack, called]) => [called, v, pack, name])]; }
@@ -2486,11 +2497,29 @@ class Component extends DCLogic {
   }
   // And who calls its sections.
   guideVals(guide, song) { const x = this.state.sounds, who = x && (x.pack ? (x.packs.voices.find((k) => k[0] === x.pack) || [])[1] : x.voice); return { v: guide, usual: 'Settings voice' + (who ? ' (' + who + ')' : ''), noPack: !song.tracks.some((t) => t[0] === 'Guide') }; }
+  // The folder's card: where it is, what's in it, and the files that aren't a pack or a cue yet.
+  shelfVals(st) {
+    const x = st.sounds; if (!APP || !x) return { on: false, files: [] };
+    const q = x.library, on = !!q.path, some = (n, one) => n + ' ' + one + (n === 1 ? '' : 's'), files = st.shelfAll ? q.loose : q.loose.slice(0, 5), names = (list) => list.length > 4 ? list.slice(0, 3).join(', ') + ' and ' + (list.length - 3) + ' more' : listed(list);
+    const has = [q.voices.length && some(q.voices.length, 'guide voice') + ' (' + names(q.voices) + ')', q.clicks.length && some(q.clicks.length, 'click sound') + ' (' + names(q.clicks) + ')', q.mine && some(q.mine, 'recording') + ' of your own'].filter(Boolean);
+    return { on, lost: !q.there, path: on ? q.path : 'Not chosen yet', choose: () => this.shelfDo({ library: 'choose' }), chooseLabel: on ? 'Change folder…' : 'Choose folder…', show: () => api('open', { library: true }).catch((e) => this.setState({ saysIn: 'shelf', soundSays: e.message })), scan: () => this.shelfDo({}, 'Scanned just now.'), stop: () => this.shelfDo({ library: 'none' }, 'Your folder and everything in it is still there. I just don’t look in it any more.'),
+      says: !on ? 'Pick the folder your MultiTracks clicks and guides are in, or make a new one. I add two folders inside it, My Cues and My Clicks, for what’s yours.' : !q.there ? 'I can’t find this folder. Connect its drive, or choose it again.' : has.length ? listed(has) + '.' : 'Nothing I can use yet. Put your MultiTracks clicks and guides in it, then press Scan again.', news: st.saysIn === 'shelf' ? st.soundSays : '',
+      some: q.loose.length > 0, looseSays: some(q.loose.length, 'other file') + (q.loose.length > 99 ? ' or more' : '') + ' in there. If one has cues or counts in it, I can cut them out.', more: q.loose.length > 5, showAll: () => this.setState({ shelfAll: !st.shelfAll }), allLabel: st.shelfAll ? 'Show fewer' : 'Show all ' + q.loose.length,
+      files: files.map((f) => ({ name: f.name, long: f.seconds ? clockText(f.seconds) : '', hear: () => this.hear({ file: f.path }, 'shelf'), cut: () => this.findCues({ file: f.path }), hearAria: 'Listen to ' + f.name, cutAria: 'Find the cues in ' + f.name })) };
+  }
+  // The count-ins of a time signature, to listen to, and who says the numbers.
+  tallyVals(st) {
+    const x = st.sounds; if (!APP || !x) return { sigs: [], runs: [] };
+    const sig = st.tally || '4/4', runs = (x.counts.find((q) => q[0] === sig) || x.counts[0])[1], used = [...new Set(runs.flatMap((r) => r[1].map((q) => q[1])))], who = new Map();
+    for (const n of used) { const [, file, , pack] = x.cues.find((c) => c[0] === n) || [], from = file ? 'your recordings' : pack ? pack : 'the computer’s voice'; who.set(from, [...(who.get(from) || []), n]); }
+    return { sig, setSig: (e) => this.setState({ tally: e.target.value }), sigs: x.counts.map(([v]) => ({ v })), says: who.size === 1 ? 'Counted by ' + [...who.keys()][0] + '.' : listed([...who].map(([from, list]) => listed(list) + (list.length === 1 ? ' is' : ' are') + ' from ' + from)) + '.',
+      runs: runs.map(([label, run]) => ({ label, aria: 'Listen to ' + label + ' in ' + sig, hear: () => this.hear({ run: JSON.stringify(run), bpm: sig.endsWith('/8') ? 72 : 84 }, 'shelf') })) };
+  }
   soundVals(st) {
     const x = st.sounds; if (!APP || !x) return { on: false };
     const packs = [...new Set([...x.packs.voices, ...x.packs.clicks].map((k) => k[2]))], inPacks = (list, head = '') => packs.map((p) => ({ label: p, items: list.filter((k) => k[2] === p).map(([v, l]) => ({ v: head + v, label: l })) })).filter((g) => g.items.length);
     const label = (v, lang) => { try { return v + ', ' + new Intl.DisplayNames(['en'], { type: 'language' }).of(lang.replace('_', '-')); } catch (e) { return v; } };
-    return { on: true, busy: st.sounding, says: st.preparing ? 'Speaking the cues. This can take a minute.' : st.soundSays, stale: st.staleCues && !st.preparing, click: x.click, setClick: (e) => this.tune({ click: e.target.value }), hearClick: () => this.hear({ click: x.click }),
+    return { on: true, busy: st.sounding, says: st.preparing ? 'Speaking the cues. This can take a minute.' : st.saysIn === 'shelf' ? '' : st.soundSays, stale: st.staleCues && !st.preparing, click: x.click, setClick: (e) => this.tune({ click: e.target.value }), hearClick: () => this.hear({ click: x.click }),
       clicks: [{ label: 'Built in', items: CLICKS.filter(([v]) => v !== 'own' || x.own[0]).map(([v, label]) => ({ v, label })) }, ...inPacks(x.packs.clicks)],
       first: () => this.tune({ own: 1 }), other: () => this.tune({ own: 2 }), firstLabel: x.own[0] ? 'Change your first beat…' : 'Use your own sound…', otherLabel: x.own[1] ? 'Change your other beats…' : 'Your other beats…',
       voice: x.pack ? 'pack:' + x.pack : x.voice, setVoice: (e) => this.tune(e.target.value.startsWith('pack:') ? { pack: e.target.value.slice(5) } : { voice: e.target.value }), hearVoice: () => this.hear({ cue: (x.cues.find((c) => !c[1] && (c[3] || !x.pack)) || x.cues[0])[0] }),
@@ -2524,20 +2553,21 @@ class Component extends DCLogic {
     return { list, head: notes.length ? notes.join('\n') + '\n' : '' };
   }
   async openSet(name) {
-    const file = this.lib.setlists.find((x) => x.name === name); if (!file || (this.setDirty() && !window.confirm('Close this setlist without saving it?'))) return;
-    this.halt();
+    const file = this.lib.setlists.find((x) => x.name === name); if (!file || this.state.opening || (this.setDirty() && !window.confirm('Close this setlist without saving it?'))) return;
+    this.halt(); this.setState({ opening: name });
     try {
       const { list, head } = await this.listFrom(file.text); this.shown = '';
       this.saved = { name, text: '', head }; this.setAt = 0;
       this.setState({ list, now: 0, setTitle: name, step: -1, sent: false, failed: '', link: null, losses: null, news: '', setPick: null, setPast: [], ...this.ways }, () => { this.saved.text = this.setText(); this.setState({}); this.check(); });
       list.forEach((x) => this.draw(x.song));
     } catch (e) { this.setState({ failed: e.message }); }
+    this.setState({ opening: '' });
   }
   // ---- the Ableton set this setlist was built into
   // Looks at the set as Live last saved it. Changes made there show up here by themselves, unless there are changes here too.
   async check() {
     const st = this.state, name = this.saved.name;
-    if (!APP || st.view !== 'set' || !name || this.making || this.checking || st.list.some((x) => x.song.sample)) return;
+    if (!APP || st.view !== 'set' || !name || !st.list.length || this.making || this.checking || st.list.some((x) => x.song.sample)) return;
     this.checking = true;
     try {
       const text = this.setText(), link = await api('state', { name, text });
@@ -2612,7 +2642,7 @@ class Component extends DCLogic {
   newSet() {
     if (this.setDirty() && !window.confirm('Close this setlist without saving it?')) return;
     this.halt(); this.saved = { name: '', text: '' }; this.setAt = 0; this.shown = '';
-    this.setState({ list: [item(this.state.song, 'stop')], now: 0, setTitle: 'New setlist', step: -1, sent: false, failed: '', link: null, losses: null, news: '', setPick: null, setPast: [], ...this.ways });
+    this.setState({ list: [], now: 0, setTitle: 'New setlist', step: -1, sent: false, failed: '', link: null, losses: null, news: '', setPick: null, setPast: [], ...this.ways });
   }
   // ---- Planning Center: a setlist from a service plan. `plan` in the state is its window: step 'join' for the key, 'pick' for the plans, 'match' for the songs.
   openPlan() {
@@ -2675,8 +2705,8 @@ class Component extends DCLogic {
     return { on: true, open, close: () => this.closeMixes(), keys: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.closeMixes(); } }, says: 'One audio file for every player, ' + (m.inSet ? 'for each song in this setlist' : 'of this song') + ', in the keys and tempos you picked. Send it to them to practice with.',
       hows: [['louder', 'Their part louder'], ['out', 'Their part taken out'], ['both', 'Both']].map(([v, label]) => ({ label, on: m.how === v, go: () => this.setMix({ how: v, done: null }) })), howAt: ['louder', 'out', 'both'].indexOf(m.how), click: m.click, setClick: (e) => this.setMix({ click: e.target.checked, done: null }),
       parts: m.parts.map((q, i) => ({ name: q.name, on: q.on, set: () => this.setMix({ done: null, parts: m.parts.map((x, k) => k === i ? { ...x, on: !x.on } : x) }) })), all: { label: all ? 'None' : 'All', go: () => this.setMix({ done: null, parts: m.parts.map((x) => ({ ...x, on: !all })) }) },
-      empty: !m.parts.length, some: m.parts.length > 0, none: m.parts.length && m.none.length ? NOT_HERE(m.none) + (m.none.length === 1 ? ' has' : ' have') + ' no stems, so there’s nothing to mix.' : '', idle: !m.busy, busy: !!m.busy, what: m.busy ? m.busy.what : '', width: m.busy ? Math.round(m.busy.at * 100) + '%' : '0%', stop: () => { this.mixTurn = null; this.setMix({ busy: null }); }, wrong: m.wrong,
-      go: () => this.makeMixes(), not: !files || !!m.busy, label: 'Make ' + files + (files === 1 ? ' file' : ' files'), done: !!m.done, said: m.done ? (m.done.files === 1 ? 'Your file is ready.' : 'Your ' + m.done.files + ' files are ready' + (m.inSet ? ', in a folder for each player.' : '.')) + (m.done.lost.length ? ' I had to leave out ' + NOT_HERE(m.done.lost) + '.' : '') + (APP ? '' : ' In the app you’d find them in your song’s folder.') : '', show: !!(m.done && m.done.path), find: () => api('open', { path: m.done.path, how: 'finder' }).catch((e) => this.setMix({ wrong: e.message })) };
+      empty: !m.parts.length, some: m.parts.length > 0, none: m.parts.length && m.none.length ? listed(m.none) + (m.none.length === 1 ? ' has' : ' have') + ' no stems, so there’s nothing to mix.' : '', idle: !m.busy, busy: !!m.busy, what: m.busy ? m.busy.what : '', width: m.busy ? Math.round(m.busy.at * 100) + '%' : '0%', stop: () => { this.mixTurn = null; this.setMix({ busy: null }); }, wrong: m.wrong,
+      go: () => this.makeMixes(), not: !files || !!m.busy, label: 'Make ' + files + (files === 1 ? ' file' : ' files'), done: !!m.done, said: m.done ? (m.done.files === 1 ? 'Your file is ready.' : 'Your ' + m.done.files + ' files are ready' + (m.inSet ? ', in a folder for each player.' : '.')) + (m.done.lost.length ? ' I had to leave out ' + listed(m.done.lost) + '.' : '') + (APP ? '' : ' In the app you’d find them in your song’s folder.') : '', show: !!(m.done && m.done.path), find: () => api('open', { path: m.done.path, how: 'finder' }).catch((e) => this.setMix({ wrong: e.message })) };
   }
   setPlan(change) { this.setState((st) => st.plan ? { plan: { ...st.plan, ...change } } : null); }
   // Asks one thing, and drops the answer when you went on to something else.
@@ -2848,7 +2878,7 @@ class Component extends DCLogic {
     const d = 'M0 8' + hs.map((v, x) => 'L' + x / 2 + ' ' + (7.8 - 7.2 * v / top).toFixed(1)).join('') + 'L120 8' + hs.map((v, x) => 'L' + x / 2 + ' ' + (8.2 + 7.2 * v / top).toFixed(1)).reverse().join('') + 'Z'; if (this.loopWaves.size > 900) this.loopWaves.clear(); this.loopWaves.set(key, d); return d;
   }
   // The loops of the song on screen (`i` is null) or of a line of the setlist, the way they are now or would be if you let go.
-  loopsAt(i) { return i === null ? this.state.loops : this.loopsOf(this.state.list[i].song); }
+  loopsAt(i) { return i === null ? this.state.loops : this.loopsOf(this.seen().list[i].song); }
   ownsAt(i) { const { ownDrag } = this.state; return ((ownDrag && ownDrag.lines[i === null ? 'song' : i]) || this.loopsAt(i)).filter(isOwn); }
   // A place on the timeline: the section there, and how far into it. On the closest bar, or on the bar it's in when not `near`.
   spotAt(beat, fine, near) {
@@ -2983,17 +3013,17 @@ class Component extends DCLogic {
   }
   // Your audio in the section you picked, and what had no place any more.
   ownHere(i, k) {
-    const { song, arr } = this.orderFor(i), loops = this.loopsAt(i), turn = typeof k === 'number' && k > 0 ? arr[k] : null, lost = loops.filter(lostOwn), s = turn ? turn.s : 0, more = i === null ? this.state.more : this.moreOf(this.state.list[i].song);
+    const { song, arr } = this.orderFor(i), loops = this.loopsAt(i), turn = typeof k === 'number' && k > 0 ? arr[k] : null, lost = loops.filter(lostOwn), s = turn ? turn.s : 0, more = i === null ? this.state.more : this.moreOf(this.seen().list[i].song);
     return { on: !!turn, lost: lost.length > 0, lostSays: 'No place in this song any more for ' + lost.map((x) => plainName(x.raw).split(' @ ')[0].split(' > ')[0]).map(stemName).join(', ') + '.', forget: () => this.putLoops(loops.filter((x) => !lostOwn(x)), i),
       rows: !turn ? [] : loops.filter((x) => isOwn(x) && s in x.at).map((x) => ({ name: stemName(x.what), at: x.cut[s] ? x.cut[s].map((z) => spanText(song, s, z).trim()).join(', ') : '', go: () => this.setState(i === null ? { track: 'audio ' + x.id } : { now: i, setTrack: 'audio ' + x.id, tracks: true }) })).concat(more.filter((q) => s && q[3] === s).map((q) => ({ name: q[0], at: 'empty track', go: () => this.setState(i === null ? { track: NEW + q[0], shut: { ...this.state.shut, [groupFor(q[0], q[1])]: false } } : { now: i, setTrack: q[0], setTrackIn: groupFor(q[0], q[1]), tracks: true, setOpen: { ...this.state.setOpen, [groupFor(q[0], q[1])]: true } }) }))),
       add: () => this.chooseFiles(this.spotOf(i, k)), addTrack: () => this.startAdding(s) };
   }
   flipLoops() { this.player.hush(); this.setState({ loopsOn: !this.state.loopsOn, loopHears: '', loopPick: '', track: null }, () => { if (this.state.loopsOn) { this.shelve(); this.seeSection(); } }); }
   // The setlist line on screen, or the song on the Songs tab: { song, i, loops, bpm, key }.
-  loopSong() { const st = this.state, i = st.view === 'set' ? Math.min(st.now, st.list.length - 1) : null, song = i === null ? st.song : st.list[i].song; return { i, song, loops: this.loopsOf(song), bpm: song.bpm || 120, key: i === null ? st.key : this.keyOf(song) }; }
+  loopSong() { const st = this.seen(), i = st.view === 'set' ? Math.min(st.now, st.list.length - 1) : null, song = i === null ? st.song : st.list[i].song; return { i, song, loops: this.loopsOf(song), bpm: song.bpm || 120, key: i === null ? st.key : this.keyOf(song) }; }
   // Changes the loops and carries on playing where it was.
   putLoops(loops, i = this.loopSong().i) {
-    const on = this.state.playing === 'on', text = loopText(i === null ? this.state.song : this.state.list[i].song, loops), then = () => { if (on) this.play(this.head); };
+    const on = this.state.playing === 'on', text = loopText(i === null ? this.state.song : this.seen().list[i].song, loops), then = () => { if (on) this.play(this.head); };
     if (i !== null && text.includes('|')) { this.setState({ failed: 'A section name with | in it can’t go in a setlist. Rename it with Edit map first.' }); return; }
     if (i === null) this.mine({ loops }, then); else { this.setLines([this.loopLine(i, loops)]); this.setState({}, then); }
   }
@@ -3092,8 +3122,10 @@ class Component extends DCLogic {
     const now = this.now(x.song.id); return (now ? now.loop : x.song.loop !== 0) ? x.song.loop || 4 : 0;
   }
   // The state as you see it: a section you're pulling is as long as it is right now.
-  seen() { const st = this.state, { edge } = st; return edge && edge.i === null ? { ...st, arr: edge.arr } : st; }
-  setList() { const { edge } = this.state; return this.state.list.map((x, i) => edge && edge.i === i ? { ...x, song: { ...x.song, own: edge.arr } } : x).map((x, i, all) => ({ ...x, flow: this.loopOf(x, i === all.length - 1), song: { ...visited(without(routed(grown(x.song, this.moreOf(x.song)), this.routesOf(x.song)), this.outOf(x.song)), this.arrOf(x.song)), cues: this.cuesOf(x.song), guide: this.guideOf(x.song), under: this.under(this.loopsOf(x.song)) } })); }
+  behind() { const { song } = this.state; if (!this.stand || this.stand.song !== song) this.stand = item(song, 'stop'); return this.stand; }
+  // An empty setlist has the open song behind its page, so the parts that aren't shown have something to work with.
+  seen() { const { edge } = this.state, st = this.state.list.length ? this.state : { ...this.state, list: [this.behind()], view: this.hollow() ? 'empty' : this.state.view }; return edge && edge.i === null ? { ...st, arr: edge.arr } : st; }
+  setList() { const { edge } = this.state; return this.seen().list.map((x, i) => edge && edge.i === i ? { ...x, song: { ...x.song, own: edge.arr } } : x).map((x, i, all) => ({ ...x, flow: this.loopOf(x, i === all.length - 1), song: { ...visited(without(routed(grown(x.song, this.moreOf(x.song)), this.routesOf(x.song)), this.outOf(x.song)), this.arrOf(x.song)), cues: this.cuesOf(x.song), guide: this.guideOf(x.song), under: this.under(this.loopsOf(x.song)) } })); }
   cuesOf(x) { return x.ownCues || (this.now(x.id) || start(x)).cues || []; }
   loopsOf(x) { return x.ownLoops || (this.now(x.id) || start(x)).loops || []; }
   moreOf(x) { return x.ownMore || (this.now(x.id) || start(x)).more || []; }
@@ -3131,7 +3163,7 @@ class Component extends DCLogic {
   }
   // One cue, wherever it's shown.
   flag(i, c) {
-    const song = i === null ? this.state.song : this.state.list[i].song, own = c.auto ? '' : 'bar ' + c.bar + (c.beat > 1 ? ', beat ' + tidy(c.beat) : '') + ' of ' + secOf(song, c.s)[0];
+    const song = i === null ? this.state.song : this.seen().list[i].song, own = c.auto ? '' : 'bar ' + c.bar + (c.beat > 1 ? ', beat ' + tidy(c.beat) : '') + ' of ' + secOf(song, c.s)[0];
     if (c.count) { const whole = c.say.split(' ').join(', '), what = c.auto === 'pack' ? 'The song’s guide track usually counts ' + whole + ' here' : 'Counts ' + whole + ' into ' + (c.into ? 'the song' : secOf(song, c.s)[0]); return { into: c.into, say: c.say, short: c.say, cls: 'mine num', tip: what, aria: what, go: (e) => this.openCue(e, i, { auto: c.auto, count: true, into: c.into, s: c.s, say: c.say }) }; }
     return { say: c.say, short: shortOf(c.say), cls: (c.auto ? 'auto ' + fitOf(c.say) + ' ' + kindOf(c.say) : 'mine'), tip: c.auto === 'pack' ? c.say + ', from the song’s guide track' : c.auto ? c.say + ', said a bar before it starts' : c.say + ', ' + own + '. Click to change it', aria: c.auto ? 'Section cue ' + c.say : 'Your cue ' + c.say + ', ' + own, go: (e) => this.openCue(e, i, c.auto ? { auto: c.auto, s: c.s, say: c.say } : { s: c.s, bar: c.bar, beat: c.beat, say: c.say, was: c }) };
   }
@@ -3209,7 +3241,7 @@ class Component extends DCLogic {
   }
   // The form for a new empty track. `song` has the names you gave its tracks, and `save` gets [name, group, whether it's MIDI].
   // Where one of your own tracks can go: the whole song, or a section.
-  spotsFor(song, now) { const { i } = this.orderFor(this.state.view === 'set' ? this.state.now : null), arr = i === null ? this.state.arr : this.arrOf(this.state.list[i].song), known = knownOf(song); return [{ v: '0', label: 'The whole song' }, ...[...new Set([...arr.slice(1).map((x) => x.s), now])].filter((s) => s && known.includes(s)).sort((a, b) => a - b).map((s) => ({ v: String(s), label: labelOf(song, s) }))]; }
+  spotsFor(song, now) { const { i } = this.orderFor(this.state.view === 'set' ? this.state.now : null), arr = i === null ? this.state.arr : this.arrOf(this.seen().list[i].song), known = knownOf(song); return [{ v: '0', label: 'The whole song' }, ...[...new Set([...arr.slice(1).map((x) => x.s), now])].filter((s) => s && known.includes(s)).sort((a, b) => a - b).map((s) => ({ v: String(s), label: labelOf(song, s) }))]; }
   addVals(song, save) {
     const f = this.state.adding; if (!f) return { on: false, groups: [], spots: [] };
     const set = (k) => (e) => { const v = e.target.value; this.setState((st) => ({ adding: { ...st.adding, [k]: v } })); }, auto = groupOf(f.name);
@@ -3449,7 +3481,7 @@ class Component extends DCLogic {
   }
   // Another order for one song, in this setlist only. `arr` is the whole order and `pick` the section to select.
   reorder(i, arr, pick, also) {
-    const x = this.state.list[i], was = this.arrOf(x.song), names = setSections(x.song, was), skip = Math.max(0, names.findIndex((q) => q[2] === x.start));
+    const x = this.seen().list[i], was = this.arrOf(x.song), names = setSections(x.song, was), skip = Math.max(0, names.findIndex((q) => q[2] === x.start));
     const text = orderLines(x.song, arr).join('');
     if (/[|;]/.test(text)) { this.setState({ failed: 'A section name with | or ; in it can’t go in a setlist. Rename it in song.txt first.' }); return; }
     let from = x.start;
@@ -3468,7 +3500,7 @@ class Component extends DCLogic {
   }
   shiftSection(i, from, to) {
     if (to === from || to === from + 1) return;
-    const arr = this.arrOf(this.state.list[i].song).slice(), [x] = arr.splice(from, 1), at = to > from ? to - 1 : to;
+    const arr = this.arrOf(this.seen().list[i].song).slice(), [x] = arr.splice(from, 1), at = to > from ? to - 1 : to;
     arr.splice(at, 0, x); this.reorder(i, arr, at);
   }
   // Changes these settings on setlist lines, in this setlist only: [[line, { name: value }]]. undefined goes back to the song's own.
@@ -3482,16 +3514,16 @@ class Component extends DCLogic {
     this.relist(list, this.state.setPick);
   }
   leaveOut(i, out) {
-    const { song } = this.state.list[i], own = (this.now(song.id) || start(song)).out;
+    const { song } = this.seen().list[i], own = (this.now(song.id) || start(song)).out;
     return [i, { 'leave out': out.length === own.length && out.every((q) => own.includes(q)) ? undefined : out.join('; ') }];
   }
-  cueLine(i, cues) { const { song } = this.state.list[i], own = (this.now(song.id) || start(song)).cues, text = cueText(song, cues); return [i, { 'my cues': text === cueText(song, own) ? undefined : text }]; }
-  loopLine(i, loops) { const { song } = this.state.list[i], own = (this.now(song.id) || start(song)).loops, text = loopText(song, loops); return [i, { loops: text === loopText(song, own) ? undefined : text }]; }
-  moreLine(i, more) { const { song } = this.state.list[i], own = (this.now(song.id) || start(song)).more, text = moreText(song, more); return [i, { 'new tracks': text === moreText(song, own) ? undefined : text }]; }
+  cueLine(i, cues) { const { song } = this.seen().list[i], own = (this.now(song.id) || start(song)).cues, text = cueText(song, cues); return [i, { 'my cues': text === cueText(song, own) ? undefined : text }]; }
+  loopLine(i, loops) { const { song } = this.seen().list[i], own = (this.now(song.id) || start(song)).loops, text = loopText(song, loops); return [i, { loops: text === loopText(song, own) ? undefined : text }]; }
+  moreLine(i, more) { const { song } = this.seen().list[i], own = (this.now(song.id) || start(song)).more, text = moreText(song, more); return [i, { 'new tracks': text === moreText(song, own) ? undefined : text }]; }
   // Takes a track out of these setlist lines, as long as another one is left.
   dropFrom(name, lines, group) {
     const changes = lines.map((i) => {
-      const x = this.state.list[i].song, more = this.moreOf(x), song = grown(x, more), out = this.outOf(x), left = kidsOf(routed(song, this.routesOf(x))).filter((q) => !out.includes(q.id)), gone = left.filter((q) => q.name === name && q.group === group), fresh = gone.filter((q) => isNew(q.id)), real = left.filter((q) => !isNew(q.id)), off = gone.filter((q) => !isNew(q.id));
+      const x = this.seen().list[i].song, more = this.moreOf(x), song = grown(x, more), out = this.outOf(x), left = kidsOf(routed(song, this.routesOf(x))).filter((q) => !out.includes(q.id)), gone = left.filter((q) => q.name === name && q.group === group), fresh = gone.filter((q) => isNew(q.id)), real = left.filter((q) => !isNew(q.id)), off = gone.filter((q) => !isNew(q.id));
       if (fresh.length) return this.moreLine(i, more.filter((q) => !fresh.some((z) => z.id === NEW + q[0])));
       return off.length && off.length < real.length && this.leaveOut(i, [...out, ...off.map((q) => q.id)]);
     }).filter(Boolean);
@@ -3569,7 +3601,7 @@ class Component extends DCLogic {
   routeSet(track, from, lines, name, group) {
     const changes = []; let now = null;
     for (const i of lines) {
-      const more = this.moreOf(this.state.list[i].song), song = grown(this.state.list[i].song, more), map = this.routesOf(song), kid = kidsOf(routed(song, map)).find((q) => q.name === track && q.group === from); if (!kid) continue;
+      const more = this.moreOf(this.seen().list[i].song), song = grown(this.seen().list[i].song, more), map = this.routesOf(song), kid = kidsOf(routed(song, map)).find((q) => q.name === track && q.group === from); if (!kid) continue;
       if (isNew(kid.id)) { const next = this.newMore(routed(song, map), more, kid.id, name, group); if (!next) return; const me = next[more.findIndex((q) => NEW + q[0] === kid.id)]; changes.push(this.moreLine(i, next)); now = { name: me[0], group: groupFor(me[0], me[1]) }; continue; }
       const next = this.newRoutes(song, map, kid.id, name, group); if (!next) return;
       const own = (this.now(song.id) || start(song)).routes, text = routeText(next);
@@ -3584,7 +3616,7 @@ class Component extends DCLogic {
     return { 'play in': key !== own && named ? key : undefined, transpose: key !== own && !named ? String(shift) : undefined };
   }
   setKeyOf(i, key) { this.setLines([this.keyLine(i, key)]); }
-  keyLine(i, key) { return [i, this.keySet(this.state.list[i].song, key)]; }
+  keyLine(i, key) { return [i, this.keySet(this.seen().list[i].song, key)]; }
   // Every song at once: 'own' is the key each was recorded in, 'up' and 'down' a half step from where it is, or a key like 'G'.
   // A minor song goes to the relative minor, which has the same notes: Em in a set in G.
   allKeys(to) {
@@ -3603,7 +3635,7 @@ class Component extends DCLogic {
   // Another tempo for one song, in this setlist only. Empty goes back to the song's own.
   setBpmOf(i, text) {
     this.setState({ typedBpm: null });
-    const x = this.state.list[i], own = x.song.songBpm || x.song.bpm, bpm = String(text).trim() ? Math.round(text * 100) / 100 : own;
+    const x = this.seen().list[i], own = x.song.songBpm || x.song.bpm, bpm = String(text).trim() ? Math.round(text * 100) / 100 : own;
     if (!own || bpm === x.song.bpm) return;
     if (!(bpm >= 20 && bpm <= 999)) { this.setState({ failed: 'Give the song a BPM from 20 to 999.' }); return; }
     const extra = (x.extra || []).filter((q) => !/^(original )?bpm\s*:/i.test(q)); if (bpm !== own) extra.push('bpm: ' + bpm);
@@ -3614,6 +3646,8 @@ class Component extends DCLogic {
     [list[i], list[j]] = [list[j], list[i]];
     this.setState({ now: this.state.now === i ? j : this.state.now === j ? i : this.state.now }); this.relist(list);
   }
+  // Puts the song you just made in the setlist you were making it for.
+  async putInSet(id) { this.goTab('set'); await this.addToSet(id); }
   async addToSet(id) {
     const song = this.state.songs.find((x) => x.id === id);
     if (!song) return;
@@ -3754,8 +3788,8 @@ class Component extends DCLogic {
     return { pulls: x.s > 0, pull: (e) => this.grabEdge(e, i, k), rec: have && x.bars > have ? have / x.bars * 100 + '%' : '100%', how: (x.s && isHollow(song, x.s) ? ' bare' : have && x.bars > have ? ' long' : '') + (!lentOf(song, x.s) ? '' : ' lent' + (lentOf(song, x.s).g ? '' : ' gone')) + (held ? ' held' : ''), tipped: held ? inBars(barsIn(song, x)) + (have && x.bars ? ' (' + have + ' recorded)' : '') : '' };
   }
   // The order of the song on screen, or of line `i` of the setlist, with the section you picked and a way to save another order.
-  orderFor(i = this.state.view === 'set' ? Math.min(this.state.now, this.state.list.length - 1) : null) {
-    const st = this.state; if (i === null) return { i, song: st.song, arr: st.arr, k: st.pick, save: (arr, pick) => this.change(arr, pick) };
+  orderFor(i = this.state.view === 'set' && !this.hollow() ? Math.min(this.state.now, this.state.list.length - 1) : null) {
+    const st = this.seen(); if (i === null) return { i, song: st.song, arr: st.arr, k: st.pick, save: (arr, pick) => this.change(arr, pick) };
     const { song } = st.list[i]; return { i, song, arr: this.arrOf(song), k: i === Math.min(st.now, st.list.length - 1) && st.setPick !== 'loop' && st.setPick !== null ? st.setPick : 0, save: (arr, pick) => this.reorder(i, arr, pick) };
   }
   // Pulls the end of a section, a bar at a time, and everything after it moves along. Escape puts it back.
@@ -3821,7 +3855,7 @@ class Component extends DCLogic {
     // How loud it is here: a slider you can drag, that counts once you let go.
     const key = [i, at[5], ...real].join('|'), lvs = real.map((id) => (x.lv || {})[id] || 0), even = lvs.every((v) => v === lvs[0]), t = this.state.typedLv, typed = t && t.key === key ? t.v : null, now = typed !== null ? typed : even ? lvs[0] || 0 : 0;
     const level = { lv: String(Math.max(-24, Math.min(12, now))), lvSays: typed === null && !even ? 'Mixed' : inDb(now), noLv: quiet || bare, setLv: (e) => this.setState({ typedLv: { key, v: +e.target.value } }), saveLv: () => { const z = this.state.typedLv; if (!z || z.key !== key) return; this.setState({ typedLv: null }); if (even && z.v === (lvs[0] || 0)) return; this.putOuts(i, this.sized(song, arr, at[5], { lv: { ...x.lv, ...Object.fromEntries(real.map((id) => [id, z.v])) } }), at[5]); } };
-    return { ...level, on: !bare, off: bare, name: where, says: bare ? (isHollow(song, x.s) ? 'Nothing recorded plays in ' + where + '.' : 'It has nothing to play in ' + where + '.') : quiet ? 'It’s silent here.' : whole ? 'It plays all through this section.' : parts.length ? 'Here it plays ' + NOT_HERE(parts) + '.' : 'Some of it plays here.', out: () => put(true), noOut: quiet || bare, back: () => put(false), noBack: whole || bare, outLabel: 'Take out of ' + where, backLabel: quiet ? 'Put back in ' + where : 'Play all through ' + where };
+    return { ...level, on: !bare, off: bare, name: where, says: bare ? (isHollow(song, x.s) ? 'Nothing recorded plays in ' + where + '.' : 'It has nothing to play in ' + where + '.') : quiet ? 'It’s silent here.' : whole ? 'It plays all through this section.' : parts.length ? 'Here it plays ' + listed(parts) + '.' : 'Some of it plays here.', out: () => put(true), noOut: quiet || bare, back: () => put(false), noBack: whole || bare, outLabel: 'Take out of ' + where, backLabel: quiet ? 'Put back in ' + where : 'Play all through ' + where };
   }
   // The stems that stay out of a section, each with a way to bring it back.
   quietIn({ i, song, arr, k }, kids) {
@@ -3861,7 +3895,7 @@ class Component extends DCLogic {
   }
   // A section of one song in the setlist, in another one too.
   async copyOver({ i, k }, lands) {
-    const { song } = this.state.list[i], entry = this.sources().find((x) => x.id === song.id);
+    const { song } = this.seen().list[i], entry = this.sources().find((x) => x.id === song.id);
     try {
       if (song.from === 'guess') throw Error(song.title + ' needs its sections first. Open it, press Edit song.txt, fill them in, then press Refresh.');
       await guestOf(entry || song); this.putIn({ song, x: this.arrOf(song)[k], cues: this.cuesOf(song), loops: this.loopsOf(song), more: this.moreOf(song) }, lands);
@@ -4014,7 +4048,7 @@ class Component extends DCLogic {
     return g.guests.flatMap((z) => { const on = rowsOf(g.song, z.g).filter((k) => !ids || ids.includes(k.row)); return merged(on.flatMap((k) => z.of(k.id).map((q) => [g.start + q.at, g.start + q.at + q.beats]))).map(([from, to]) => ({ from, to, g: z.g, ids: on.map((k) => k.id), beat: (t) => z.beat(t - g.start), ampOf: (id, at) => { const amp = z.ampOf(id); return amp && ((x) => amp(at + x * 2 - g.start)); } })); });
   }
   setVals(set, now, put, pcs, codes) {
-    const st = this.state, last = set.songs.length - 1, pick = (i, at, k = null) => () => { if (this.dragged) return; this.setState({ now: i, setPick: k, setTrack: null }); this.seek(at === undefined ? set.songs[i].begin : at); };
+    const st = this.seen(), last = set.songs.length - 1, pick = (i, at, k = null) => () => { if (this.dragged) return; this.setState({ now: i, setPick: k, setTrack: null }); this.seek(at === undefined ? set.songs[i].begin : at); };
     const bpms = set.songs.flatMap((g) => g.tempo.map((q) => q[1])), lo = Math.min(...bpms), hi = Math.max(...bpms), y = (v) => (22 - (v - (lo + hi) / 2) * Math.min(1.9, 34 / (hi - lo || 1))).toFixed(1);
     const steps = set.songs.flatMap((g) => g.tempo);
     const heardAt = (g, role) => (beat) => { if (beat >= g.start) { const q = heardIn(g, role).find((z) => beat >= z[0] - 1e-6 && beat < z[1]); return q ? q[2] + beat - q[0] : null; } const b = g.song.sections[0][1] * g.bb - (g.start - beat); return b < 0 ? null : b; };
@@ -4107,7 +4141,7 @@ class Component extends DCLogic {
         crosses: q.overlap > 0, overLeft: pcs(q.hand), overW: pcs(q.end - q.hand), dropping: (!!drag && !lands && spots[drag.from].i === i) || (!!lands && lands.i === i), hasNext: i < last, joinAt: pcs(q.overlap > 0 ? (q.hand + q.end) / 2 : (q.end + q.flow + q.next) / 2), mark: end === 'stop' ? 'M4 4h8v8H4z' : end === 'crossover' ? 'M3.5 3.5l9 9M12.5 3.5l-9 9' : 'M8 2.5v11M3.5 9L8 13.5 12.5 9',
         asks: 'After ' + q.song.title, choiceAt: ['stop', 'continue', 'crossover'].indexOf(end === 'crossover' || end === 'continue' ? end : 'stop'), choices: [['stop', 'Stop'], ['continue', 'Next song'], ['crossover', 'Crossover']].map(([v, label]) => ({ label, on: end === v, off: i === last && v === 'crossover', go: () => { this.setState({ now: i }); put(i, { after: v }); } })),
         cues: cuesAt[i], noCues: this.hintAfter(cuesAt[i]) !== '', hintLeft: this.hintAfter(cuesAt[i], pcs(q.begin)), addHere: addAt(i), songW: pcs(q.end - q.begin),
-        rib: q.parts.map((z) => ({ kind: kindOf(z.name) + (z.bare ? ' bare' : '') + ' tint ' + hueOf(i), w: z.bars })), then: i === last || end === 'stop' ? (q.flow ? 'then click loop' : 'then stop') : end === 'crossover' ? 'then crossover' : 'then next song', first: i === 0, last: i === last, upAria: 'Move ' + q.song.title + ' up', downAria: 'Move ' + q.song.title + ' down', up: () => i && this.swap(i, i - 1), down: () => i < last && this.swap(i, i + 1), alone: !last, removeAria: 'Remove ' + q.song.title, remove: () => { this.setState({ now: Math.max(0, now > i ? now - 1 : Math.min(now, last - 1)) }); this.relist(st.list.filter((_, j) => j !== i)); },
+        rib: q.parts.map((z) => ({ kind: kindOf(z.name) + (z.bare ? ' bare' : '') + ' tint ' + hueOf(i), w: z.bars })), then: i === last || end === 'stop' ? (q.flow ? 'then click loop' : 'then stop') : end === 'crossover' ? 'then crossover' : 'then next song', first: i === 0, last: i === last, upAria: 'Move ' + q.song.title + ' up', downAria: 'Move ' + q.song.title + ' down', up: () => i && this.swap(i, i - 1), down: () => i < last && this.swap(i, i + 1), alone: false, removeAria: 'Remove ' + q.song.title, remove: () => { this.setState({ now: Math.max(0, now > i ? now - 1 : Math.min(now, last - 1)) }); this.relist(st.list.filter((_, j) => j !== i)); },
         here: st.view === 'song' && st.song.id === q.song.id, open: () => this.openFrom(i) };
     });
     if (st.view === 'set') {
@@ -4268,14 +4302,16 @@ class Component extends DCLogic {
       if (running && st.job !== 'build' && !st.failed) Object.assign(build, { title: st.job === 'sync' ? 'Syncing with Ableton' : (st.look === 'both' ? 'Making the set with both views' : 'Making the Session View set'), note: st.job === 'sync' ? 'Only new songs need their audio copied' : 'Turning each section into a scene', label: st.job === 'sync' ? 'Syncing' : 'Building' });
       if (done && result && !st.failed && setView && st.job === 'sync') Object.assign(build, { title: 'Synced', note: 'If Ableton asks to save the set it has open, choose Don’t Save, so it loads this version. ' + build.note.replace(/^Saved in /, 'It’s in ') });
     }
-    const bare = !!st.blank && !st.map && (st.view === 'song' || setView);
+    const hollow = this.hollow(), bare = !!st.blank && !st.map && (st.view === 'song' || setView || hollow);
+    if (hollow) Object.assign(build, { title: st.failed ? 'That didn’t work' : 'Nothing to build yet', note: st.failed || '', dirty: false });
     if (bare) Object.assign(build, { title: st.failed && st.blank !== 'lost' ? 'That didn’t work' : '', note: st.blank === 'lost' ? '' : st.failed });
+    if (st.opening && !st.failed && !running) Object.assign(build, { title: 'Opening ' + st.opening, note: 'Reading each of its songs' });
     build.again = setView ? 'Done' : 'Build again';
     build.bar = running && !APP;
     const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
     const hasSound = (song, arr) => (song.sound || []).length > 0 || arr.some((x) => ((lentOf(song, x.s) || {}).g || {}).sound), mute = set.songs.filter((g) => !hasSound(g.song, g.order)).map((g) => g.song.title);
     const setSays = mute.length ? 'You hear no stems for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it has no stems.' : ', because they have no stems.') : 'Plays in this setlist’s keys and tempos, up to the next Stop.';
-    const undoSong = () => { const was = st.past[st.past.length - 1]; if (was) { const rest = st.past.slice(0, -1); this.undone('past', rest, this.asNow()); this.park(was.arr, was.pick); this.setState({ ...was, past: rest, ...clear }); } }; this.takeBack = setView ? () => this.undoSet() : undoSong;
+    const undoSong = () => { const was = st.past[st.past.length - 1]; if (was) { const rest = st.past.slice(0, -1); this.undone('past', rest, this.asNow()); this.park(was.arr, was.pick); this.setState({ ...was, past: rest, ...clear }); } }; this.takeBack = this.state.view === 'set' ? () => this.undoSet() : undoSong;
     const playNote = st.bringing ? 'Adding your audio.' : st.coming ? 'Getting ' + st.coming + (st.coming === 1 ? ' stem' : ' stems') + ' from Dropbox. It plays as soon as they’re here.' : st.loading && !setView ? 'Opening the song' : st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.' : unread('gone') ? 'I can’t find the audio of ' + unread('gone') + ' on this Mac, so you won’t hear it here.'
       : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click' + (st.loops.some(isLoop) ? ' and its loops' : '') + '. Open a song folder to hear its stems.' : APP && !hasSound(song, arr) ? 'This song has no stems, so you hear the click' + (st.cues.some((c) => c.s) ? ' and your cues' : '') + (st.loops.some(isLoop) ? ' with its loops' : '') + (st.loops.some(isOwn) ? ' with your audio.' : '.') : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : 'Plays your stems' + (shift || (song.scale || 1) !== 1 ? ' in ' + [shift && song.key ? st.key : shift && 'the key you picked', (song.scale || 1) !== 1 && 'at ' + tidy(song.bpm) + ' BPM'].filter(Boolean).join(' ').replace(/^at/, 'at') : '') + ' with these cuts and fades' + (st.loops.some(isLoop) ? ', and your loops' : '') + (st.loops.some(isOwn) ? ', and your audio.' : '.');
     const makes = { save: !build.dirty || running ? null : () => this.save(), build: running || build.running || bare ? null : build.act };
@@ -4289,15 +4325,16 @@ class Component extends DCLogic {
     }
     const n = st.list.length, look = st.find.trim().toLowerCase(), shown = st.songs.filter((x) => x.title.toLowerCase().includes(look));
     return {
-      tabs: [['song', 'Songs'], ['set', 'Setlist'], ['template', 'Template'], ['settings', 'Settings']].map(([id, label]) => ({ label, on: st.view === id, go: () => this.goTab(id) })),
-      tabCount: 4, tabAt: ['song', 'set', 'template', 'settings'].indexOf(st.view), theme: st.theme, themes: LOOKS.map(([id, name, about, ground, ink, bars, a, b]) => ({ name, about, ground, ink, a, b, bars: bars.map((bg, i) => ({ bg, w: [1, 2, 2, 2, 1][i] })), on: st.theme === id, go: () => this.wear(id) })),
+      tabs: [['song', 'Songs'], ['set', 'Setlist'], ['template', 'Template'], ['settings', 'Settings']].map(([id, label]) => ({ label, on: this.state.view === id, go: () => this.goTab(id) })),
+      empty: { on: hollow && !bare, undo: st.setPast.length > 0, opens: !!APP && this.lib.setlists.length > 0, named: !!this.saved.name, blank: () => this.newMap(true) },
+      tabCount: 4, tabAt: ['song', 'set', 'template', 'settings'].indexOf(this.state.view), theme: st.theme, themes: LOOKS.map(([id, name, about, ground, ink, bars, a, b]) => ({ name, about, ground, ink, a, b, bars: bars.map((bg, i) => ({ bg, w: [1, 2, 2, 2, 1][i] })), on: st.theme === id, go: () => this.wear(id) })),
       help: { on: !!st.help, parts: SHORTCUTS, open: () => this.showHelp(true), close: () => this.showHelp(false), focus: st.tabbing === 'focus', setFocus: (e) => { const tab = e.target.checked ? 'focus' : 'views'; this.setState({ tabbing: tab }); this.remember({ tab }); } }, playTip: st.playing ? 'Stop. Press Space' : 'Play. Press Space', deckCls: bare && !build.title ? 'bare' : '',
       hasViews: this.viewing(), songTitle: song.title, songHue: hueOf(st.list.some((x) => x.song.id === song.id) ? st.list.findIndex((x) => x.song.id === song.id) : st.songs.findIndex((x) => x.id === song.id)), previewLength: setView ? clockText(this.line().seconds) : clockText(secondsAt(tempo, all)), setCount: st.list.length + (st.list.length === 1 ? ' song, ' : ' songs, ') + clockText(set.seconds),
       app: !!APP, appName: NAME, inside: INSIDE, homePath: this.lib.settings.home || '', changeHome: () => api('home', {}).then(() => this.setState({ failed: '' })).catch((e) => this.setState({ failed: e.message })), demo: !APP, save: () => this.save(), noSave: !build.dirty || running, refresh: async () => { if (await this.settle()) this.load(); }, extraFolders: !!APP && this.lib.roots.length > 1,
       forget: async () => { if (await this.settle()) { try { await api('forget', {}); await this.load(); } catch (e) { this.setState({ failed: e.message }); } } },
       way: this.wayVals(running), setTitle: st.setTitle, setSetTitle: (e) => this.setState({ setTitle: e.target.value }), savedSets: this.lib.setlists.map((x) => ({ v: x.name })), openSet: (e) => { const v = e.target.value; e.target.value = ''; this.openSet(v); }, newSet: () => this.newSet(),
       mine: st.view === 'set' ? { on: false, groups: [], places: [] } : { ...this.ownVals(null, st.track), ...(st.adding ? { on: false } : {}) }, mineHere: this.ownHere(null, st.pick), landing: st.landing ? { on: true, ...st.landing } : { on: false }, trackOn: !!(picked || gang) && !st.adding && !st.shop, sectionOn: !picked && !gang && !st.adding && !st.shop && !this.ownVals(null, st.track).on, here: hereNow.length ? this.hereOf({ ...here, ids: hereNow }) : { on: false, off: false }, ...((list) => ({ quiet: list, quietSays: quietSays(list), anyQuiet: list.length > 0 }))(this.quietIn({ ...here, k: st.pick }, stay)), shop: this.shopVals(), openShop: () => { if (st.shop) this.closeShop(); else this.openShop(); }, keep: this.keepVals(), meOn: !st.shop, own: this.cueVals(null, song, st.pick ? arr[st.pick].s : 0, st.cues, (cues) => this.mine({ cues })), calls, ownFlags, noFlags: this.hintAfter(ownFlags) !== '', hintLeft: this.hintAfter(ownFlags), addHere, addCue: (e) => this.addCue(e), pop: this.popVals(), cueLane: calls.length ? '' : 'one', cueMix: { ...(setView ? { mute: () => this.mix('setMute', MINE), solo: () => this.mix('setSolo', MINE), muted: !!st.setMute[MINE], soloed: !!st.setSolo[MINE] } : mixer(MINE, 'your cues')) }, fresh: this.addVals(whole, (t) => this.mine({ more: [...st.more, t], track: NEW + t[0] }, () => this.showRow())), addTrack: () => this.startAdding(), anyOut: st.out.length > 0, outs: all_.filter((x) => st.out.includes(x.id)).map((x) => ({ name: x.name, back: () => this.change(arr, st.pick, st.out.filter((q) => q !== x.id)) })),
-      track: gang ? { color: gang[1], name: gang[0], group: gangIds.length + (gangIds.length === 1 ? ' track' : ' tracks'), one: false, only: true, groups: [], spots: [] } : picked && isOther(picked.id) ? { name: picked.name, color: shade(picked.color || '#d4d4d4'), group: (picked.group === LOOSE ? 'No group' : picked.group) + ', from ' + NOT_HERE(guests.filter((z) => z.on.some((k) => k.row === picked.id)).map((z) => z.g.title)), one: false, only: true, groups: [], spots: [] } : picked ? { ...picked, one: true, only: !isNew(picked.id) && stemCount < 2, says: stemCount < 2 ? 'This is the last track, so it has to stay.' : 'Removing it leaves it out of the preview and the set you build. The audio file stays in the song folder.', remove: () => this.drop(picked.id), ...this.fields(picked, (name, group) => this.route(picked.id, name, group), (isNew(picked.id) ? st.more.find((q) => NEW + q[0] === picked.id) : st.routes[picked.id] || [])[1]), ...(isNew(picked.id) ? this.spotVals(song, st.more, picked.id, (more) => this.mine({ more })) : { spots: [] }) } : { color: '#d4d4d4', spots: [] },
+      track: gang ? { color: gang[1], name: gang[0], group: gangIds.length + (gangIds.length === 1 ? ' track' : ' tracks'), one: false, only: true, groups: [], spots: [] } : picked && isOther(picked.id) ? { name: picked.name, color: shade(picked.color || '#d4d4d4'), group: (picked.group === LOOSE ? 'No group' : picked.group) + ', from ' + listed(guests.filter((z) => z.on.some((k) => k.row === picked.id)).map((z) => z.g.title)), one: false, only: true, groups: [], spots: [] } : picked ? { ...picked, one: true, only: !isNew(picked.id) && stemCount < 2, says: stemCount < 2 ? 'This is the last track, so it has to stay.' : 'Removing it leaves it out of the preview and the set you build. The audio file stays in the song folder.', remove: () => this.drop(picked.id), ...this.fields(picked, (name, group) => this.route(picked.id, name, group), (isNew(picked.id) ? st.more.find((q) => NEW + q[0] === picked.id) : st.routes[picked.id] || [])[1]), ...(isNew(picked.id) ? this.spotVals(song, st.more, picked.id, (more) => this.mine({ more })) : { spots: [] }) } : { color: '#d4d4d4', spots: [] },
       textLabel: APP ? 'Edit song.txt' : 'Text for song.txt',
       blank: { on: bare, ready: st.blank !== 'wait', head: { wait: 'Opening your songs', none: 'No songs yet', lost: 'I couldn’t read your songs' }[st.blank] || '', says: st.blank === 'none' ? (setView ? 'Setlists are made of songs, so start with one.' : 'Start with one of these.') : st.blank === 'lost' ? st.failed : '', place: this.lib.songs || 'your Songs folder', practice: () => this.practice(), busy: !!st.making, practiceLabel: st.making ? 'Making it' : 'Make a practice song' },
       isSong: st.view === 'song' && !bare, songOpen: st.view === 'song' && !st.map, newMap: () => this.newMap(), editMap: () => this.editMap(), ...this.mapVals(),
@@ -4328,11 +4365,11 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       noUndo: !st.past.length, undo: undoSong,
       isOriginal, original: () => this.change(inOrder, 1),
       showText: st.text && (!APP || setView), toggleText: () => APP && st.view === 'song' ? this.editText() : this.setState({ text: !st.text }), orderText, selectAll: (e) => e.target.select(),
-      tempoBox: '0 0 ' + all + ' 44', sections, tempoPath, rows, grid, build, canBuild: !bare && (st.view === 'song' && !st.map || setView), isSettings: st.view === 'settings', snd: this.soundVals(st), cut: this.cutVals(st), tpl: this.tplVals(st), songPlace: places.own ? 'own' : 'one', oneFolder: !places.own, songPath: places.songs.path, songsUsual: places.songs.usual, setPath: places.sets.path, setsUsual: places.sets.usual,
+      tempoBox: '0 0 ' + all + ' 44', sections, tempoPath, rows, grid, build, canBuild: !bare && (st.view === 'song' && !st.map || setView), isSettings: st.view === 'settings', snd: this.soundVals(st), cut: this.cutVals(st), shelf: this.shelfVals(st), tally: this.tallyVals(st), tpl: this.tplVals(st), songPlace: places.own ? 'own' : 'one', oneFolder: !places.own, songPath: places.songs.path, songsUsual: places.songs.usual, setPath: places.sets.path, setsUsual: places.sets.usual,
       setSongPlace: (e) => this.rehome({ own: e.target.value === 'own' }), pickSongs: () => this.rehome({ choose: 'songs' }), usualSongs: () => this.rehome({ usual: 'songs' }), pickSets: () => this.rehome({ choose: 'sets' }), usualSets: () => this.rehome({ usual: 'sets' }),
       zoomW: 780 * st.zoom + 'px', zoomIn: () => this.zoomTo(Math.min(8, st.zoom * 2)), zoomOut: () => this.zoomTo(Math.max(1, st.zoom / 2)), reset: () => this.setState(clear),
       sel: { left: pc(p.from - 1), width: pc(p.bars), kind: p.kind, name: p.name, marker: st.pick ? 'Drag it to move it. AbleSet shows it as > ' + p.name : 'The count-off is always first', about: [st.pick ? 'Bar ' + tidy(p.from - COUNT) : 'Before bar 1', this.lengthSays(song, me, st.pick), lentOf(song, me.s) && lentOf(song, me.s).g && 'from ' + this.lender(song, me.s), song.bpm && (lo === hi ? tidy(lo) : tidy(lo) + ' to ' + tidy(hi)) + ' BPM'].filter(Boolean).join(' · ') },
-      addSong: (e) => { this.addToSet(e.target.value); e.target.value = ''; }, addable: st.songs.map((x) => ({ v: x.id, label: x.title })),
+      addSong: (e) => { const id = e.target.value; e.target.value = ''; if (id === 'new') this.newMap(true); else this.addToSet(id); }, addable: st.songs.filter((x) => !APP || !x.sample).map((x) => ({ v: x.id, label: x.title })),
       setNote: APP ? 'This is what Save writes to your Setlists folder.' : 'Save this as a .txt file in the Setlists folder, then build that file. If you changed a song\'s section order, paste its Text for song.txt too.',
       setText, link: this.linkVals(running), ltc: this.codeVals(st), rung: this.ringVals(st), codeMarks, cardsOn: st.list.length > 1 || (!!this.saved.name && !st.list[0].song.sample), songCount: st.songs.length, ...this.setVals(set, now, put, pcs, codes), ...this.songVals(sections),
       checks: (APP ? tpl.error ? [['Fix', tpl.error]] : tpl.checks : [['Ready', 'STEM track with an audio clip, copied for any new stem'], ['Ready', 'SECTIONS track, filled with a clip for each section'], ['Ready', 'TEMPO track, silent, leads the tempo with a copy of the click'], ['Rename', 'Click Track to Click Track +CLICK, so AbleSet knows it is the click'], ['Rename', 'Guide to Guide +GUIDE, so AbleSet mutes it when you jump or loop']]).map(([state, text]) => ({ state, text, ink: state === 'Ready' ? 'var(--good)' : state === 'Optional' ? 'var(--soft)' : 'var(--bad)' }))

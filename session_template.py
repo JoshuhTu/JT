@@ -185,8 +185,7 @@ class Template:
     def add_cues(self, cues_dir, samples, more=(), meters=()):
         """One clip for each cue. Doing it again brings the cues up to date."""
         names = list(SAY)
-        if cues_dir.is_dir():
-            more = [p.stem for p in sorted(cues_dir.iterdir()) if p.suffix.lower() in sb.AUDIO and not p.name.startswith(".")] + list(more)
+        more = [p.stem for files in sb.recordings(cues_dir) for p in files] + list(more)
         more = list(more) + list(sb.packs()["voices"].get(sb.sounds["pack"], ("", {}))[1])
         for name in more:
             if not sb.squash(name).isdigit() and sb.squash(name) not in map(sb.squash, names):
@@ -813,9 +812,10 @@ def set_up(base, voice=""):
         (base / name).mkdir(parents=True, exist_ok=True)
     if (base / "template.als").exists():
         return
-    if voice and not (base / "Sounds" / "sounds.json").exists():
+    sb.use_sounds(base)
+    if voice and not sb.sounds["voice"] and not sb.sounds["pack"]:
         (base / "Sounds").mkdir(exist_ok=True)
-        (base / "Sounds" / "sounds.json").write_text(json.dumps({"voice": voice}), encoding="utf-8")
+        (base / "Sounds" / "sounds.json").write_text(json.dumps({**{k: sb.sounds[k] for k in sb.PLAIN}, "voice": voice}), encoding="utf-8")
     start(base)
 
 
