@@ -270,7 +270,7 @@ class Pack(Case):
         self.assertEqual(len(sb.ticks()), 3)
         folder = self.song("Own", "bpm: 120\nSections:\nVerse 1 4\n")
         self.build(folder, "Own")
-        self.assertIn("isn't in your Session Builder folder any more", self.output)
+        self.assertIn("isn't in your folder any more", self.output)
 
 
 class Cutter(Case):

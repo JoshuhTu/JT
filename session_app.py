@@ -4,6 +4,7 @@
     python3 session_app.py install    make "Session Builder" in Applications (Mac)
     python3 session_app.py            open it without installing
 
+The Mac app in the 'mac' folder runs this file too, with a window of its own.
 It runs on this computer only: a small server that answers nobody else, and a
 window that talks to it. Keep this file and the 'app' folder next to
 session_builder.py. Needs Python 3.8+ and nothing else.
@@ -20,6 +21,7 @@ import json
 import math
 import os
 import platform
+import queue
 import re
 import secrets
 import shlex
@@ -543,7 +545,7 @@ class Desk:
             self.places = places
             HOME.mkdir(parents=True, exist_ok=True)
             write(HOME / "settings.json", json.dumps(places))
-        return {"own": places.get("own", True), **self.looks(),
+        return {"own": places.get("own", True), "home": str(self.base), **self.looks(),
                 **{w: {"path": str(places.get(w) or self.usual(w)), "usual": w not in places}
                    for w in ("songs", "sets")}}
 
@@ -1276,6 +1278,15 @@ class Desk:
             show(self.latest, "live")
         return word != "quit"
 
+    def home(self, _):
+        """You want another Session Builder folder. The Mac app asks which one, and starts again there."""
+        if not FRAME:
+            raise Refused("That only works in the Mac app.")
+        if self.unsaved:
+            raise Refused("Save your changes first.")
+        FRAME.say(home=True)
+        return {}
+
     def window(self, _):
         """The app was opened again."""
         threading.Thread(target=self.heard, args=("open",), daemon=True).start()
@@ -1310,7 +1321,7 @@ class Desk:
             if ask["template"] == "song":            # the one for single songs
                 path = sb.song_template(path)
             if not path.exists():
-                raise Refused("There's no template.als in your Session Builder folder.")
+                raise Refused("There's no template.als in your folder.")
             self.template()                          # so I can tell what you change
             show(path, how)
             return {}
@@ -1327,7 +1338,47 @@ class Desk:
         return {}
 
 
+class Frame:
+    """The Mac app this runs in. It has the window and the menu bar icon, and it asks you for files and folders.
+
+    Both sides send lines of JSON: this one on `out`, the app on `back`, where a line can also be a single word."""
+
+    def __init__(self, back, out):
+        self.stdout, self.stdin = back, out          # named the way they are for the icon in menu.js
+        self.asked, self.number = {}, itertools.count(1)
+
+    def say(self, **what):
+        self.stdin.write(json.dumps(what) + "\n")
+        self.stdin.flush()
+
+    def pick(self, what, prompt, many=False):
+        """The paths you choose. [] if you change your mind."""
+        number, answer = next(self.number), queue.SimpleQueue()
+        self.asked[number] = answer
+        self.say(pick=number, what=what, prompt=prompt, many=many)
+        return answer.get()
+
+    def picked(self, line):
+        """Whether this line answers a question."""
+        try:
+            got = json.loads(line)
+            self.asked.pop(got["picked"]).put([x for x in got["paths"] if isinstance(x, str)])
+        except (ValueError, KeyError, TypeError):
+            return False
+        return True
+
+    def gone(self):
+        """Nobody is there to answer any more."""
+        while self.asked:
+            self.asked.popitem()[1].put([])
+
+
+FRAME = None
+
+
 def pick_folder(prompt):
+    if FRAME:
+        return (FRAME.pick("folder", prompt) or [""])[0]
     if not MAC:
         raise Refused("Choosing a folder only works on a Mac so far. Put the songs in 'Songs' instead.")
     out = subprocess.run(["osascript", "-e", "tell current application to activate", "-e",
@@ -1337,6 +1388,8 @@ def pick_folder(prompt):
 
 def pick_files(prompt, many=False):
     """Audio files you choose. [] if you change your mind."""
+    if FRAME:
+        return [Path(x) for x in FRAME.pick("files", prompt, many)]
     if not MAC:
         raise Refused("Choosing a file only works on a Mac so far. Put recordings in 'Cues' instead.")
     prompt = prompt.replace("\\", "").replace('"', "'")
@@ -1413,16 +1466,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
-        if url.path in ("/", "/support.js"):
+        font = re.fullmatch(r"/fonts/([\w-]+\.(?:woff2|css))", url.path)
+        if url.path in ("/", "/support.js") or font:
             if self.headers.get("Host") != f"127.0.0.1:{self.server.server_address[1]}":
                 return self.reply(403, {"error": "No."})
             if url.path == "/support.js":
                 return self.reply(200, (PAGE / "support.js").read_bytes(), "text/javascript; charset=utf-8")
+            if font:
+                path = PAGE / "fonts" / font[1]
+                if not path.is_file():
+                    return self.reply(404, {"error": "I don't have that font."})
+                return self.reply(200, path.read_bytes(), "font/woff2" if path.suffix == ".woff2" else "text/css; charset=utf-8")
             page = (PAGE / "index.html").read_text(encoding="utf-8")
+            if (PAGE / "fonts" / "fonts.css").is_file():     # so it looks right without the internet too
+                page = WEB_FONTS.sub('<link rel="stylesheet" href="/fonts/fonts.css">', page)
             if self.stamp != stamp():                # the page is newer than this program, which is about to restart
                 return self.reply(200, WAIT, "text/html; charset=utf-8")
             about = (f"window.SESSION_APP = {json.dumps(self.token)}; window.SESSION_STAMP = {json.dumps(self.stamp)}; "
-                     f"window.SESSION_LOOKS = {json.dumps(self.desk.looks())}")
+                     f"window.SESSION_LOOKS = {json.dumps(self.desk.looks())}; window.SESSION_INSIDE = {json.dumps(bool(FRAME))}")
             page = page.replace("<head>", f"<head>\n<script>{about}</script>", 1)
             return self.reply(200, page.encode(), "text/html; charset=utf-8")
         if not self.trusted():
@@ -1488,7 +1549,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1513,6 +1574,7 @@ class Handler(BaseHTTPRequestHandler):
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
         HERE / "session_loops.py"]
+WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
 <p><strong>Session Builder was updated and is restarting.</strong></p>
@@ -1592,6 +1654,34 @@ def serve(again=False):
     if renew:
         server.server_close()
         restart()
+
+
+def inside():
+    """Work for the Mac app, which starts this and has the window. It stops when the app does."""
+    global FRAME
+    FRAME = Frame(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8"), io.TextIOWrapper(os.fdopen(os.dup(1), "wb"), encoding="utf-8"))
+    os.dup2(2, 1)                                    # anything else that prints goes to the log
+    ask = json.loads(FRAME.stdout.readline())
+    base = Path(ask["folder"])
+    try:
+        server, desk, token = make_server(base, ask.get("port") or 0, ask.get("token"))
+    except OSError:
+        server, desk, token = make_server(base)
+    desk.menu = FRAME
+
+    def listen():
+        for line in FRAME.stdout:
+            if not FRAME.picked(line) and not desk.heard(line.strip()):
+                break
+        FRAME.gone()
+        while desk.busy:                             # a set you're building gets finished
+            time.sleep(0.1)
+        server.shutdown()
+
+    threading.Thread(target=listen, daemon=True).start()
+    FRAME.say(url=desk.url, token=token)
+    desk.tell()
+    server.serve_forever()
 
 
 def restart():
@@ -1761,6 +1851,8 @@ def main(argv=None):
         raise SystemExit("Your session_builder.py is an older version. Replace it with the newest one first.")
     if args in (["serve"], ["serve", "again"]):
         serve(again=len(args) > 1)
+    elif args == ["inside"]:
+        inside()
     elif args == ["install"]:
         if not MAC:
             raise SystemExit("Installing works on a Mac. Here, run: python3 session_app.py")

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Stage Session</title>
+<style>
+:root{color-scheme:light dark;--ink:#1d1d1f;--soft:#5b5b60;--btn:rgba(0,0,0,.08);--btn2:rgba(0,0,0,.14)}
+@media(prefers-color-scheme:dark){:root{--ink:#f5f5f7;--soft:#b4b4ba;--btn:rgba(255,255,255,.13);--btn2:rgba(255,255,255,.2)}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;padding:16px 18px 18px;display:flex;flex-direction:column;color:var(--ink);font:13px/1.4 -apple-system,system-ui,sans-serif;user-select:none;cursor:default;overflow:hidden}
+.top{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:16px;font-weight:600}
+.gear{width:30px;height:30px;padding:0;display:grid;place-items:center;background:none}
+.up{display:flex;flex-direction:column;align-items:center;gap:6px;margin:16px 0 20px}
+.last{text-align:center;color:var(--soft)}.last b{display:block;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:grid;gap:8px;margin-top:auto}
+button{min-height:32px;border:0;border-radius:8px;background:var(--btn);color:var(--ink);font:500 13px -apple-system,system-ui,sans-serif}
+button:not(:disabled):hover{background:var(--btn2)}button:disabled{color:var(--soft);opacity:.6}button.go{background:#ff6b5c;color:#17151a;font-weight:600}button.go:hover{background:#ff8779}
+button:focus-visible{outline:2px solid #4c8dff;outline-offset:2px}
+</style></head>
+<body>
+<div class="top"><h1>Stage Session</h1><button class="gear" id="settings" title="Settings" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 4.5h7M13 4.5h1.5M1.5 11.5H3M7.5 11.5h7"/><circle cx="10.8" cy="4.5" r="2"/><circle cx="5.2" cy="11.5" r="2"/></svg></button></div>
+<div class="up"><svg width="38" height="38" viewBox="0 0 38 38" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 20l8 8 14-18"/></svg><span id="up">Stage Session is up and running.</span></div>
+<div class="last">Last set<b id="last">Nothing built yet</b></div>
+<div class="row"><button class="go" id="open">Open Stage Session</button><button id="live" disabled>Open last set in Ableton</button><button id="quit">Quit</button></div>
+<script>
+const $ = (id) => document.getElementById(id);
+for (const id of ['settings', 'open', 'live', 'quit']) $(id).onclick = () => app.ask(id);
+const told = ({ last, up }) => { $('last').textContent = $('last').title = last || 'Nothing built yet'; $('live').disabled = !last; $('settings').disabled = !up; $('up').textContent = up ? 'Stage Session is up and running.' : 'Choose your folder to start.'; };
+app.told(told); app.ask('now').then(told);
+</script>
+</body></html>

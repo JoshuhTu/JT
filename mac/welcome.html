@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Stage Session</title>
+<style>
+:root{--ground:#17151a;--panel:#221f26;--btn:#393441;--btn2:#484252;--ink:#f6f2ee;--soft:#b9b1be;--go:#ff6b5c;--go2:#ff8779;--focus:#8fb7ff}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;padding:58px 48px 40px;display:flex;flex-direction:column;background:var(--ground);color:var(--ink);font:15px/1.5 Barlow,'Avenir Next',system-ui,sans-serif;-webkit-app-region:drag;user-select:none;cursor:default}
+.strip{display:flex;gap:3px;height:34px;margin-bottom:34px}.strip i{border-radius:5px;background:var(--k)}
+h1{margin:0 0 10px;font:600 44px/1.05 'Barlow Condensed','Avenir Next Condensed',sans-serif;letter-spacing:-.01em}
+p{margin:0;max-width:56ch;color:var(--soft)}
+.found{margin-top:24px;padding:14px 16px;border-radius:9px;background:var(--panel);overflow-wrap:anywhere}.found b{display:block;font-weight:600}.found span{color:var(--soft);font-size:14px}
+.row{margin-top:auto;display:flex;gap:10px}
+button{-webkit-app-region:no-drag;min-height:40px;padding:0 20px;border:0;border-radius:6px;background:var(--btn);color:var(--ink);font:600 15px Barlow,system-ui,sans-serif;transition:background .15s}
+button:hover{background:var(--btn2)}button.go{background:var(--go);color:var(--ground)}button.go:hover{background:var(--go2)}button:disabled{opacity:.55}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[hidden]{display:none}
+</style></head>
+<body>
+<div class="strip" aria-hidden="true"><i style="--k:#a49dab;flex:1"></i><i style="--k:#6aa1ff;flex:2"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#6aa1ff;flex:2"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#b195ff;flex:3"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#a49dab;flex:1"></i></div>
+<h1 id="head">Where are your songs?</h1>
+<p id="text">Stage Session works from one folder: the one with your template.als and your Songs in it. Your songs, setlists and settings stay as they are.</p>
+<div class="found" id="found" hidden><b id="name"></b><span id="path"></span></div>
+<div class="row"><button class="go" id="use" hidden>Use this folder</button><button id="choose">Choose a folder…</button></div>
+<script>
+const $ = (id) => document.getElementById(id), buttons = [$('use'), $('choose')];
+const ask = (word) => { buttons.forEach((b) => { b.disabled = true; }); app.ask(word).finally(() => buttons.forEach((b) => { b.disabled = false; })); };
+$('use').onclick = () => ask('use'); $('choose').onclick = () => ask('choose');
+app.ask('welcome').then(({ found, lost, fonts }) => {
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: encodeURI('file://' + fonts) }));
+  if (lost) { $('head').textContent = 'I can’t find your folder'; $('text').textContent = 'It was here last time. If it’s on a drive or in Dropbox, connect that and open Stage Session again. If you moved it, choose it where it is now.'; }
+  if (lost || found) { const at = (lost || found).split('/'); $('found').hidden = false; $('name').textContent = at.pop(); $('path').textContent = 'in ' + at.join('/'); }
+  if (found) { $('head').textContent = 'Is this your folder?'; $('text').textContent = 'It’s the one your earlier Session Builder used. Your songs, setlists and settings stay as they are.'; $('use').hidden = false; $('use').focus(); $('choose').textContent = 'Choose another…'; }
+  else $('choose').className = 'go';
+});
+</script>
+</body></html>

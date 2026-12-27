@@ -1,0 +1,8 @@
+{
+  "name": "stage-session",
+  "productName": "Stage Session",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Builds Ableton Live sets from multitracks",
+  "main": "main.js"
+}

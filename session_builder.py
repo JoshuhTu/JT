@@ -1290,7 +1290,7 @@ def click_called(name):
 def missing_pack():
     """What to say when sounds you picked from a pack are gone, or ''."""
     gone = [k.split("/")[0] for kind, k in (("voices", sounds["pack"]), ("clicks", sounds["click"])) if "/" in k and k not in packs()[kind]]
-    return f"'{gone[0]}' isn't in your Session Builder folder any more, so some of its sounds are replaced." if gone else ""
+    return f"'{gone[0]}' isn't in your folder any more, so some of its sounds are replaced." if gone else ""
 
 
 def as_wav(path, tmp):

@@ -1,27 +1,43 @@
 name: Mac app
 on:
   push:
-    paths: ["mac/**", "app/**", "session_*.py", ".github/workflows/mac.yml"]
+    paths: ["mac/**", "app/**", "session_*.py", "test_session_*.py", ".github/workflows/mac.yml"]
 permissions:
   contents: read
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  look:
-    runs-on: macos-latest
-    timeout-minutes: 10
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: macos-latest, chip: arm64 }
+          - { on: macos-15-intel, chip: x64 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
     steps:
-      - run: |
-          sw_vers; uname -m; python3 --version; node --version
-          screencapture -x screen.png && ls -la screen.png || echo "no pictures of the screen"
-          system_profiler SPAudioDataType | head -20
-          say -v '?' | head -3
-          date > hello.txt
+      - uses: actions/checkout@v4
+      - name: Build it
+        run: python3 mac/build.py ${{ matrix.chip }}
+      - name: Unpack it the way Finder does, and check what macOS thinks of it
+        run: |
+          sw_vers
+          mkdir -p "$RUNNER_TEMP/apps" && ditto -x -k mac/out/*.zip "$RUNNER_TEMP/apps"
+          cd "$RUNNER_TEMP/apps" && codesign --verify --deep --strict --verbose=1 "Stage Session.app" && codesign -dv "Stage Session.app" 2>&1 | head -8
+          "Stage Session.app/Contents/Resources/python/bin/python3" -VV
+      - name: The builder's own tests, on the Python in the app
+        run: |
+          "$RUNNER_TEMP/apps/Stage Session.app/Contents/Resources/python/bin/python3" -B -m unittest -b 2>&1 | tail -40
+      - name: Use it
+        env:
+          PICS: ${{ runner.temp }}/pics
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          mkdir -p "$PICS"; npm install --silent --prefix "$RUNNER_TEMP/tools" playwright@1.63.0
+          NODE_PATH="$RUNNER_TEMP/tools/node_modules" node mac/test_app.js "$RUNNER_TEMP/apps/Stage Session.app/Contents/MacOS/Stage Session"
+          codesign --verify --deep --strict "$RUNNER_TEMP/apps/Stage Session.app" && echo "Its signature is still good after using it."
       - uses: actions/upload-artifact@v4
-        with:
-          name: hello
-          path: |
-            hello.txt
-            screen.png
-          retention-days: 1
+        if: always()
+        with: { name: "pictures ${{ matrix.chip }}", path: "${{ runner.temp }}/pics", retention-days: 3 }
