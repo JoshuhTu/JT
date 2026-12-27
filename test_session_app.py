@@ -163,7 +163,7 @@ class Server(unittest.TestCase):
         self.assertEqual(sounds.place(urllib.parse.unquote(got["what"]), self.dir), path)
         self.assertEqual(drop("../../My; riser @ 2.WAV", a)[1]["path"], str(path))       # the same file again
         self.assertEqual(Path(drop("../../My; riser @ 2.WAV", b)[1]["path"]).stem, path.stem + " 2")
-        self.assertEqual([x["seconds"] for x in json.loads(self.ask("/api/library")[1])["audio"]], [200, 1])
+        self.assertEqual([x["seconds"] for x in json.loads(self.ask("/api/library")[1])["audio"]], [1, 200])
         self.assertEqual(self.ask(f"/api/file?path={urllib.parse.quote(str(path))}", Range="bytes=0-3"), (206, b"RIFF"))
         for name, data in (("notes.txt", b"hello"), ("empty.wav", b""), ("odd.wav", b"not audio at all"), (".wav", a), ("", a), ("odd.mp3", b"nope")):
             code, got = drop(name, data)
