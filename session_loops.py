@@ -509,7 +509,7 @@ def lay(live, song, known, order, starts, shelf, base, taken, say):
 
 def recordings(live, song, known, order, starts, shelf, base, taken, say):
     """Put in your own audio, once from every place you gave it. Returns the tracks it's on."""
-    here, end, room = [], starts[-1] + order[-1].section.beats, sb.roomy(known, [p.turn for p in order])
+    here, laid, end, room = [], {}, starts[-1] + order[-1].section.beats, sb.roomy(known, [p.turn for p in order])
     for use in [x for x in song.loops if x.once]:
         path, spots = place(use.what, base), []
         for p, at in zip(order, starts):
@@ -534,14 +534,15 @@ def recordings(live, song, known, order, starts, shelf, base, taken, say):
         here.append(track)
         said = use.bpm or said_tempo(path.stem)      # or else it was made for this song, at the tempo of its stems
         pace = said * times(said, song.bpm) if said else song.original_bpm
-        beats = audio.seconds * pace / 60
         pitch = 0 if use.stay or sb.fixed_pitch(path.stem, use.name, use.group) else song.transpose
-        spots.sort()
-        for (at, until), then in zip(spots, [a for a, _ in spots[1:]] + [end]):
+        laid.setdefault(use.label, (track, []))[1].extend((at, until, use, audio, rel, audio.seconds * pace / 60, pitch) for at, until in spots)
+    for label, (track, spots) in laid.items():       # it can be there more than once, with something else in the brackets
+        spots.sort(key=lambda x: x[:2])
+        for (at, until, use, audio, rel, beats, pitch), then in zip(spots, [x[0] for x in spots[1:]] + [end]):
             long = min(until, then, at + beats) - at
             if long > EPS:
                 live.add_clip(track, f"{song.title} - {use.name}", audio, rel, at, 0.0, long, [(0.0, 0.0), (audio.seconds, beats)], pitch,
-                              label=use.label, loop={"warp": MODES[use.warp or "complex"]})
+                              label=label, loop={"warp": MODES[use.warp or "complex"]})
     return here
 
 
