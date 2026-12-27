@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import wave
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
@@ -91,6 +92,7 @@ class Song:
     sound: str = ""              # the click sound this song asks for by name, or the one in Settings
     loops: list = field(default_factory=list)    # what you put under it from session_loops.py: [Use]
     lost_loops: list = field(default_factory=list)           # places for them that aren't there, as written
+    absent: list = field(default_factory=list)   # stems you took out of a section, that aren't there
 
     @property
     def known(self):
@@ -191,6 +193,8 @@ RING = 1                        # bar: how long a section rings out, unless you 
 PLAYS = re.compile(r"(?P<name>.+?)\s+play\s+(?P<bars>\d+)(?:\s*bars?)?"
                    r"(?:\s+(?:(?P<fill>ring\s+out|then\s+empty)|repeat(?:\s+(?P<again>\d+)(?:\s*bars?)?)?))?", re.I)
 EMPTY = re.compile(r"(?P<name>.+?)\s+empty\s+(?P<bars>\d+)(?:\s*bars?)?(?:\s+(?P<sig>\d+/\d+))?", re.I)
+WITHOUT = re.compile(r"(?P<name>.*\S)\s+without\s+(?P<out>\S.*)", re.I)
+PART = re.compile(r"(?P<name>.*\S)\s+bars?\s+(?P<a>\d+)(?:\.(?P<b>\d+))?(?:\s*-\s*(?P<c>\d+)(?:\.(?P<d>\d+))?)?", re.I)
 
 
 class Turn(NamedTuple):
@@ -201,6 +205,7 @@ class Turn(NamedTuple):
     bars: int = 0               # how many it plays, or 0 for as long as it is
     fill: str = ""              # after what was recorded: 'ring out', 'then empty', or else its last bars again
     again: int = 0              # how many of those
+    out: tuple = ()             # the stems that stay out of it: ((name, cut or None), ...)
 
 
 def find_section(text, sections, where):
@@ -216,15 +221,65 @@ def find_section(text, sections, where):
     return same[which - 1]
 
 
+def cut_in(m):
+    """(bar, beat, last bar, last beat) from a match of PART. The last bar and beat are in it, so '3.2-6.1' goes from beat 2 to the end of beat 1."""
+    a, b, c, d = (int(m[k] or 0) for k in "abcd")
+    return a, b or 1, c or a, d
+
+
+def told(cut):
+    """The other way round."""
+    a, b, c, d = cut
+    first, last = f"{a}.{b}" if b > 1 else f"{a}", f"{c}.{d}" if d else f"{c}"
+    return f" bar {a}" if first == last == str(a) else f" bars {first}-{last}"
+
+
+def spans_of(cuts, section):
+    """[(from, to)] in beats, for these cuts in that section."""
+    beats, (n, d) = section.beats, section.sig
+    out = []
+    for bar, beat, last, end in sorted(cuts):
+        a, b = ((bar - 1) * n + beat - 1) * 4 / d, min(beats, ((last - 1) * n + (min(end, n) or n)) * 4 / d)
+        if out and a <= out[-1][1] + 1e-3:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        elif b > a + 1e-3:
+            out.append((a, b))
+    return out
+
+
+def outs_in(text, where):
+    """((stem, cut or None), ...) from 'Drums, Bass bars 1-4'."""
+    out = []
+    for part in filter(None, (x.strip() for x in text.split(","))):
+        m = PART.fullmatch(part)
+        cut = cut_in(m) if m else None
+        if cut and not 1 <= cut[0] <= cut[2]:
+            raise BuildError(f"{where}: I can't read '{part}'. Write it like 'Verse 2 without Drums, Bass bars 1-4'.")
+        out.append((urllib.parse.unquote(m["name"] if m else part), cut))
+    return tuple(out)
+
+
+def outs_said(out):
+    """The end of an Arrangement line that `outs_in` reads. In a stem's name it hides whatever would mean something there."""
+    hide = lambda name: re.sub(r"([%;|,#])|(?<!\w)(without|fade|play|empty|bars?)\s", lambda m: f"%{ord(m[1]):02X}" if m[1] else f"{m[2]}%20", name, flags=re.I)
+    return " without " + ", ".join(hide(name) + (told(cut) if cut else "") for name, cut in out) if out else ""
+
+
 def read_order(path, lines, sections, empty):
     """[Turn] from the lines of an Arrangement. It adds the sections they make up to `empty`."""
     order = []
     for n, line in lines:
-        where, fades, name = f"{path}, line {n}", {}, line
-        while (m := FADE.search(name)):
-            fades[m[1].lower()] = (number(m[2], "A fade", 0, 64), m[3].lower().startswith("bar"))
-            name = name[:m.start()]
-        i, bars, fill, again, known = None, 0, "", 0, sections + empty
+        where, fades, name, out, known = f"{path}, line {n}", {}, line, (), sections + empty
+        named = {s.name.lower() for s in known}
+        while True:
+            while (m := FADE.search(name)):
+                fades[m[1].lower()] = (number(m[2], "A fade", 0, 64), m[3].lower().startswith("bar"))
+                name = name[:m.start()]
+            m, plain = WITHOUT.fullmatch(name), PLAYS.fullmatch(name)
+            if not m or EMPTY.fullmatch(name) or {re.sub(r"\s+#\d+$", "", x.strip().lower()) for x in (name, plain["name"] if plain else name)} & named:
+                break
+            name, out = m["name"], outs_in(m["out"], where) + out
+        i, bars, fill, again = None, 0, "", 0
         with contextlib.suppress(BuildError):        # a section may be called 'Vamp play 2'
             i = find_section(name, known, where)
             bars = 0 if i < len(sections) else known[i].bars     # one they made up, again
@@ -242,7 +297,7 @@ def read_order(path, lines, sections, empty):
                 if bars == sections[i].bars:
                     bars = 0
         beats = {k: v * bar_beats(known[i].sig) if long else v * 4 / known[i].sig[1] for k, (v, long) in fades.items()}
-        order.append(Turn(i, beats.get("in"), beats.get("out"), bars, fill, again))
+        order.append(Turn(i, beats.get("in"), beats.get("out"), bars, fill, again, out if i < len(sections) else ()))
     return order
 
 
@@ -426,6 +481,47 @@ def pieces_of(song, plays, role="stem"):
     return [p for p in out if p.beats > 1e-6 or role == "cues"], bare
 
 
+def names_of(label, file, routes):
+    """Everything you can call a stem."""
+    return {label.lower(), file.name.lower(), file.stem.lower(), routes.get(label, (label,))[0].lower()}
+
+
+def silences(song, plays):
+    """{stem: [(from, to)]} where you took it out, in beats from the first section."""
+    quiet = {}
+    for label, file in song.stems:
+        names, gaps = names_of(label, file, song.routes), []
+        for p in plays:
+            if p.turn.i >= len(song.sections) and gaps and near(gaps[-1][1], p.at):      # it doesn't ring on into an empty one
+                gaps[-1] = (gaps[-1][0], p.at + p.section.beats)
+            cuts = [cut or (1, 1, p.section.bars, 0) for name, cut in p.turn.out if name.lower() in names]
+            for a, b in spans_of(cuts, p.section):
+                if gaps and near(gaps[-1][1], p.at + a):
+                    gaps[-1] = (gaps[-1][0], p.at + b)
+                else:
+                    gaps.append((p.at + a, p.at + b))
+        if gaps:
+            quiet[label] = gaps
+    return quiet
+
+
+def outside(pieces, gaps):
+    """What's left of a stem's pieces around the gaps in it."""
+    for a, b in gaps:
+        left = []
+        for p in pieces:
+            until = p.at + p.beats
+            if until < a + 1e-6 or p.at > b - 1e-6:
+                left.append(p)
+                continue
+            if p.at < a - 1e-6:
+                left.append(replace(p, beats=a - p.at, fade_in=min(p.fade_in, a - p.at), fade_out=SEAM))
+            if until > b + 1e-6:
+                left.append(replace(p, source=p.source + b - p.at, at=b, beats=until - b, fade_in=JUMP_IN, fade_out=min(p.fade_out, until - b)))
+        pieces = left
+    return pieces
+
+
 def rearrange(song):
     """(the song as it will be played, what its stems play of the recording)."""
     plays = plays_of(song)
@@ -539,6 +635,8 @@ def read_song(folder, overrides=None):
     stems = leave_out(found, get("leave out"), path)
     placed, misplaced = read_placed(get("my cues"), room, path)
     loops_in, lost_loops = loop_tools().read(get("loops"), room, path, recorded=len(sections)) if get("loops") else ([], [])
+    routes = read_routes(found, get("tracks"), path)
+    there = {name for label, file in found if kind(label) == "stem" for name in names_of(label, file, routes)}
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -551,7 +649,7 @@ def read_song(folder, overrides=None):
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
                 placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path),
-                stems=stems, routes=read_routes(found, get("tracks"), path),
+                stems=stems, routes=routes, absent=list(dict.fromkeys(name for t in order for name, _ in t.out if name.lower() not in there)),
                 order=order, empty=empty, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0), loops=loops_in, lost_loops=lost_loops,
                 timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
@@ -2165,6 +2263,9 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     first = song.sections[0]
     if song.click == "pack" and all(p.parts[0][2] is None for p in plays):
         song = replace(song, click="make")          # none of it was recorded
+    quiet = silences(recorded, plays)
+    if song.absent:
+        say("I found no track called " + ", ".join(song.absent) + ", so I couldn't take that out of a section.")
     start = begin + song.count_in * bar_beats(first.sig)
     length = sum(s.beats for s in song.sections)
     end = start + length
@@ -2264,7 +2365,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             lengths.append(reach)
         # In a crossover the last song still has the stem tracks during this count-in.
         opening = lead_beats if joined and role == "stem" else clip_start
-        mine, bare = (pieces, []) if role == "stem" else pieces_of(recorded, plays, role)
+        mine, bare = (outside(pieces, quiet.get(stem, [])), []) if role == "stem" else pieces_of(recorded, plays, role)
         ringing = max([lead_beats + p.source + p.beats for p in mine], default=0.0)      # past the last section
         spans = cuts(mine, role, lead_beats, opening, min(reach, max(total, ringing)), start, begin)
         if role != "stem":

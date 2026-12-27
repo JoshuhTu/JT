@@ -42,17 +42,7 @@ class Use:
 
     def spans(self, i, section):
         """[(from, to)] in beats, for where it plays in that section in the arrangement."""
-        beats, (n, d) = section.beats, section.sig
-        if i not in self.cuts:
-            return [(0.0, beats)]
-        out = []
-        for bar, beat, last, end in sorted(self.cuts[i]):
-            a, b = ((bar - 1) * n + beat - 1) * 4 / d, min(beats, ((last - 1) * n + (min(end, n) or n)) * 4 / d)
-            if out and a <= out[-1][1] + EPS:
-                out[-1] = (out[-1][0], max(b, out[-1][1]))
-            elif b > a + EPS:
-                out.append((a, b))
-        return out
+        return sb.spans_of(self.cuts[i], section) if i in self.cuts else [(0.0, section.beats)]
 
     @property
     def file(self):
@@ -108,24 +98,11 @@ def options(text):
     return out
 
 
-PART = re.compile(r"(?P<name>.*\S)\s+bars?\s+(?P<a>\d+)(?:\.(?P<b>\d+))?(?:\s*-\s*(?P<c>\d+)(?:\.(?P<d>\d+))?)?", re.I)
-
-
 def part_of(text, sections):
-    """(section, what `Use.cuts` holds) for 'Verse 1 bars 3-6'. The last bar and beat still play, so '3.2-6.1' goes from beat 2 to the end of beat 1."""
+    """(section, what `Use.cuts` holds) for 'Verse 1 bars 3-6'."""
     i = spot(text, sections)
-    m = PART.fullmatch(text.strip()) if i is None else None
-    if m is None:
-        return i, None
-    a, b, c, d = (int(m[k] or 0) for k in "abcd")
-    return spot(m["name"], sections), (a, b or 1, c or a, d)
-
-
-def told(cut):
-    """The other way round."""
-    a, b, c, d = cut
-    first, last = f"{a}.{b}" if b > 1 else f"{a}", f"{c}.{d}" if d else f"{c}"
-    return f" bar {a}" if first == last == str(a) else f" bars {first}-{last}"
+    m = sb.PART.fullmatch(text.strip()) if i is None else None
+    return (i, None) if m is None else (spot(m["name"], sections), sb.cut_in(m))
 
 
 def read(text, sections, path, sure=True, recorded=None):
@@ -166,7 +143,7 @@ def said(uses, sections, recorded=None):
     for use in uses:
         for lone in (True, False):                   # a name with a comma in it needs a line to itself
             at = [i for i in use.where if ("," in names[i]) == lone]
-            places = [label_of(i, names) + end for i in at for end in ([told(c) for c in use.cuts[i]] if i in use.cuts else [""])]
+            places = [label_of(i, names) + end for i in at for end in ([sb.told(c) for c in use.cuts[i]] if i in use.cuts else [""])]
             if len(whole) > 1 and at[:len(whole)] == whole and not use.cuts and not lone:
                 places[:len(whole)] = ["all"]
             for places in [[x] for x in places] if lone else [places] if at else []:

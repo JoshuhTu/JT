@@ -127,7 +127,7 @@ def describe(name, changes, song, laid):
     for p in plays:
         s, t = p.section, p.turn
         sections.append({"name": s.name, "at": at, "beats": s.beats, "i": t.i, "in": t.fade_in, "out": t.fade_out,
-                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again})
+                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again, "without": [list(x) for x in t.out]})
         at += s.beats
     song_end = at
     if flow:                                         # the looping click counts as its last section
@@ -266,6 +266,11 @@ class Now:
         """One of the template's looping clicks, not a song."""
         return self.guest and sb.is_bpm_flow(self.name)
 
+    def ends_with(self, piece):
+        """Whether it's a clip of this song that comes in once the next song counts in over its end."""
+        return not self.guest and any((c.name, c.rel) == (piece.name, piece.rel) and abs(self.begin + c.at - piece.at) < EPS
+                                      and c.at >= self.base["next"] - EPS for c in self.base["clips"])
+
     @property
     def edited(self):
         return apart(self.changes) != apart(self.base["changes"])
@@ -286,7 +291,7 @@ class Ableton:
         for piece in self.pieces:
             home = [now for now in self.songs if now.begin <= piece.at + EPS]
             if home:
-                home[-1].pieces.append(piece)
+                home[-2 if len(home) > 1 and home[-2].ends_with(piece) else -1].pieces.append(piece)
         for now, after in zip(self.songs, self.songs[1:] + [None]):
             if now.guest:
                 self.look_at_guest(now)
@@ -505,7 +510,7 @@ class Ableton:
         for side in ("in", "out"):
             if was and was[side] is not None:
                 text += f" fade {side} {was[side] * was['sig'][1] / 4:g} beats"
-        return text
+        return text + sb.outs_said(was.get("without") if was and source is not None else ())
 
     def sound(self, now):
         """Tempo, key and missing tracks."""

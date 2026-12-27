@@ -432,6 +432,45 @@ class BuildTests(Case):
             with self.assertRaisesRegex(sb.BuildError, says):
                 read(text)
 
+    def test_stems_that_stay_out_of_a_section(self):
+        jump, seam, both = sb.JUMP_IN, sb.SEAM, ("Drums.wav", "Bass (Live).wav", "Click.wav", "Guide.wav")
+        # A is 4-12, B 12-28 and C 28-36
+        root = self.lengths("Out", "A; B without Drums; C without Bass (live) bar 2", stems=both)
+        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, seam), (28, 36, 28, jump, 0)])
+        self.assertEqual(self.clips(root, "Bass (Live)"), [(0, 32, 0, 0, seam)])
+        self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [(0, 36, 0)])
+        # Each time a section plays has its own, the bars count as it plays, and what's out of two in a row is one gap.
+        root = self.lengths("Turns", "B without drums.wav bars 1-2, Bass bars 1.2-1.3, Bass bar 4; A without bass; B play 6 bars without Drums bars 4-6 fade out 1 bar", stems=("Drums.wav", "Bass.wav"), more="")
+        self.assertEqual(self.clips(root, "Drums"), [(12, 20, 20, jump, 1), (20, 40, 4, jump, seam)])
+        self.assertEqual(self.clips(root, "Bass"), [(4, 5, 12, jump, seam), (7, 16, 15, jump, seam), (28, 44, 12, jump, seam), (44, 52, 20, jump, 4)])
+        # A song's end rings on into an empty section, but not from a stem that's out by then.
+        root = self.lengths("Rings", "B; C without Bass bar 2; Gap empty 2 bars; A", stems=("Drums.wav", "Bass.wav"), more="")
+        self.assertEqual(self.clips(root, "Drums"), [(4, 36, 12, jump, 1), (36, 44, 4, jump, 1)])
+        self.assertEqual(self.clips(root, "Bass"), [(4, 24, 12, jump, seam), (36, 44, 4, jump, 1)])
+        # One that never plays isn't in the set, and one that isn't there is only mentioned.
+        root = self.lengths("Never", "A without Drums, Organ; C without Drums", stems=both)
+        self.assertEqual((self.clips(root, "Drums"), len(self.clips(root, "Bass (Live)"))), ([], 2))
+        self.assertIn("no track called Organ", self.output)
+
+    def test_reading_what_stays_out(self):
+        self.song("Read", "bpm: 120\ntracks: Bass = Low\nleave out: Pad\nSections:\nVerse 4\nSolo without drums 4 6/8\nBreak 2\n", ("Drums.wav", "Bass.wav", "Pad.wav", "Click.wav"))
+        def read(line):
+            (self.dir / "set.txt").write_text(f"Read | arrangement: {line}\n")
+            return sb.read_setlist(self.dir / "set.txt", self.dir / "Songs")[0]
+        T, drums = sb.Turn, ("Drums", None)
+        for line, turn in (("Verse without Drums", T(0, out=(drums,))), ("Solo without drums", T(1)), ("solo without drums play 3 bars", T(1, bars=3)),
+                           ("Solo without drums without Drums", T(1, out=(drums,))), ("Verse without Low without Drums", T(0, out=(("Low", None), drums))),
+                           ("Verse play 6 bars ring out fade in 1 bar without Drums bars 2.3-5.1, pad", T(0, 4, None, 6, "ring out", out=(("Drums", (2, 3, 5, 1)), ("pad", None)))),
+                           ("Gap without sound empty 2 bars", T(3, bars=2))):
+            song = read(line)
+            self.assertEqual((song.order, song.absent), ([turn], []), line)
+        self.assertEqual(read("Verse without Clicks, Click; Break without Clicks").absent, ["Clicks", "Click"])
+        for name in ("Without you", "Bar 4", "Bars 1-4", "Swell fade out 2 bars", "50%, #1; or | so", "Play 4 bars", "Mix empty 4", "F# lead"):
+            for cut in (None, (1, 1, 1, 0), (2, 1, 5, 0), (2, 3, 2, 0), (1, 1, 3, 2)):
+                self.assertEqual(read("Verse play 6 bars" + sb.outs_said([(name, cut), drums])).order, [T(0, bars=6, out=((name, cut), drums))])
+        with self.assertRaisesRegex(sb.BuildError, "Drums bars 4-2"):
+            read("Verse without Drums bars 4-2")
+
     def test_a_setlist_can_change_the_lengths(self):
         folder = self.song("Own", "bpm: 120\nmy cues: Go @ Break\nSections:\nA 2\nB 2\nArrangement:\nA\nBreak empty 3 bars\nB\n")
         (self.dir / "set.txt").write_text("Own | arrangement: A play 4 bars; Out empty 2 bars\nOwn | arrangement: B; Break empty 1 bar\n")

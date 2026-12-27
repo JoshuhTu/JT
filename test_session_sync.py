@@ -109,7 +109,9 @@ class Routes(Base):
 
 LONGER = ["Verse play 6 bars; Chorus; Break empty 3 bars; Verse", "Break empty 2 bars; Chorus play 9 bars ring out; Verse play 3 bars",
           "Verse play 8 bars repeat 2; Break empty 4 bars; Chorus play 1 bar; Chorus play 7 bars then empty fade out 2 beats",
-          "Chorus; Break empty 1 bar 3/4; Break empty 2 bars 3/4; Outro; Tail empty 2 bars"]
+          "Chorus; Break empty 1 bar 3/4; Break empty 2 bars 3/4; Outro; Tail empty 2 bars",
+          "Verse without Bass; Chorus; Verse without Bass bars 2-3", "Verse; Chorus without Drums, Bass bar 1; Verse",
+          "Chorus without Bass bars 2.2-3.1; Verse play 6 bars without Drums bars 5-6, Loop, Bass"]
 
 
 def random_line(rng):
@@ -354,6 +356,30 @@ class Edited(Base):
             self.assertEqual(was, {t: x for t, x in want.items() if t in was})
             self.assertTrue(all(t in was or x[0] >= 48 for t, x in want.items()))       # only the ring into Break is new
             self.assertEqual(sync.compare(self.read(als), theirs, self.dir / "Songs")[0], "same")
+
+    def test_what_stays_out_goes_along_with_its_section(self):
+        line = "Ant | arrangement: {} | after: stop\n"
+        # count-in 0-4, Intro 4-12, Verse 12-28, Chorus 28-44, Outro 44-52, loop
+        text = line.format("Intro; Verse without Bass, Keys bars 2-3; Chorus; Outro without Drums")
+        als = self.make(text)
+        self.edit(als, lambda root: shift(root, [0, 12, 28, 44, 52], [0, 28, 12, 44, 52]))
+        who, theirs, _, _ = sync.compare(self.read(als), text, self.dir / "Songs")
+        self.assertEqual((who, theirs), ("theirs", line.format("Intro; Chorus; Verse without Bass, Keys bars 2-3; Outro without Drums")))
+        self.assertIn("notes", self.sync(als, theirs))
+        stems = lambda als: {k: v for k, v in self.heard(als).items() if k in ("Bass", "Keys", "Drums")}
+        self.assertEqual(stems(als), stems(self.make(theirs)))
+        # Taking more out in the app, and putting it back
+        for order in ("Intro; Chorus without Drums; Verse without Bass; Outro", "Intro; Chorus; Verse; Outro"):
+            self.assertIn("notes", self.sync(als, line.format(order), sure=True))
+            self.assertEqual(stems(als), stems(self.make(line.format(order))))
+            self.assertEqual(sync.compare(self.read(als), line.format(order), self.dir / "Songs")[0], "same")
+
+    def test_a_stem_that_comes_in_under_the_next_song(self):
+        ant = "Ant | arrangement: Intro; Verse without Bass bars 1-3 | after: {}\n"
+        als = self.make(ant.format("crossover") + "Bee | count-in: 1 | after: stop\n")
+        text = "Bee | count-in: 1 | after: stop\n" + ant.format("stop")
+        self.assertIn("notes", self.sync(als, text))
+        self.assertEqual(self.clips(als), self.clips(self.make(text)))
 
     def test_your_own_clips_stay_when_a_section_gets_longer(self):
         def mine(root):                              # a clip of your own in the Chorus, and one in the Outro

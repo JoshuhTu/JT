@@ -153,6 +153,17 @@ class SessionView(Base):
         self.assertEqual(samples[int(15 * 4000)], 16000)
         self.assertAlmostEqual(samples[int(18 * 4000)], 8000, delta=60)  # halfway through the bar it rings out in
 
+    def test_what_stays_out_of_a_section(self):
+        als = self.make("Ant | arrangement: Intro; Verse without Bass, Keys bar 2; Chorus without Drums bars 1-2; Outro\n")
+        self.scenes(als)
+        self.assertEqual([[n in self.row(k) for n in ("Bass", "Keys", "Drums")] for k in (1, 2, 3, 4)], [[True] * 3, [False, True, True], [True] * 3, [True] * 3])
+        for k, name, levels in ((2, "Keys", (16000, 0, 16000, 16000)), (3, "Drums", (0, 0, 16000, 16000))):
+            start, end, _, el = self.row(k)[name]
+            self.assertEqual((start, end), (0, 16), name)
+            sound = scenes.Sound(als.parent / value(el, "SampleRef/FileRef/RelativePath"))
+            samples = sound.read(0, sound.frames)
+            self.assertEqual([samples[int((bar * 4 + 2) * 4000)] for bar in range(4)], [*levels], name)
+
     def test_one_tempo_each(self):
         (self.dir / "Songs/Ant/song.txt").write_text("bpm: 120\nSections:\nVerse 2\nEnd 2\nTempo changes:\nbar 4 @60\n")
         _, rows = self.scenes(self.make("Ant\n"))
