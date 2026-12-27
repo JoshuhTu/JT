@@ -22,8 +22,12 @@ from pathlib import Path
 import session_builder as sb
 
 LANES = ("perc", "loops", "drones", "textures")
+MORE = ("arps", "strings", "vox", "fx")          # if your template has them, in small letters: a group called FX is for stems
 CALLED = {"perc": "perc percussion percs shakers", "loops": "loop loops arps", "drones": "drone drones pad pads",
           "textures": "texture textures ambience atmos ambient"}
+WORDS = {"arps": "arp arps arpeggio arpeggios arpeggiated", "vox": "vox vocal vocals voice voices choir chant chop chops",
+         "fx": "fx sfx riser risers uplifter downlifter impact impacts sweep sweeps swell swells boom booms transition transitions reverse",
+         "strings": "strings string violin violins viola cello guitar guitars ukulele ukelele mandolin banjo dulcimer trumpet horn horns brass sax flute"}
 STILL = ("drones", "textures")   # they have no beat, so they play straight through, and come in and out softly
 MODES = {"beats": 0, "complex": sb.COMPLEX}
 VIEWS = {"arrangement": "Only in Arrangement View", "session": "Only in Session View"}      # said on the clip itself
@@ -229,8 +233,19 @@ def key_of(name):
     return ""
 
 
-def lane_of(*names):
-    """Which of the four a loop belongs with, by the words in its name, and then its folders."""
+def lane_in(group):
+    """The kind of loops a group is for, by its name, or nothing if it's for stems."""
+    name = group.strip()
+    return name if name in MORE else next((lane for lane, names in CALLED.items() if name.lower() in names.split()), "")
+
+
+def more_in(live):
+    """The groups for loops that a set has on top of the four."""
+    return tuple(lane for lane in MORE if any(live.name(g).strip() == lane for x in live.lenders() for g in x.groups()))
+
+
+def lane_of(*names, more=()):
+    """Which group a loop belongs in, by the words in its name, and then its folders. `more` are the ones you have on top of the four."""
     for name in names:
         found = set(sb.words(name)) | set(re.findall(r"[a-z]+", name.lower()))
         for lane, these in (("drones", "drone drones pad pads"),
@@ -238,6 +253,9 @@ def lane_of(*names):
                             ("perc", "perc percussion shaker shakers tamb tambourine tambourines clap claps snap snaps hat hats hihat rim rims kick "
                                      "snare drum drums top tops conga congas bongo bongos stomp stomps cajon ride cymbal beat beats breakbeat")):
             if found & set(these.split()):
+                return lane
+        for lane in more:
+            if found & set(WORDS[lane].split()):
                 return lane
     return "loops"
 
@@ -296,7 +314,7 @@ class Own:
 
     @property
     def lane(self):
-        return next((lane for lane, names in CALLED.items() if self.group.strip().lower() in names.split()), "loops")
+        return lane_in(self.group) or "loops"
 
     @property
     def midi(self):
@@ -317,7 +335,7 @@ def value(el, path, default=""):
 def own_loops(live):
     """The loops in an open template, in its order."""
     groups = {g.get("Id"): live.name(g) for g in live.groups()}
-    lanes = {i for i, n in groups.items() if any(n.strip().lower() in names.split() for names in CALLED.values())}
+    lanes = {i for i, n in groups.items() if lane_in(n)}
     scenes = [value(s, "Name") for s in live.live.iterfind("Scenes/Scene")]
     out, seen = [], {}
     for track in live.tracks:
@@ -346,14 +364,19 @@ def own_loops(live):
 def on_lane(live, track):
     """Whether a track is in one of the groups for loops."""
     group = next((g for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), None)
-    return group is not None and any(live.name(group).strip().lower() in names.split() for names in CALLED.values())
+    return group is not None and bool(lane_in(live.name(group)))
+
+
+def more_of(live, track):
+    """Whether a track is in one of the groups that never take stems, like 'vox'."""
+    return any(live.name(g).strip() in MORE for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track))
 
 
 def sort_of(live, track):
     """The kind of stem that a track for loops could be taken for: 'perc 1' for percussion."""
-    group = next((live.name(g).strip().lower() for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), "")
-    lane = next((lane for lane, names in CALLED.items() if group in names.split()), "")
-    return {"perc": "percussion", "loops": "percussion", "drones": "fx", "textures": "fx"}.get(lane, "")
+    group = next((live.name(g) for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), "")
+    return {"perc": "percussion", "loops": "percussion", "drones": "fx", "textures": "fx", "arps": "synth", "strings": "strings", "vox": "vocals",
+            "fx": "fx"}.get(lane_in(group), "")
 
 
 def markers_of(clip):
@@ -399,10 +422,10 @@ def there(path):
         return False
 
 
-def about(path, root, base):
+def about(path, root, base, more=()):
     """What the window shows of a file."""
     inside = path.relative_to(root)
-    return {"what": written(path, base), "name": tidy(path.stem), "lane": lane_of(path.stem, *reversed(inside.parts[:-1])),
+    return {"what": written(path, base), "name": tidy(path.stem), "lane": lane_of(path.stem, *reversed(inside.parts[:-1]), more=more),
             "bpm": tempo_of(path.stem), "key": key_of(path.stem), "in": " / ".join(inside.parts[-3:-1]), "path": str(path)}
 
 
@@ -536,7 +559,7 @@ def recordings(live, song, known, order, starts, shelf, base, taken, say):
         if track is None:
             if use.group and use.group.lower() != sb.NO_GROUP and not live.knows_group(use.group):
                 say(f"your template has no group called {use.group}, so I picked a place for {use.name} myself.")
-            track = live.track(use.name if sb.kind(use.name) == "stem" else "Your audio", "", [*taken, *here, live.tempo], use.group)
+            track = live.track(use.name if sb.kind(use.name) == "stem" else "Your audio", "", [*taken, *here, live.tempo], use.group, own=True)
             live.homes = {**live.homes, use.label: track}
         here.append(track)
         said = use.bpm or said_tempo(path.stem)      # or else it was made for this song, at the tempo of its stems
@@ -616,7 +639,7 @@ def from_file(live, song, use, target, shelf, base, taken, say):
     if not path.is_file():
         say(f"I can't find {path.name}, so I left it out. It was in {path.parent}.")
         return None
-    use.group = use.group or lane_of(path.stem, path.parent.name)
+    use.group = use.group or lane_of(path.stem, path.parent.name, more=more_in(live))
     track = live.homes.get(use.label)
     if track is None:
         track = live.loop_track(use.name, use.group, taken)

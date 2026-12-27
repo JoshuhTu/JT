@@ -89,7 +89,8 @@ class Practice(unittest.TestCase):
     def test_names_stay_inside_the_folder(self):
         goal = self.dir / "Practice Mixes/Sunday"
         self.make(goal, ["../../../out", "..", "AC/DC/x: y", "Same/a", "same/A"])
-        self.assertEqual(self.files(goal), ["AC/DC x y.wav", "Same/a.wav", "Untitled.wav", "Untitled/out.wav", "same/A 2.wav"])
+        self.assertEqual(sorted(f.lower() for f in self.files(goal)),      # on a Mac, Same and same are one folder
+                         ["ac/dc x y.wav", "same/a 2.wav", "same/a.wav", "untitled.wav", "untitled/out.wav"])
         self.assertTrue(all(goal in p.resolve().parents for p in goal.rglob("*")))
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Practice Mixes"])
         (goal / mixes.LIST).write_text(json.dumps({"../../keep.txt": [4, 0], "/etc/hosts": [1, 1]}))

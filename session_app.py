@@ -474,7 +474,7 @@ def template_report(path):
     homes = {}
     for t in sorted((t for t in live.originals if not live.is_texture(t)), key=lambda t: live.name(t).islower()):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
-    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows, "scenes": scenes, "missing": lanes,
+    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows, "scenes": scenes, "missing": lanes, "more": tools.missing_lanes(live, sounds.MORE),
             "busses": {"kind": bus.kind(), "of": bus.now(), "names": bus.names()},
             "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}, "picks": live.picks,
             "auto": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f, {})] if g is not None},
@@ -771,7 +771,7 @@ class Desk:
 
     def choices(self):
         """The templates you can pick from, and what you last put in a new one."""
-        return {"mine": tools.mine(self.base), "want": tools.choices(tools.noted(self.base).get("want")), "parts": tools.choices()}
+        return {"mine": tools.mine(self.base), "want": tools.choices(tools.noted(self.base).get("want")), "parts": tools.choices({"lanes": tools.ALL_LANES})}
 
     def swap(self, ask):
         """Another template: one you choose, or the starter. The first time it only says what's in the set you chose, or in the one
@@ -867,14 +867,14 @@ class Desk:
                     known[path] = self.on_disk(Path(path))
             files = {path: known[path] for path, *_ in x["rows"].values()}
             own.append({**x, "missing": bool(files) and not any(files.values()), "files": {p: f for p, f in files.items() if f}})
-        files, folders = [], []
+        files, folders, more = [], [], tuple(lane for lane in self.lanes() if lane in sounds.MORE)
         for name, root, sure in self.sample_folders():
             n = len(files)
             for path in sounds.listing(root, sure) if root.is_dir() else []:
                 if str(path) in known or not (now := self.on_disk(path)):
                     continue
                 known[str(path)] = now
-                files.append({**self.labelled(path, root), "from": len(folders), "size": now[0], "time": now[1], "away": now[2]})
+                files.append({**self.labelled(path, root, more), "from": len(folders), "size": now[0], "time": now[1], "away": now[2]})
             folders.append({"name": name, "path": str(root), "count": len(files) - n, "there": root.is_dir(), "mine": str(root) in kept["folders"]})
         self.heard_of = {os.path.abspath(p) for p, now in known.items() if now}
         got = {"own": own, "files": files, "folders": folders, "liked": kept["liked"], "groups": self.lanes()}
@@ -890,14 +890,15 @@ class Desk:
             yield Path(path).name, Path(path), True
 
     def lanes(self):
-        """The template's group for each kind of loop."""
+        """The template's group for each kind of loop. There are four, and the others you have."""
         names = [n for n, _ in (self.report[1] or {}).get("groups", [])]
-        return {lane: next((n for n in names if n.strip().lower() in called.split()), lane) for lane, called in sounds.CALLED.items()}
+        found = {sounds.lane_in(n): n for n in reversed(names)}
+        return {lane: found.get(lane, lane) for lane in (*sounds.LANES, *sounds.MORE) if lane in sounds.LANES or lane in found}
 
-    def labelled(self, path, root):
-        if (path, root) not in self.labels:          # reading thousands of names again would hold up the window
-            self.labels[path, root] = sounds.about(path, root, self.base)
-        return self.labels[path, root]
+    def labelled(self, path, root, more):
+        if (path, root, more) not in self.labels:    # reading thousands of names again would hold up the window
+            self.labels[path, root, more] = sounds.about(path, root, self.base, more)
+        return self.labels[path, root, more]
 
     @staticmethod
     def on_disk(path):
@@ -1200,7 +1201,9 @@ class Desk:
         with self.lock:
             self.busy += 1
             try:
-                got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")), lanes=bool(ask.get("lanes")))
+                lanes = ask.get("lanes")
+                got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")),
+                                    lanes=[x for x in tools.ALL_LANES if x in lanes] if isinstance(lanes, list) else bool(lanes))
                 self.mine_now()
             finally:
                 self.busy -= 1

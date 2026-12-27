@@ -186,6 +186,10 @@ class Loops(Base):
                                ("37-Audio 0002 [2026-03-03 213930]", 0, ""), ("EXTENDED DRONE", 0, "")):
             self.assertEqual((loops.tempo_of(name), loops.key_of(name)), (bpm, key), name)
         self.assertEqual([loops.lane_of(n) for n in ("SO_120_shaker", "warm pad", "birds ambience", "arp loop")], ["perc", "drones", "textures", "loops"])
+        self.assertEqual([loops.lane_of(n, more=loops.MORE) for n in ("SO_120_shaker", "warm pad", "arp loop", "vocal chop", "violin legato", "riser", "bloom")],
+                         ["perc", "drones", "arps", "vox", "strings", "fx", "loops"])
+        self.assertEqual([loops.lane_in(n) for n in ("Pads", "Arps", "arps", "vox", "VOX", "FX", "fx", "Strings", "DRUMS", "")],
+                         ["drones", "loops", "arps", "vox", "", "", "fx", "", "", ""])
         self.assertEqual([loops.key_row(t) for t in ("KEY: Db (Bounce)", "C#/Db PAD", "eb", "F# - Plucky", "birds", "DNB", "DRONES", "one")],
                          [1, 1, 3, 6, None, None, None, None])
 

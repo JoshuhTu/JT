@@ -95,15 +95,18 @@ this page says how, with the app's buttons next to it. You need Python 3.8 or ne
 
 ## 1. Make your template (once)
 
-In the app, the **Template** tab does this for you. **Set up a new template…** makes one
-with what you tick:
+In the app, the **Template** tab does this for you. **Set up a new template…** first asks
+what you play from: **Multitracks**, **Loops and instruments**, or **Both**. That ticks
+what suits it, and you can change any of it:
 
 - **BPM clicks**, in Arrangement View and as scenes in Session View.
 - **Cues and counts** to start by hand. They come from your guide pack when you have one
   in your folder, like MultiTracks' Click and Guide Samples, or else from the voice in
   Settings.
 - **Drones, textures, loops and percussion**: groups with empty tracks to drop your own
-  on, and a row for every key in Session View.
+  on, and a row for every key in Session View. **Arps, strings, vox and FX** are there
+  too, for a set you play from loops. The Template tab can also add any of these to the
+  template you have.
 - **Groups for your songs' stems**, from drums to choir.
 - **Busses**: see below.
 
@@ -271,12 +274,13 @@ Syncing adds each one once. If you rename or delete it in Ableton, it stays that
 Turn on **Loops** at the top of the Songs or Setlist tab, or press `L`, to put loops
 under a song. Turn it off to get the usual page back, with the loops still in the song.
 
-Each loop has a row of its own in its group: perc, loops, drones or textures. Click a
+Each loop has a row of its own in its group: perc, loops, drones or textures, and arps,
+strings, vox or fx if your template has those. Their names are in small letters, so
+that a group called `FX` or `STRINGS` is still for your songs' stems. Click a
 section in the row to add the loop there or take it out. As many as you like can play
 at once. Below that is everything you can pick from:
 
-- **Your template**: the tracks in its `perc`, `loops`, `drones` and `textures`
-  groups. The app uses the clip for the song's key, and moves another one if that's missing.
+- **Your template**: the tracks in those groups. The app uses the clip for the song's key, and moves another one if that's missing.
 - **Splice**: loops you downloaded with the Splice app. New ones show up by themselves.
 - **Loops folder**: sounds you put in a folder called `Loops`, next to `Songs`.
 - Any other folder, with **Add a sample folder**.

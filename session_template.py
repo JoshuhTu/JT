@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 import session_builder as sb
 import session_busses
-from session_loops import CALLED, on_lane
+from session_loops import MORE, lane_in, on_lane
 from session_sync import envelope, points_of, value, value_at
 
 CUES = "LIVE CUES"
@@ -34,7 +34,12 @@ SAY, NUMBERS = sb.SAY, sb.NUMBERS
 FLOW_COLORS = {(4, 4): 9}            # the others get 25, like Live's own colors in a row
 # The groups for what you play live, and the tracks in them to start with. They're in small letters, so that no song's stems go there.
 LANES = [("drones", 42, ("drone 1", "drone 2")), ("textures", 44, ("texture 1", "texture 2")), ("loops", 33, ("loop 1", "loop 2", "loop 3")),
-         ("perc", 49, ("perc 1", "perc 2"))]
+         ("perc", 49, ("perc 1", "perc 2")),
+         # these are for a set you play from loops, so they only come if you ask
+         ("arps", 0, ("arp 1", "arp 2", "arp 3")), ("strings", 6, ("strings 1", "strings 2", "strings 3")), ("vox", 12, ("vox 1", "vox 2")),
+         ("fx", 13, ("fx 1", "fx 2"))]
+ALL_LANES = [row[0] for row in LANES]
+FEW_LANES = [lane for lane in ALL_LANES if lane not in MORE]
 PADS = "DRONES/LOOPS"
 KEYS = ("C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B")
 METERS = [(4, 4), (3, 4), (2, 4), (5, 4), (6, 4), (6, 8), (9, 8), (12, 8), (5, 8), (7, 8)]
@@ -456,10 +461,10 @@ class Template:
 
     def add_lanes(self, only=None):
         """A group each for drones, textures, loops and percussion, with a few tracks to drop clips on. Returns the ones it added.
-        `only` names the ones you want."""
+        `only` names the ones you want, which can be others too."""
         groups = self.tracks.findall("GroupTrack")
-        there = {value(g, "Name/EffectiveName").strip().lower() for g in groups}
-        missing = [row for row in LANES if (only is None or row[0] in only) and not there & set(CALLED[row[0]].split())]
+        there = {lane_in(self.name(g)) for g in groups}
+        missing = [row for row in LANES if row[0] in (FEW_LANES if only is None else only) and row[0] not in there]
         inner = next((t for t in self.tracks.findall("AudioTrack") if value(t, "DeviceChain/AudioOutputRouting/Target") == "AudioOut/GroupTrack"
                       and not self.is_tool(t)), None)
         plain = [g for g in groups if not self.is_tool(g)]
@@ -473,6 +478,9 @@ class Template:
         after, fresh = every[every.index(plain[0]) - 1] if every.index(plain[0]) else None, []
         if after is None or value(after, "TrackGroupId", "-1") != "-1" and not self.is_tool(after):
             after = [t for t in every if t.tag != "ReturnTrack"][-1]
+        mine = [g.get("Id") for g in groups if lane_in(self.name(g))]
+        beside = [t for t in every if t.get("Id") in mine or self.parent(t) in mine]
+        after = beside[-1] if beside else after      # with the ones you have
         for name, color, inside in missing:
             group = after = self.clone(like, name, after)
             for path, v in (("Color", color), ("TrackUnfolded", True), ("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0)):
@@ -489,9 +497,8 @@ class Template:
 
     def drop_groups(self, keep):
         """Take out the groups for instruments that aren't in `keep`, with the tracks in them."""
-        lanes = {name for names in CALLED.values() for name in names.split()}
         for g in self.groups():
-            if self.name(g).strip().lower() not in lanes and self.name(g) not in keep:
+            if not lane_in(self.name(g)) and self.name(g) not in keep:
                 for t in [t for t in self.tracks if t is g or self.parent(t) == g.get("Id")]:
                     self.tracks.remove(t)
 
@@ -813,12 +820,13 @@ def set_up(base, voice=""):
 
 
 def choices(want=None):
-    """What goes in a new template: {clicks, cues, lanes: [...], groups: [...], busses}. Everything, unless `want` says so."""
+    """What goes in a new template: {clicks, cues, lanes: [...], groups: [...], busses}. Unless `want` says so, that's all but the
+    groups for a set you play from loops."""
     want = want if isinstance(want, dict) else {}
     every = starter_groups()
-    some = lambda key, all_of: [x for x in all_of if x in want[key]] if isinstance(want.get(key), list) else all_of
+    some = lambda key, all_of, usual=None: [x for x in all_of if x in want[key]] if isinstance(want.get(key), list) else usual or all_of
     kind = want.get("busses")
-    return {"clicks": want.get("clicks") is not False, "cues": want.get("cues") is not False, "lanes": some("lanes", [row[0] for row in LANES]),
+    return {"clicks": want.get("clicks") is not False, "cues": want.get("cues") is not False, "lanes": some("lanes", ALL_LANES, FEW_LANES),
             "groups": some("groups", every), "busses": kind if kind in session_busses.KINDS else "group"}
 
 
@@ -1027,10 +1035,10 @@ def tempo_scenes(live):
     return sum(re.fullmatch(r"\s*\d+(\.\d+)?\s*bpm\s*", value(s, "Name"), re.I) is not None for s in live.live.iterfind("Scenes/Scene"))
 
 
-def missing_lanes(live):
+def missing_lanes(live, of=FEW_LANES):
     """The groups for what you play live that a template doesn't have."""
-    there = {live.name(g).strip().lower() for g in live.tracks.findall("GroupTrack")}
-    return [name for name, *_ in LANES if not there & set(CALLED[name].split())]
+    there = {lane_in(live.name(g)) for g in live.tracks.findall("GroupTrack")}
+    return [lane for lane in of if lane not in there]
 
 
 def new_clicks(base):

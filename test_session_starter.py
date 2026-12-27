@@ -334,6 +334,42 @@ class Whole(unittest.TestCase):
         self.assertEqual((self.groups(), got["name"]), ([], "Starter"))
         self.assertEqual(self.list(), {"Starter": True, "Small band night": False})
 
+    def test_a_set_you_play_from_loops(self):
+        """No groups for stems, and more kinds of loops. Songs with stems still build, and none of those land among the loops."""
+        got = tools.start(self.base, {"lanes": tools.ALL_LANES, "groups": []}, "Loops")
+        self.assertEqual(got["lanes"], ["drones", "textures", "loops", "perc", "arps", "strings", "vox", "fx"])
+        self.assertEqual([g for g in self.groups() if "FLOWS" not in g], got["lanes"])
+        self.assertEqual({session_busses.usual(x) for x in ("vox", "arps", "strings")}, {"VOX", "KEYS"})
+        song = self.base / "Songs" / "Ant"
+        for name in ("Vox 1", "Strings 1", "FX 1", "Arp 1", "Drums"):
+            self.wav(song / f"{name}.wav")
+        self.wav(self.base / "Loops" / "Slow choir chop 120 C.wav")
+        (song / "song.txt").write_text("bpm: 120\nkey: C\nloops: Loops/Slow choir chop 120 C.wav @ Chorus\nSections:\nVerse 4\nChorus 4\n")
+        for layout in ("", "songs"):
+            als, notes = sb.build([sb.read_song(song)], "Set " + layout, self.base / "template.als", self.base / "Cues", self.base / "Out", layout=layout)
+            tracks, name = tools.opened(als).find("LiveSet/Tracks"), lambda t: value(t, "Name/EffectiveName")
+            names = {g.get("Id"): name(g) for g in tracks.findall("GroupTrack")}
+            where = {(name(t), names.get(value(t, "TrackGroupId"), "")) for t in tracks.findall("AudioTrack")
+                     for c in t.iterfind("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip")}
+            home = "Ant" if layout else ""
+            self.assertLessEqual({*((x, home) for x in ("Vocals 1", "Strings 1", "Fx 1", "Arp 1", "Drums")), ("Slow choir chop C", "vox")}, where)
+            self.assertFalse([n for n in notes if "which group" in n])
+
+    def test_more_groups_later(self):
+        tools.start(self.base)
+        desk = app.Desk(self.base)
+        self.assertEqual((desk.template()["missing"], desk.template()["more"]), ([], ["arps", "strings", "vox", "fx"]))
+        self.assertEqual(list(desk.lanes()), ["perc", "loops", "drones", "textures"])
+        got = desk.prepare({"lanes": ["arps", "fx", "kazoo"]})
+        self.assertEqual((got["lanes"], got["template"]["more"]), (["arps", "fx"], ["strings", "vox"]))
+        self.assertEqual([g for g in self.groups() if "FLOWS" not in g][:7], ["drones", "textures", "loops", "perc", "arps", "fx", "DRUMS"])
+        self.assertEqual(list(desk.lanes()), ["perc", "loops", "drones", "textures", "arps", "fx"])
+        self.assertEqual((got["template"]["homes"]["fx"], got["template"]["homes"]["synth"]), ("FX", "SYNTH"))      # stems go where they did
+        self.wav(self.base / "Loops" / "Slow arp 90.wav")
+        self.wav(self.base / "Loops" / "Choir chop 90.wav")
+        self.assertEqual({x["name"]: x["lane"] for x in desk.loops({})["files"]}, {"Slow arp": "arps", "Choir chop": "loops"})
+        self.assertEqual(desk.prepare({"lanes": ["arps"]})["lanes"], [])
+
     def test_nonsense_you_want(self):
         for odd in (None, 3, [], {"lanes": "all", "groups": {"DRUMS": 1}, "busses": "bus", "clicks": "x"}, {"lanes": None}):
             self.assertEqual(tools.choices(odd), tools.choices())

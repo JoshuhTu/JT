@@ -8,14 +8,13 @@ from collections import Counter
 
 import session_builder as sb
 import session_busses
-from session_loops import CALLED
+from session_loops import lane_in
 from session_sync import value
 
 LAYOUT = "songs"                 # what a set's record calls it
 OUT, MIXER = session_busses.OUT, session_busses.MIXER
 COLORS = (9, 15, 19, 24, 20, 12, 17, 14, 22, 26, 2, 25)      # far apart next to each other
 MAIN = ("AudioOut/Main", "AudioOut/Master")
-LANES = {name for names in CALLED.values() for name in names.split()}
 
 
 class Folders:
@@ -40,7 +39,7 @@ class Folders:
 
     def places(self):
         """The groups of the template that aren't there to play live from."""
-        return [g for g in self.live.groups() if self.live.name(g).strip().lower() not in LANES and self.live.parent(g) == "-1"]
+        return [g for g in self.live.groups() if not lane_in(self.live.name(g)) and self.live.parent(g) == "-1"]
 
     def all(self):
         """The songs' groups. In a set that was built before, that's any group you don't have in your template."""

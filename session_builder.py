@@ -1936,6 +1936,11 @@ class LiveSet:
         songs = self.folders.made if self.folders else []
         return [g for g in self.tracks.findall("GroupTrack") if not self.is_tool(g) and not any(g is x for x in songs)]
 
+    def only_loops(self):
+        """Whether your template has groups for loops, and none for stems. Then stems stay out of them all."""
+        names = [self.name(g) for g in self.groups()]
+        return bool(names) and all(loop_tools().lane_in(n) for n in names)
+
     @staticmethod
     def parent(track):
         el = track.find("TrackGroupId")
@@ -1945,6 +1950,8 @@ class LiveSet:
         """'arp' among your live loops isn't the place for a stem called Arp, if there's a group for those."""
         if not self.name(track).islower() or self.parent(track) == "-1":
             return False
+        if loop_tools().more_of(self, track) or self.only_loops():
+            return True
         home = self.home_group(family(self.name(track)) or loop_tools().sort_of(self, track))
         return home is not None and not self.name(home).islower() and self.parent(track) != home.get("Id")
 
@@ -2030,11 +2037,12 @@ class LiveSet:
         """Whether your template has a group with this name."""
         return (self.folders.model if self.folders else self).named_group(name) is not None
 
-    def track(self, label, flag="", taken=(), group="", midi=False, shared=False):
+    def track(self, label, flag="", taken=(), group="", midi=False, shared=False, own=False):
         """The track for this name, or a new copy of 'Stem'.
 
         `taken` holds tracks this song already uses, so two stems never overlap.
-        `group` is the one you asked for, if you did. `shared` ones are for every song.
+        `group` is the one you asked for, if you did. `shared` ones are for every song. `own` audio, which
+        isn't a stem, can go with your loops.
         """
         if self.folders and not shared and kind(label) == "stem":
             return self.folders.track(label, taken, group, midi)
@@ -2049,7 +2057,7 @@ class LiveSet:
         val(t, "DeviceChain/Mixer/Speaker/Manual", True)      # STEM can be muted, this one can't
         val(t, "Color", color(label))
         if asked is None and not apart and kind(label) == "stem":
-            asked = self.home_group(family(label))
+            asked = self.home_group(family(label), own=own)
         friend = self.relative(label, asked)
         if asked is not None and friend is None:     # an empty group, or one with only MIDI tracks in it
             val(t, "TrackGroupId", asked.get("Id"))
@@ -2083,7 +2091,7 @@ class LiveSet:
         mine = {w for w in words(label) if not w.isdigit()}
         return max(near, key=lambda t: len(mine & set(words(self.name(t)))), default=None)
 
-    def home_group(self, sort, picks=None):
+    def home_group(self, sort, picks=None, own=False):
         """The group for this family of instruments. Lower-case groups tend to hold textures you play live, so they come last."""
         if not sort:
             return None
@@ -2092,10 +2100,12 @@ class LiveSet:
             return None
         if said and self.named_group(said) is not None:
             return self.named_group(said)
+        if self.only_loops() and not own:
+            return None
         def members(g):
             return [t for t in self.originals if self.parent(t) == g.get("Id") and kind(self.name(t)) == "stem"]
         for small in (False, True):
-            here = [g for g in self.groups() if self.name(g).islower() == small]
+            here = [g for g in self.groups() if self.name(g).islower() == small and self.name(g).strip() not in loop_tools().MORE]
             for want in [sort] + INSTEAD.get(sort, "").split():
                 named = next((g for g in here if family(self.name(g)) == want), None)
                 if named is not None:
@@ -2661,7 +2671,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
     loose = [live.name(t) for t in live.added[added:] if live.parent(t) == "-1" and kind(live.name(t)) == "stem"
              and not any(label == live.name(t) and group.lower() == NO_GROUP for label, group in song.routes.values())]
-    if loose and live.groups():
+    if loose and live.groups() and not live.only_loops():
         say("I couldn't tell which group these belong in: " + ", ".join(loose) + ". Pick one in the app: click the track, then Group.")
     if lengths:
         bar = bar_beats(song.sections[-1].sig)

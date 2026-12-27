@@ -8,7 +8,7 @@ import copy
 import re
 
 import session_builder as sb
-from session_loops import CALLED
+from session_loops import lane_in
 from session_sync import value
 
 KINDS = ("group", "returns", "audio")
@@ -17,7 +17,7 @@ TOOLS = ("CLICK", "GUIDE")          # these have a bus whatever you pick, so nob
 COLORS = {"DRUMS": 14, "BASS": 2, "GUITARS": 9, "KEYS": 19, "VOX": 17, "DRONES": 42, "CLICK": 13, "GUIDE": 13}
 KINDS_OF = {"drums": "DRUMS", "percussion": "DRUMS", "bass": "GUITARS", "acoustic": "GUITARS", "electric": "GUITARS", "keys": "KEYS", "synth": "KEYS",
             "strings": "KEYS", "brass": "KEYS", "fx": "KEYS", "vocals": "VOX", "choir": "VOX"}
-LANES_OF = {"perc": "DRUMS", "loops": "KEYS", "drones": "DRONES", "textures": "DRONES"}
+LANES_OF = {"perc": "DRUMS", "loops": "KEYS", "drones": "DRONES", "textures": "DRONES", "arps": "KEYS", "strings": "KEYS", "vox": "VOX", "fx": "KEYS"}
 OUT = "DeviceChain/AudioOutputRouting"
 SENDS = "DeviceChain/Mixer/Sends"
 LETTERS = "ABCDEFGHIJKL"            # Live has room for twelve return tracks
@@ -27,7 +27,7 @@ MIXER = ("DeviceChain/Mixer/Volume/Manual", "DeviceChain/Mixer/Pan/Manual", "Dev
 
 def usual(name):
     """The bus for a group with this name."""
-    lane = next((lane for lane, names in CALLED.items() if name.strip().lower() in names.split()), "") if name.islower() else ""
+    lane = lane_in(name) if name.islower() else ""
     return LANES_OF.get(lane) or KINDS_OF.get(sb.family(name)) or "KEYS"
 
 
