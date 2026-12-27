@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -17,6 +18,7 @@ from unittest import mock
 import session_app as app
 import session_builder as sb
 from test_session_builder import TEMPLATE
+from test_session_loops import with_loops
 
 
 def tone(path, seconds=1, level=8000):
@@ -218,6 +220,70 @@ class Server(unittest.TestCase):
         self.assertEqual(app.sb.template_of(new, path).read_bytes(), renamed)
         self.assertIn(b'Value="Kit"', gzip.decompress(new.read_bytes()))
         self.assertEqual(len(list((self.dir / "Templates").glob("*.als"))), 2)
+
+    def test_loops_to_pick_from(self):
+        tone(self.dir / "Loops/Drones/warm C 72bpm.wav", 4)
+        drone = self.dir / "drone.wav"
+        tone(drone, 32)
+        (self.dir / "template.als").write_bytes(gzip.compress(with_loops(TEMPLATE).replace("/drone.wav", str(drone)).encode()))
+        home = self.dir / "me"
+        tone(home / "Splice/sounds/packs/Haze/HZ_120_shaker_dust.wav", 4)
+        tone(home / "Splice/sounds/packs/Haze/kick_01.wav", 0.2)              # one hit isn't a loop
+        ask = lambda **x: json.loads(self.ask("/api/loops", x)[1])
+        with mock.patch.object(Path, "home", return_value=home):
+            got = ask()
+            self.assertEqual([(q["name"], q["lane"], q["midi"], q["missing"]) for q in got["own"]],
+                             [("Altar", "drones", False, True), ("sus", "drones", True, False), ("p2", "drones", False, False),
+                              ("neroli", "loops", False, True), ("p2", "loops", False, True), ("RIMS", "perc", False, True)])
+            self.assertEqual(sorted((Path(q["path"]).name, q["lane"], q["bpm"], q["key"], got["folders"][q["from"]]["name"]) for q in got["files"]),
+                             [("HZ_120_shaker_dust.wav", "perc", 120, "", "Splice"), ("warm C 72bpm.wav", "drones", 72, "C", "Loops folder")])
+            self.assertEqual(ask(stamp=got["stamp"]), {"stamp": got["stamp"], "same": True})
+            # the window can read those, and nothing else
+            token = f"?token={self.token}&path="
+            for path, status in ((drone, 200), (home / "Splice/sounds/packs/Haze/HZ_120_shaker_dust.wav", 200), (self.dir / "secret.txt", 404)):
+                self.assertEqual(self.ask("/api/file" + token + urllib.parse.quote(str(path)))[0], status, path)
+            # what you like, and folders of your own, are remembered
+            more = self.dir / "My samples"
+            tone(more / "tamb 90.wav", 3)
+            self.assertEqual(ask(like="p2 > drones", on=True)["liked"], ["p2 > drones"])
+            with mock.patch.object(app, "pick_folder", return_value=str(more) + "/"):
+                self.assertEqual(ask(add=True)["folders"][-1], {"name": "My samples", "path": str(more), "count": 1, "there": True, "mine": True})
+            again = app.Desk(self.dir).loops({})
+            self.assertEqual((again["liked"], len(again["folders"]), len(again["files"])), (["p2 > drones"], 3, 3))
+            got = ask(like="p2 > drones", on=False, drop=str(more))
+            self.assertEqual((got["liked"], len(got["files"])), ([], 2))
+
+    def test_loops_in_a_song(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(with_loops(TEMPLATE).encode()))
+        path = self.dir / "Songs/One/song.txt"
+        path.write_text("title: One\nbpm: 120\nkey: E\nSections:\nVerse 2\nChorus 2\nVerse 2\n")
+        folder = str(path.parent)
+        text = "p2 > drones @ Verse, Verse #2; RIMS > perc @ Chorus (beats, session only)"
+        self.assertEqual(self.ask("/api/save", {"folder": folder, "settings": {"loops": text}})[0], 200)
+        self.assertIn(f"loops: {text}\n", path.read_text())
+        als = Path(json.loads(self.ask("/api/build", {"folder": folder})[1])["path"])
+        clips = [gzip.decompress(p.read_bytes()).count(b'Value="/drone.wav"') for p in (self.dir / "template.als", als)]
+        self.assertGreater(clips[1], clips[0])
+        # editing the map takes them along, and says which ones have no place left
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Verse 1", 2, "", 0], ["Verse 2", 2, "", 2]]})[1])
+        self.assertEqual((got.get("gone"), got.get("cues"), got.get("loops")), ([], [], ["RIMS @ Chorus"]), got)
+        self.assertIn("loops: p2 > drones @ all\n", path.read_text())
+
+    def test_a_template_for_single_songs(self):
+        main = self.dir / "template.als"
+        main.write_bytes(gzip.compress(TEMPLATE.encode()))
+        self.assertEqual(json.loads(self.ask("/api/library")[1])["song template"], "template.als")
+        single = self.dir / "template(song).als"
+        single.write_bytes(gzip.compress(TEMPLATE.replace('Value="Drums"', 'Value="Kit"').encode()))
+        self.assertEqual(json.loads(self.ask("/api/library")[1])["song template"], single.name)
+        with mock.patch.object(app, "show") as show:
+            self.ask("/api/open", {"template": "song"})
+            self.ask("/api/open", {"template": True, "how": "finder"})
+        self.assertEqual([x.args for x in show.call_args_list], [(single, "live"), (main, "finder")])
+        (self.dir / "Songs/One/song.txt").write_text("bpm: 120\nSections:\nVerse 1\n")
+        song = json.loads(self.ask("/api/build", {"folder": str(self.dir / "Songs/One")})[1])["path"]
+        self.assertIn(b'Value="Kit"', gzip.decompress(Path(song).read_bytes()))
 
     def test_opening_a_folder_with_a_song_txt(self):
         with tempfile.TemporaryDirectory() as other:

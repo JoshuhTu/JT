@@ -373,7 +373,7 @@ span.tname{height:auto;line-height:28px}span.tname:hover{background:none}
 <div class="line"><button class="btn go" onClick="{{ tpl.open }}" disabled="{{ tpl.gone }}">Open in Ableton</button><button class="btn" onClick="{{ tpl.find }}" disabled="{{ tpl.gone }}">Show in Finder</button><span style="flex: 1 1 320px">Change what you like, then save it with Command-S. This page updates by itself.</span></div>
 <sc-if value="{{ tpl.news }}" hint-placeholder-val="{{ false }}"><div class="line" role="status"><strong style="color: var(--good)">{{ tpl.newsAt }}</strong><span class="any" style="flex: 1 1 320px">{{ tpl.news }}</span></div></sc-if>
 <sc-if value="{{ tpl.says }}" hint-placeholder-val="{{ false }}"><div class="line any" role="alert">{{ tpl.says }}</div></sc-if>
-<div class="line soft">Everything you build from now on starts from this version. Sets you’ve already built keep the version they were made with.</div></section>
+<div class="line soft">Everything you build from now on starts from this version. Sets you’ve already built keep the version they were made with.</div><div class="line"><span class="any" style="flex: 1 1 320px">{{ tpl.oneSays }}</span><sc-if value="{{ tpl.one }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ tpl.openOne }}">Open {{ tpl.oneName }}</button><button class="btn" onClick="{{ tpl.findOne }}">Show in Finder</button></sc-if></div></section>
 <div class="tplgrid"><sc-if value="{{ tpl.any }}" hint-placeholder-val="{{ true }}"><section class="card" aria-label="Tracks in your template"><div class="row" style="justify-content: space-between; margin-bottom: 10px"><h2 class="disp">Tracks</h2><button class="btn" onClick="{{ tpl.foldAll }}">{{ tpl.foldLabel }}</button></div>
 <div class="trk head soft" aria-hidden="true"><i></i><span>Name</span><span>Type</span><span>Goes to</span><span>Volume</span></div><sc-for list="{{ tpl.rows }}" as="t" hint-placeholder-count="14"><div class="trk" data-off="{{ t.off }}" style="padding-left: {{ t.pad }}"><i style="background: {{ t.bg }}"></i><sc-if value="{{ t.group }}" hint-placeholder-val="{{ false }}"><button class="fold" onClick="{{ t.flip }}" aria-expanded="{{ t.open }}"><svg aria-hidden="true" width="9" height="9" viewBox="0 0 10 10" style="transform: rotate({{ t.turn }})"><path d="M2 0l7 5-7 5z" fill="currentColor"></path></svg><b class="cut">{{ t.name }}</b><span class="soft num">{{ t.count }}</span></button></sc-if><sc-if value="{{ t.plain }}" hint-placeholder-val="{{ true }}"><span class="cut">{{ t.name }}</span></sc-if><span class="soft">{{ t.kind }}</span><span class="soft cut" title="{{ t.out }}">{{ t.out }}</span><span class="soft num">{{ t.level }}</span></div></sc-for></section></sc-if>
 <section class="card"><h2 class="disp" style="margin-bottom: 10px">What the app needs from it</h2><sc-for list="{{ checks }}" as="c" hint-placeholder-count="4"><div class="line"><strong style="flex: 0 0 66px; color: {{ c.ink }}">{{ c.state }}</strong><span style="flex: 1 1 200px">{{ c.text }}</span></div></sc-for>
@@ -978,7 +978,7 @@ const loopSound = (q, how, to) => {
   const lane = how.group || q.group ? laneOf(how.group || q.group) : q.lane, warp = how.warp || q.warp || (lane === 'perc' ? 'beats' : 'complex');
   if (!q.own) {
     const own = majorOf(q.key), up = own === null || to.key === null || how.stay || lane === 'perc' ? 0 : nearest(to.key - own), known = how.bpm || q.bpm;
-    return { path: q.path, warp, up, vol: 1, cut: (long) => {
+    return { path: q.path, warp, up, vol: 10 ** (-12 / 20), cut: (long) => {
       const bpm = (known || (isStill(lane) ? to.bpm : guessBpm(long, to.bpm) || to.bpm)) * timesOf(known, to.bpm), beats = long * bpm / 60, bar = isStill(lane) && !known ? to.bar : 4, whole = Math.round(beats / bar) * bar;
       const loop = whole && Math.abs(beats - whole) < 0.02 * beats ? whole : beats >= bar ? Math.max(1, Math.floor(beats / bar)) * bar : beats;
       return [0, loop * 60 / bpm, loop];
@@ -1316,7 +1316,7 @@ const playPlan = (song, arr, click, { hand, then, joined } = {}) => {
   for (const z of song.under || []) {                       // loops follow the preview: the key and tempo the song was recorded in
     const where = []; let at = 0; arr.forEach(({ s }) => { const b = at + SECTIONS[s][1] * BB; if (s && s in z.at) where.push([at, b]); at = b; });
     if (!where.length) continue;
-    const bpm = tempo.filter((q) => q[0] <= where[0][0] + 1e-6).pop()[1] * scale, to = { bpm, bar: BB, key: majorOf(song.key) }, sound = z.item.demo ? { vol: 1 } : loopSound(z.item, z, to), file = !sound ? null : z.item.demo ? {} : z.fileAt(sound.path);
+    const bpm = tempo.filter((q) => q[0] <= where[0][0] + 1e-6).pop()[1] * scale, to = { bpm, bar: BB, key: majorOf(song.key) }, sound = z.item.demo ? { vol: 0.8 } : loopSound(z.item, z, to), file = !sound ? null : z.item.demo ? {} : z.fileAt(sound.path);
     if (sound && !file) { lost.push(z.name); continue; }
     if (sound) tracks.push({ name: 'loop ' + z.id, label: z.name, group: 'loops: ' + z.lane, role: 'loop', vol: sound.vol, file: file.path ? file : undefined, loop: { parts: where.map(([a, b]) => [T(a), T(b)]), sound: { ...sound, said: z.bpm }, bpm, make: z.item.demo && ((ctx) => standIn(ctx, z.item, bpm, to.key)), lay: (beats) => loopRuns(where, beats, isStill(z.lane), bpm, BB, T) } });
   }
@@ -1621,11 +1621,11 @@ class Component extends DCLogic {
     } catch (e) { /* hello says so when the app has stopped */ } finally { this.peeking = false; }
   }
   tplVals(st) {
-    const t = APP ? this.lib.template : { version: 'Ableton Live 12.4.17', rows: EXAMPLE_TEMPLATE }, rows = t.rows || [], open = st.unfolded || {}, groups = rows.filter((r) => r.kind === 'Group'), all = groups.length > 0 && groups.every((g) => open[g.id]);
+    const t = APP ? this.lib.template : { version: 'Ableton Live 12.4.17', rows: EXAMPLE_TEMPLATE }, rows = t.rows || [], single = APP ? this.lib['song template'] || 'template.als' : 'template(song).als', open = st.unfolded || {}, groups = rows.filter((r) => r.kind === 'Group'), all = groups.length > 0 && groups.every((g) => open[g.id]);
     const clock = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), day = (s) => { const d = new Date(s * 1000); return d.toDateString() === new Date().toDateString() ? 'today' : 'on ' + d.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }); };
     const by = Object.fromEntries(rows.map((r) => [r.id, r])), above = (r) => (by[r.in] ? [by[r.in], ...above(by[r.in])] : []), inside = (r) => rows.filter((q) => q.in === r.id).length;
-    const go = (how) => async () => { if (!APP) return; try { await api('open', { template: true, how }); this.setState({ tplSays: '' }); } catch (e) { this.setState({ tplSays: e.message }); } };
-    return { saved: t.error ? 'I can’t read it.' : (t.saved ? 'Saved ' + day(t.saved) + ' at ' + clock(t.saved) + ' in ' : 'Saved in ') + (t.version || 'Ableton Live'), open: go('live'), find: go('finder'), gone: !!t.error && !t.saved, says: st.tplSays || '',
+    const go = (how, which = true) => async () => { if (!APP) return; try { await api('open', { template: which, how }); this.setState({ tplSays: '' }); } catch (e) { this.setState({ tplSays: e.message }); } };
+    return { saved: t.error ? 'I can’t read it.' : (t.saved ? 'Saved ' + day(t.saved) + ' at ' + clock(t.saved) + ' in ' : 'Saved in ') + (t.version || 'Ableton Live'), open: go('live'), find: go('finder'), one: single !== 'template.als', oneName: single, openOne: go('live', 'song'), findOne: go('finder', 'song'), oneSays: single !== 'template.als' ? 'Build song starts from ' + single + '. Setlists start from template.als. Loops and clicks come from template.als for both.' : 'Want a simpler template just for single songs? Save it as template(song).als next to template.als, and Build song starts from that one.', gone: !!t.error && !t.saved, says: st.tplSays || '',
       news: (t.news || {}).text || '', newsAt: t.news ? 'Updated at ' + clock(t.news.at) : '', any: rows.length > 0, foldLabel: all ? 'Close all groups' : 'Open all groups', foldAll: () => this.setState({ unfolded: all ? {} : Object.fromEntries(groups.map((g) => [g.id, true])) }),
       rows: rows.filter((r) => above(r).every((g) => open[g.id])).map((r) => ({ name: r.name, kind: r.kind, out: r.out || (r.in ? 'Its group' : ''), bg: liveColour(r.color), off: !!r.off, pad: above(r).length * 18 + 'px', group: r.kind === 'Group', plain: r.kind !== 'Group', count: inside(r), open: !!open[r.id], turn: open[r.id] ? '90deg' : '0deg',
         level: r.off ? 'Off' : r.level === null ? '−∞ dB' : (r.level > 0 ? '+' : '') + String(r.level).replace('-', '−') + ' dB', flip: () => this.setState({ unfolded: { ...open, [r.id]: !open[r.id] } }) })) };
@@ -1865,12 +1865,12 @@ class Component extends DCLogic {
     if (on || !window.AudioContext) { this.setState({ loopHears: '', loopWaits: '' }); return; }
     this.halt(); this.player.wake(song.rate || 48000); this.setState({ loopHears: q.id, loopWaits: q.id, failed: '' });
     try {
-      const sound = q.demo ? { vol: 1 } : loopSound(q, how, { bpm, bar: song.sig[0] * 4 / song.sig[1], key: majorOf(key) });
+      const sound = q.demo ? { vol: 0.4 } : loopSound(q, how, { bpm, bar: song.sig[0] * 4 / song.sig[1], key: majorOf(key) });
       if (!sound) throw Error('Give the song a key first, so I know which clip of ' + q.name + ' to play.');
       const file = q.demo ? null : q.disk[sound.path]; if (!q.demo && !file) throw Error('I can’t find the audio of ' + q.name + ' on this Mac.');
       for (let first = true; file && file.away; first = false) { const got = await api('fetch', { paths: [file.path], start: first }); if (this.hears !== turn) return; file.away = got.left.length > 0; if (got.missed.length) throw Error(q.name + ' didn’t arrive from Dropbox. Try again in a moment.'); if (file.away) await new Promise((r) => setTimeout(r, 1000)); if (this.hears !== turn) return; }
       const { buffer } = q.demo ? standIn(this.player.ctx, q, bpm, majorOf(key)) : await this.player.loop(file, { ...sound, said: how.bpm }, bpm);
-      if (this.hears === turn) { this.player.hear(buffer, sound.vol * this.state.volume); this.setState({ loopWaits: '' }); }
+      if (this.hears === turn) { this.player.hear(buffer, Math.min(1, sound.vol * 2.5) * this.state.volume); this.setState({ loopWaits: '' }); }
     } catch (e) { if (this.hears === turn) this.setState({ loopHears: '', loopWaits: '', failed: e.name === 'Error' && !/^(empty|full)$/.test(e.message) ? e.message : 'I couldn’t play ' + q.name + '.' }); }
   }
   hushLoop() { this.hears = null; this.player.hush(); if (this.state.loopHears) this.setState({ loopHears: '', loopWaits: '' }); }
@@ -2472,7 +2472,7 @@ class Component extends DCLogic {
       const tune = q.own ? (!q.keyed ? (q.keys.length === 1 && lane !== 'perc' && to.key !== null ? (how.stay || !nearest(to.key - q.keys[0]) ? 'In ' + NOTES[q.keys[0]] : NOTES[q.keys[0]] + ' → ' + NOTES[to.key] + ' (' + signed(nearest(to.key - q.keys[0])) + ')') : 'No key') : to.key === null ? 'Needs a song key' : 'In ' + key) : own === null || lane === 'perc' ? 'No key' : how.stay ? 'Stays in ' + q.key : shift ? q.key + ' → ' + said(to.key, /m$/.test(q.key)) + ' (' + signed(shift) + ')' : q.key === key ? 'In ' + key : q.key + ', fits ' + key;
       return { sound, speed, tune, off: pace && !q.own && !isStill(lane) ? Math.abs(goal - pace) : 0, away: Math.abs(q.own ? 0 : shift), up };
     };
-    const from = (q) => q.gone ? 'Not in your library' : q.own ? 'Your template, ' + q.group : (shelf.folders[q.from] || {}).name + (q.in ? ', ' + q.in : '');
+    const from = (q) => q.gone ? 'Not in your library' : q.own ? 'Your template, ' + q.group : (shelf.folders[q.from] || {}).name + (q.in ? ', ' + q.in.replace(/ \/ (loops|samples|audio)$/i, '') : '');
     const ear = (q, x) => { const hearing = st.loopHears === q.id, lost = q.gone || q.missing; return { hearing, deaf: !!q.midi || !!lost, icon: hearing ? 'M1 1h8v8H1z' : 'M2 0l8 5-8 5z', hearAria: (hearing ? 'Stop ' : 'Listen to ') + q.name, hearTip: q.midi ? 'A MIDI loop plays an instrument in Live, so you can only hear it there' : lost ? 'Its audio file isn’t on this Mac' : hearing ? 'Stop' : 'Listen, in ' + key + ' at ' + tidy(bpm) + ' BPM', hear: () => this.hearLoop(q, x || plain) }; };
     // ---- one row for each loop, in the group it goes in
     const say = (x, s, view) => has(x, s, view) ? '' : s in x.at ? ', only in ' + SAID[SHOWN.find((w) => w !== view)] : ', not here';

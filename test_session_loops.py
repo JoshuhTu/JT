@@ -54,25 +54,29 @@ def tempo(els):
     return [round(loops.pace_of(el)) for el in els]
 
 
+def with_loops(text):
+    """A template with some loops in it."""
+    note = MIDI_CLIP.replace('Name Value="old"', 'Name Value="{}"').replace('<Color Value="1"/>', '<Color Value="1"/><Annotation Value=""/><Disabled Value="false"/>') \
+        .replace('<LoopOn Value="true"/>', '<LoopOn Value="true"/><StartRelative Value="0"/>')
+    mine = [group(50, "drones"),
+            playing(inside(track(51, "Altar"), 50), *(clip(f"KEY: {k}", f"/altar {k}.wav", beats=40, start=20, bpm=60) for k in "CEA")),
+            playing(inside(midi_track(52, "sus"), 50), *(note.format(k) for k in ROWS)),
+            playing(inside(track(53, "p2"), 50), *(clip(k, "/drone.wav", p, 32, 60) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
+            group(60, "loops"),
+            playing(inside(track(61, "neroli"), 60), *(clip(k, "/neroli.wav", p) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
+            playing(inside(track(62, "p2"), 60), clip("one", "/one.wav"), "", ""),
+            group(70, "perc"),
+            playing(inside(track(71, "RIMS"), 70), *(clip("RIMS", "/rims.wav", bpm=60, volume=2) for _ in ROWS))]
+    blank = "".join(slots("", "", ""))
+    text = re.sub("<MainSequencer>", "<MainSequencer>" + blank, text)
+    return text.replace("<ReturnTrack", "".join(mine) + "<ReturnTrack", 1).replace(
+        "<Transport>", "<Scenes>" + "".join(SCENE.format(k, n) for k, n in enumerate(ROWS)) + "</Scenes><Transport>")
+
+
 class Loops(Base):
     def setUp(self):
         super().setUp()
-        note = MIDI_CLIP.replace('Name Value="old"', 'Name Value="{}"').replace('<Color Value="1"/>', '<Color Value="1"/><Annotation Value=""/><Disabled Value="false"/>') \
-            .replace('<LoopOn Value="true"/>', '<LoopOn Value="true"/><StartRelative Value="0"/>')
-        mine = [group(50, "drones"),
-                playing(inside(track(51, "Altar"), 50), *(clip(f"KEY: {k}", f"/altar {k}.wav", beats=40, start=20, bpm=60) for k in "CEA")),
-                playing(inside(midi_track(52, "sus"), 50), *(note.format(k) for k in ROWS)),
-                playing(inside(track(53, "p2"), 50), *(clip(k, "/drone.wav", p, 32, 60) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
-                group(60, "loops"),
-                playing(inside(track(61, "neroli"), 60), *(clip(k, "/neroli.wav", p) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
-                playing(inside(track(62, "p2"), 60), clip("one", "/one.wav"), "", ""),
-                group(70, "perc"),
-                playing(inside(track(71, "RIMS"), 70), *(clip("RIMS", "/rims.wav", bpm=60, volume=2) for _ in ROWS))]
-        blank = "".join(slots("", "", ""))
-        text = re.sub("<MainSequencer>", "<MainSequencer>" + blank, gzip.decompress(self.template.read_bytes()).decode())
-        text = text.replace("<ReturnTrack", "".join(mine) + "<ReturnTrack", 1).replace(
-            "<Transport>", "<Scenes>" + "".join(SCENE.format(k, n) for k, n in enumerate(ROWS)) + "</Scenes><Transport>")
-        self.template.write_bytes(gzip.compress(text.encode()))
+        self.template.write_bytes(gzip.compress(with_loops(gzip.decompress(self.template.read_bytes()).decode()).encode()))
 
     def check_valid(self, root, project):
         """The template's own loops stay where they are, and their Session View clips are all at the start."""
@@ -233,7 +237,7 @@ class Loops(Base):
         def levels():
             live = sb.LiveSet(als, self.template)
             return {live.name(t): (value(t, "DeviceChain/Mixer/Speaker/Manual", "true"), round(float(value(t, loops.FADER, "1")), 2)) for t in live.tracks}
-        self.assertEqual([levels()[n] for n in ("neroli", "sus", "shaker")], [("true", .25), ("true", .25), ("true", levels()["shaker"][1])])
+        self.assertEqual([levels()[n] for n in ("neroli", "sus", "shaker")], [("true", .25), ("true", .25), ("true", .25)])
         sync.remember(als, "Set", text, songs, log)
 
         def pull(root):

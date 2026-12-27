@@ -35,6 +35,10 @@ You need Python 3.8 or newer. There is nothing else to install.
 python3 session_builder.py check
 ```
 
+If you want a simpler template for single songs, save it as `template(song).als` next
+to `template.als`. Building one song then starts from that one, and setlists still
+start from `template.als`. Loops and BPM clicks come from `template.als` for both.
+
 ## 2. Add a song
 
 Put the stems in a folder such as `Songs/Way Maker`, then draft its settings:
@@ -162,6 +166,44 @@ new tracks: Pad > KEYS; Lead synth (MIDI) > SYNTH/ARP; Talkback
 ```
 
 Syncing adds each one once. If you rename or delete it in Ableton, it stays that way.
+
+### Loops, percussion, drones and textures
+
+Turn on **Loops** at the top of the Songs or Setlist tab, or press `L`, to put loops
+under a song. Turn it off to get the usual page back, with the loops still in the song.
+
+Each loop has a row of its own in its group: perc, loops, drones or textures. Click a
+section in the row to add the loop there or take it out. As many as you like can play
+at once. Below that is everything you can pick from:
+
+- **Your template**: the tracks in its `perc`, `loops`, `drones` and `textures`
+  groups. The app uses the clip for the song's key, and moves another one if that's missing.
+- **Splice**: loops you downloaded with the Splice app. New ones show up by themselves.
+- **Loops folder**: sounds you put in a folder called `Loops`, next to `Songs`.
+- Any other folder, with **Add a sample folder**.
+
+Samples get their tempo and key from their file names, such as `shaker 72bpm` or
+`HZ_70_pluck_Gmaj`. One-shots in the Splice folder are left out. If a tempo is wrong
+or missing, click the loop and fill in **Recorded at**. **Tempo** hides samples that are
+too far from the song, 10 BPM to begin with. Half and double time count too.
+
+Loops are warped to the song's tempo, perc in Beats and the rest in Complex, and moved
+to its key. Click a loop to change either. Press play on a sound to hear it that way.
+MIDI loops play an instrument in Live, so you can only hear those there.
+
+A loop goes in the view you're looking at: Arrangement, Session, or Both. **Send to
+Session** and **Send to Arrangement** copy them over. New loop tracks from a sample, or
+with their fader all the way down in the template, start at -12 dB. After that, syncing
+leaves your faders alone.
+
+In `song.txt` or on a setlist line it's `loops`:
+
+```text
+loops: neroli > loops @ Verse 1, Chorus #2; Loops/shaker 72bpm.wav > perc @ all (beats); Altar > drones @ Bridge (session only)
+```
+
+In the brackets you can put `beats` or `complex`, `own key`, a tempo such as `72 bpm`, and
+`arrangement only` or `session only`.
 
 ## 3. Build it
 

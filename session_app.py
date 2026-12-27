@@ -1164,6 +1164,8 @@ class Desk:
     def open(self, ask):
         if ask.get("template"):
             path, how = self.base / "template.als", "finder" if ask.get("how") == "finder" else "live"
+            if ask["template"] == "song":            # the one for single songs
+                path = sb.song_template(path)
             if not path.exists():
                 raise Refused("There's no template.als in your Session Builder folder.")
             self.template()                          # so I can tell what you change

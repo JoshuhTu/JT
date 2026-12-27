@@ -413,9 +413,10 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
         track, clip, audio, rel = got
         if use.label not in live.homes:              # you ride the template's faders, and a loop you picked should be heard
             sb.val(track, "DeviceChain/Mixer/Speaker/Manual", True)
-            if float(value(track, FADER, "1")) <= DOWN:
+            down = float(value(track, FADER, "1")) <= DOWN
+            if down or use.file:                     # samples are recorded much louder than stems
                 sb.val(track, FADER, START)
-                raised.append(use.name)
+            raised += [use.name] * down
         here.append(track)
         live.homes = {**live.homes, use.label: track}
         size = float(value(clip, "Loop/LoopEnd")) - float(value(clip, "Loop/LoopStart"))
