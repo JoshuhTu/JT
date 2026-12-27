@@ -82,7 +82,7 @@ function broken(e) {
 
 async function pick({ pick: number, what, prompt, many }) {
   const say = { message: prompt, buttonLabel: 'Choose', properties: what === 'folder' ? ['openDirectory', 'createDirectory'] : ['openFile', ...(many ? ['multiSelections'] : [])],
-    ...(what === 'folder' ? {} : { filters: [{ name: 'Audio', extensions: AUDIO }] }) };
+    ...(what === 'folder' ? {} : { filters: [what === 'set' ? { name: 'Ableton sets', extensions: ['als'] } : { name: 'Audio', extensions: AUDIO }] }) };
   show();
   const { filePaths } = await dialog.showOpenDialog(win, say).catch(() => ({ filePaths: [] }));
   send({ picked: number, paths: filePaths });
@@ -107,50 +107,62 @@ const close = ({ port, token }) => new Promise((ok) => {
     .on('error', ok).end('{}');
 });
 
+const inside = (folder) => { try { return fs.readdirSync(folder).filter((f) => !f.startsWith('.')); } catch { return []; } };
+// Where a new folder goes when you choose this one: in it, or right here when there's nothing else in it.
+const spot = (picked) => (path.basename(picked) === NAME || !inside(picked).length ? picked : path.join(picked, NAME));
+
+// The folder you work from: { folder, fresh }. A fresh one still has to be set up.
 async function choose(over) {
   for (;;) {
     const say = { message: 'Choose your folder: the one with template.als and Songs in it', buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] };
     const { filePaths: [picked] } = await (over ? dialog.showOpenDialog(over, say) : dialog.showOpenDialog(say)), around = picked && path.dirname(picked);
-    if (!picked || there(picked, 'template.als')) return picked || null;
+    if (!picked) return null;
+    if (there(picked, 'template.als')) return { folder: picked };
     if (there(around, 'template.als')) {
       const n = tell(`Use “${path.basename(around)}” instead?`, `Your template is in there, not in “${path.basename(picked)}”.`, [`Use “${path.basename(around)}”`, 'Choose Another', 'Cancel'], over);
-      if (n === 0) return around;
+      if (n === 0) return { folder: around };
       if (n === 2) return null;
       continue;
     }
-    const n = tell(`There’s no template.als in “${path.basename(picked)}”.`, NAME + ' needs your template to build sets. You can put it in this folder later.', ['Choose Another', 'Use It Anyway', 'Cancel'], over);
-    if (n === 1) return picked;
+    const to = there(picked, 'Songs') ? picked : spot(picked), name = path.basename(picked);
+    if (there(to, 'template.als')) return { folder: to };                 // “Stage Session” in the one you chose
+    const n = to === picked ? tell(`Set up “${name}”?`, 'There’s no template.als in it yet. I’ll put a starter template and its spoken cues in it, and places for your songs and setlists. What’s there now stays.', ['Set Up', 'Choose Another', 'Cancel'], over)
+      : tell(`Make a new folder in “${name}”?`, `There’s no template.als in “${name}”. I’ll make “${NAME}” in it, with a starter template, its spoken cues, and places for your songs and setlists. Everything else in “${name}” stays as it is.`, ['Make It', 'Choose Another', 'Cancel'], over);
+    if (n === 0) return { folder: to, fresh: true };
     if (n === 2) return null;
   }
 }
 
-async function settle(folder) {
+async function settle({ folder, fresh }) {
   const was = server;
   stop();
-  try { await start(folder); } catch (e) {
+  try { await start(folder, fresh ? { new: true } : {}); } catch (e) {
     if (!was && !hello) return broken(e);
-    if (was) { await start(was.folder).catch(broken); if (win) win.loadURL(server.url); }
+    if (was) { await start(was.folder).catch(broken); if (hello) farewell(); show(); if (win) win.loadURL(server.url); }
     return tell('I can’t use that folder.', String(e.message || e).slice(0, 600), ['OK'], hello || win);
   }
   keep('app.json', { ...kept('app.json'), folder });
-  if (hello) { const old = hello; hello = null; old.destroy(); }
+  if (hello) farewell();
   if (win) { win.loadURL(server.url); show(); } else open();
 }
+const farewell = () => { const old = hello; hello = null; old.destroy(); };
 
 async function moveHome() {
   if (hello) return hello.show();
   if (now.unsaved) return tell('Save your changes first.', 'Then change the folder.');
   show();
-  const folder = await choose(win);
-  if (folder && folder !== server.folder) await settle(folder);
+  const got = await choose(win);
+  if (!got || got.folder === server.folder) return;
+  if (got.fresh) welcome({ busy: true });                                 // it takes a little while, so say what it's doing
+  await settle(got);
 }
 
-// The first time, or when the folder isn't there any more.
-function welcome(found, lost) {
-  hello = new BrowserWindow({ width: 620, height: 520, resizable: false, fullscreenable: false, maximizable: false, show: false, title: NAME, titleBarStyle: 'hiddenInset',
+// The first time, or when the folder isn't there any more. `at` is where a new one would go.
+function welcome({ found = '', lost = '', busy = false } = {}) {
+  hello = new BrowserWindow({ width: 640, height: 560, resizable: false, fullscreenable: false, maximizable: false, closable: !busy, show: false, title: NAME, titleBarStyle: 'hiddenInset',
     backgroundColor: GROUNDS.stage, webPreferences: { preload: path.join(__dirname, 'preload.js'), spellcheck: false } });
-  hello.facts = { found: found || '', lost: lost || '', fonts: path.join(PROGRAM, 'app/fonts/fonts.css') };
-  hello.once('ready-to-show', () => hello.show());
+  hello.facts = { found, lost, busy, at: path.join(TRIED ? path.join(TRIED, 'Music') : app.getPath('music'), NAME), fonts: path.join(PROGRAM, 'app/fonts/fonts.css') };
+  hello.once('ready-to-show', () => hello && hello.show());
   hello.on('closed', () => { hello = null; if (!server && !quitting) app.quit(); });
   hello.loadFile(path.join(__dirname, 'welcome.html'));
 }
@@ -212,27 +224,43 @@ const DO = {
   live: () => send('live'),
   quit: () => app.quit(),
   welcome: () => hello && hello.facts,
-  use: () => settle(hello.facts.found),
-  choose: async () => { const folder = await choose(hello); if (folder) await settle(folder); },
+  use: () => settle({ folder: hello.facts.found }),
+  make: () => settle({ folder: hello.facts.at, fresh: true }),           // set_up leaves what's there alone, so this also opens one you made before
+  put: async () => { const { filePaths: [picked] } = await dialog.showOpenDialog(hello, { message: 'Choose where your Stage Session folder goes', buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] }); if (picked) hello.facts.at = spot(picked); return hello.facts; },
+  choose: async () => { const got = await choose(hello); if (!got) return; if (got.fresh) hello.webContents.send('now', { busy: true }); await settle(got); },
   now: facts,
 };
 ipcMain.handle('do', (e, word) => {
-  if (![hello, panel].some((w) => w && e.sender === w.webContents) || !Object.hasOwn(DO, word)) return null;
+  if (![hello, panel].some((w) => w && !w.isDestroyed() && e.sender === w.webContents) || !Object.hasOwn(DO, word)) return null;
   if (panel && e.sender === panel.webContents && word !== 'now') panel.hide();
   return DO[word]();
 });
 
+// Something from a menu. The page has these on its keys too, and gets a key first: what it leaves comes here (see sessionAct there).
+async function act(name, how) {
+  if (!server || hello) return show();
+  if (!win || !win.isVisible()) show();
+  const field = await run(`window.sessionAct && sessionAct(${JSON.stringify(name)}, ${!!(how && how.triggeredByAccelerator)})`);
+  if (field && win) win.webContents[name]();                              // you're typing, so undo that
+}
+
 function menus() {
-  const live = { label: 'Open Last Set in Ableton', enabled: !!now.last, click: DO.live }, line = { type: 'separator' };
+  const line = { type: 'separator' }, up = !!server, live = { label: 'Open Last Set in Ableton', enabled: !!now.last, click: DO.live };
+  const does = (label, name, key) => ({ label, enabled: up, ...(key ? { accelerator: 'Cmd+' + key } : {}), click: (_, __, how) => act(name, how) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, line, { label: 'Settings…', accelerator: 'Cmd+,', enabled: !!server, click: DO.settings }, line,
+    { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, line, { label: 'Settings…', accelerator: 'Cmd+,', enabled: up, click: DO.settings }, line,
       { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers' }, { role: 'unhide' }, line, { role: 'quit', label: 'Quit ' + NAME }] },
-    { label: 'File', submenu: [live, line, { label: 'Show My Folder in Finder', enabled: !!server, click: () => shell.openPath(server.folder) },
-      { label: 'Change My Folder…', enabled: !!server, click: moveHome }, line, { role: 'close', label: 'Close Window' }] },
-    { role: 'editMenu' },
-    { label: 'View', submenu: [{ role: 'reload' }, line, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, line, { role: 'togglefullscreen' }] },
+    { label: 'File', submenu: [does('Save', 'save', 'S'), does('Build', 'build', 'B'), line, live, line, { label: 'Show My Folder in Finder', enabled: up, click: () => shell.openPath(server.folder) },
+      { label: 'Change My Folder…', enabled: up, click: moveHome }, line, { role: 'close', label: 'Close Window' }] },
+    { label: 'Edit', submenu: [does('Undo', 'undo', 'Z'), does('Redo', 'redo', 'Shift+Z'), line, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, line,
+      does('Duplicate Section', 'copy', 'D'), does('Move Section Earlier', 'earlier'), does('Move Section Later', 'later'), does('Rename', 'rename', 'R'), does('Take Out', 'drop'), line, does('Search', 'find', 'F')] },
+    { label: 'Create', submenu: [does('Add Empty Section', 'section', 'I'), does('Add Track', 'track', 'T'), does('Add Cue at Playhead', 'cue')] },
+    { label: 'Playback', submenu: [does('Play or Stop', 'play'), does('Carry On from Where It Stopped', 'carry'), does('Play Selected Section', 'launch'), does('Go to Start', 'home'), line, does('Solo Track', 'solo'), does('Mute Track', 'mute')] },
+    { label: 'View', submenu: [does('Songs', 'songs', '1'), does('Setlist', 'setlist', '2'), does('Template', 'template', '3'), line, does('Arrangement', 'arr'), does('Session', 'ses'), does('Both', 'both'), does('Loops', 'loops'), line,
+      does('Zoom In', 'zoomIn'), does('Zoom Out', 'zoomOut'), line, { role: 'zoomIn', label: 'Bigger Text' }, { role: 'zoomOut', label: 'Smaller Text' }, { role: 'resetZoom', label: 'Normal Text' }, line,
+      { label: 'Reload', enabled: up, click: () => win && win.webContents.reload() }, { role: 'togglefullscreen' }] },
     { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: 'Show Log', click: () => shell.showItemInFolder(path.join(HOME, 'log.txt')) }] },
+    { role: 'help', submenu: [does('Keyboard Shortcuts', 'help'), line, { label: 'Show Log', click: () => shell.showItemInFolder(path.join(HOME, 'log.txt')) }] },
   ]));
   if (MAC) app.dock.setMenu(Menu.buildFromTemplate([live]));
 }
@@ -292,8 +320,8 @@ async function begin() {
   }
   icon();
   const { folder } = kept('app.json');
-  if (folder && there(folder)) return settle(folder);
-  welcome(old && there(old.folder) ? old.folder : '', folder);
+  if (folder && there(folder)) return settle({ folder });
+  welcome({ found: old && there(old.folder) ? old.folder : '', lost: folder });
 }
 
 if (!app.requestSingleInstanceLock({ version: app.getVersion(), build: BUILD })) app.quit();

@@ -147,7 +147,7 @@ input.big{flex:1 1 260px;min-width:0;height:1.25em;padding:0 6px;margin-left:-6p
 .c5{flex:0 0 184px;gap:4px;flex-wrap:wrap;padding:3px 4px}.heads .c5{padding:0 4px}.c5 .cue{position:static;width:auto;max-width:100%;border-radius:var(--q)}.c5 .cue.auto{container-type:normal;border-radius:0}.c5 .cue.num{margin-left:3px}.cue.plus{width:28px;border-radius:var(--q);background:var(--sunk);text-align:center;font-weight:650}.cue.plus:hover{background:var(--btn2)}
 .shade{position:fixed;inset:0;z-index:20}
 .pop{position:fixed;z-index:21;width:min(368px,calc(100vw - 16px));overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--R);background:var(--panel);box-shadow:0 0 0 1px var(--line),0 14px 44px rgba(0,0,0,.38);animation:in .16s both}.pop h2{font-size:20px}.pop p{margin:0}.wrong{color:var(--bad)}.wrong:empty{display:none}
-.shade.dim{background:rgba(0,0,0,.45)}.pop.help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(880px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:18px 20px;gap:14px;animation:none}.helps{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:18px 32px}.helps h3{margin:0 0 4px;font-size:15px;font-weight:650}.helps dl{margin:0}.helps dl>div{display:flex;gap:12px;align-items:center;min-height:30px;border-top:1px solid var(--line)}.helps dt{flex:0 0 108px;display:flex;gap:4px}.helps dd{margin:0;flex:1 1 0;min-width:0}kbd{min-width:24px;padding:1px 6px;border-radius:5px;background:var(--btn);font:600 13px/20px inherit;font-family:inherit;text-align:center}
+.shade.dim{background:rgba(0,0,0,.45)}.pop.help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(880px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:18px 20px;gap:14px;animation:none}.helps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:18px 32px}.helps h3{margin:0 0 4px;font-size:15px;font-weight:650}.helps dl{margin:0}.helps dl>div{display:flex;gap:12px;align-items:center;min-height:30px;border-top:1px solid var(--line)}.helps dt{flex:0 0 108px;display:flex;gap:4px}.helps dd{margin:0;flex:1 1 0;min-width:0}kbd{min-width:24px;padding:1px 6px;border-radius:5px;background:var(--btn);font:600 13px/20px inherit;font-family:inherit;text-align:center}
 .chips{display:flex;flex-wrap:wrap;gap:5px;max-height:128px;overflow:auto}.chip{min-height:28px;padding:0 10px;border:0;border-radius:var(--r);background:var(--btn);font-size:13px}.chip:hover{background:var(--btn2)}.chip[aria-pressed=true]{background:var(--thumb);color:var(--thumbink);font-weight:600}
 .gang{position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:var(--c);opacity:.6}.app[data-look=colour] .gang{background:var(--ink);opacity:.35}
 .fold{flex:1;min-width:0;height:100%;min-height:0;padding:0 4px;margin-left:-4px;border:0;border-radius:var(--r);background:none;display:flex;align-items:center;gap:8px;font-weight:650;text-align:left;overflow:hidden;white-space:nowrap}.fold svg{flex:none;transition:transform .2s}.fold i{flex:none;width:10px;height:10px;border-radius:3px;background:var(--c)}.app[data-look=colour] .paint .fold i{box-shadow:0 0 0 1.5px var(--on)}
@@ -1829,7 +1829,7 @@ class Component extends DCLogic {
     return api('hello?unsaved=' + (this.lastTold ? 1 : 0)).then((got) => { if (got.stamp !== window.SESSION_STAMP && !this.unsaved() && !this.state.playing && !this.making && this.state.step < 0) location.reload(); }).catch((e) => this.setState({ failed: e.message }));
   }
   componentDidMount() {
-    this.typed = (e) => this.keyed(e); window.sessionAct = (name) => this.act(name);      // the second is for the Mac app's menus
+    this.typed = (e) => this.keyed(e); window.sessionAct = (name, key) => this.fromMenu(name, key);
     this.pressed = (e) => { this.byTab = false; const view = e.target.closest && e.target.closest('.view'); if (view) this.pane = view.id === 'sesview' ? 'ses' : 'arr'; }; document.addEventListener('pointerdown', this.pressed, true);
     this.changed = (e) => { if (!this.byTab && e.target.tagName === 'SELECT') e.target.blur(); }; document.addEventListener('change', this.changed);      // so the keys go back to the grid
     this.scrolled = (e) => { const id = e.target.id; if (id === 'arrview' || id === 'sesview') this.left.set(this.spot(id), [e.target.scrollLeft, e.target.scrollTop]); };
@@ -1875,6 +1875,13 @@ class Component extends DCLogic {
     const name = arrow ? (e.shiftKey ? '' : e.altKey ? { left: 'earlier', right: 'later', up: 'songUp', down: 'songDown' }[arrow] : arrow) : e.altKey ? '' : key === ' ' ? (e.shiftKey ? 'carry' : 'play') : { Enter: 'launch', Delete: 'drop', Backspace: 'drop', Home: 'home', End: 'end', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut' }[key] || (e.shiftKey ? '' : { a: 'arr', b: 'both', l: 'loops', u: 'fold', s: 'solo', m: 'mute', 0: 'mute', c: 'cue' }[low]);
     if (!name || (e.repeat && !arrow && !/^zoom/.test(name))) return;
     if (this.can(name)) does(name);
+  }
+  // From the Mac app's menus. A key that comes back that way is one the page left alone, so while you type it stays that way. True: undo what you typed.
+  fromMenu(name, key) {
+    const el = document.activeElement, typing = !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(range|checkbox)$/.test(el.type)));
+    if (typing && /do$/.test(name)) return true;
+    if (!(typing && key) || /^(save|songs|setlist|template|help)$/.test(name)) this.act(name);
+    return false;
   }
   // Whether there's something for it to do here. A key that does nothing is left to the page.
   can(name) { return name === 'help' || (name === 'save' && !!this.state.map) || (name === 'find' ? !!(document.getElementById('loopfind') || document.getElementById('find')) : this.viewing() && !this.state.loading && !!this.nav); }
@@ -1927,7 +1934,7 @@ class Component extends DCLogic {
   get from() { return this.starts[this.state.view === 'set' ? 'set' : 'song']; }
   set from(beat) { this.starts[this.state.view === 'set' ? 'set' : 'song'] = beat; }
   showHelp(on) { if (on) this.opener = document.activeElement; this.setState({ help: on }, () => { const el = on ? document.getElementById('helpx') : this.opener; if (el && el.isConnected && el.focus) el.focus(); }); }
-  goTab(id) { clearTimeout(this.timer); this.halt(); this.hushLoop(); this.hushTrial(); this.setState({ view: id, loopPick: '', shop: null, keep: null, step: -1, sent: false, failed: '' }, () => this.check()); }
+  goTab(id) { clearTimeout(this.timer); this.halt(); this.hushLoop(); this.hushTrial(); this.setState({ view: id, help: false, pop: null, loopPick: '', shop: null, keep: null, step: -1, sent: false, failed: '' }, () => this.check()); }
   // Undo keeps what it took back, until you change something else. `side` is 'past' for the song and 'setPast' for the setlist.
   undone(side, rest, was) { const kept = this.redos[side]; this.redos[side] = { at: rest, list: [...(kept && kept.at === this.state[side] ? kept.list : []), was] }; }
   putBack() {

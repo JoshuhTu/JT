@@ -3,11 +3,14 @@
 <style>
 :root{--ground:#17151a;--panel:#221f26;--btn:#393441;--btn2:#484252;--ink:#f6f2ee;--soft:#b9b1be;--go:#ff6b5c;--go2:#ff8779;--focus:#8fb7ff}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;padding:58px 48px 40px;display:flex;flex-direction:column;background:var(--ground);color:var(--ink);font:15px/1.5 Barlow,'Avenir Next',system-ui,sans-serif;-webkit-app-region:drag;user-select:none;cursor:default}
+body{margin:0;height:100vh;padding:58px 48px 36px;display:flex;flex-direction:column;background:var(--ground);color:var(--ink);font:15px/1.5 Barlow,'Avenir Next',system-ui,sans-serif;-webkit-app-region:drag;user-select:none;cursor:default}
 .strip{display:flex;gap:3px;height:34px;margin-bottom:34px}.strip i{border-radius:5px;background:var(--k)}
 h1{margin:0 0 10px;font:600 44px/1.05 'Barlow Condensed','Avenir Next Condensed',sans-serif;letter-spacing:-.01em}
 p{margin:0;max-width:56ch;color:var(--soft)}
 .found{margin-top:24px;padding:14px 16px;border-radius:9px;background:var(--panel);overflow-wrap:anywhere}.found b{display:block;font-weight:600}.found span{color:var(--soft);font-size:14px}
+.found{display:flex;align-items:center;gap:14px}.found div{flex:1;min-width:0}.found button{flex:none;min-height:34px;padding:0 14px;font-size:14px}
+#gets{margin-top:18px}ul{margin:4px 0 0;padding:0 0 0 18px;color:var(--soft)}li{margin:3px 0}li::marker{color:var(--go)}
+.busy{margin-top:26px;height:6px;border-radius:3px;background:var(--panel);overflow:hidden}.busy i{display:block;width:30%;height:100%;border-radius:3px;background:var(--go);animation:go 1.6s ease-in-out infinite alternate}@keyframes go{to{margin-left:70%}}@media (prefers-reduced-motion:reduce){.busy i{animation:none;width:100%;opacity:.6}}
 .row{margin-top:auto;display:flex;gap:10px}
 button{-webkit-app-region:no-drag;min-height:40px;padding:0 20px;border:0;border-radius:6px;background:var(--btn);color:var(--ink);font:600 15px Barlow,system-ui,sans-serif;transition:background .15s}
 button:hover{background:var(--btn2)}button.go{background:var(--go);color:var(--ground)}button.go:hover{background:var(--go2)}button:disabled{opacity:.55}
@@ -16,20 +19,38 @@ button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 </style></head>
 <body>
 <div class="strip" aria-hidden="true"><i style="--k:#a49dab;flex:1"></i><i style="--k:#6aa1ff;flex:2"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#6aa1ff;flex:2"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#b195ff;flex:3"></i><i style="--k:#ff7a6b;flex:2"></i><i style="--k:#a49dab;flex:1"></i></div>
-<h1 id="head">Where are your songs?</h1>
-<p id="text">Stage Session works from one folder: the one with your template.als and your Songs in it. Your songs, setlists and settings stay as they are.</p>
-<div class="found" id="found" hidden><b id="name"></b><span id="path"></span></div>
-<div class="row"><button class="go" id="use" hidden>Use this folder</button><button id="choose">Choose a folder…</button></div>
+<h1 id="head"></h1>
+<p id="text"></p>
+<div class="found" id="found" hidden><div><b id="name"></b><span id="path"></span></div><button id="put" hidden>Change…</button></div>
+<div id="gets" hidden><p>It starts with</p><ul><li>a starter template, with groups for a full band</li><li>spoken cues and a click</li><li>places for your songs and setlists</li></ul></div>
+<div class="busy" id="busy" role="progressbar" aria-label="Setting up" hidden><i></i></div>
+<div class="row" id="row"></div>
 <script>
-const $ = (id) => document.getElementById(id), buttons = [$('use'), $('choose')];
-const ask = (word) => { buttons.forEach((b) => { b.disabled = true; }); app.ask(word).finally(() => buttons.forEach((b) => { b.disabled = false; })); };
-$('use').onclick = () => ask('use'); $('choose').onclick = () => ask('choose');
-app.ask('welcome').then(({ found, lost, fonts }) => {
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: encodeURI('file://' + fonts) }));
-  if (lost) { $('head').textContent = 'I can’t find your folder'; $('text').textContent = 'It was here last time. If it’s on a drive or in Dropbox, connect that and open Stage Session again. If you moved it, choose it where it is now.'; }
-  if (lost || found) { const at = (lost || found).split('/'); $('found').hidden = false; $('name').textContent = at.pop(); $('path').textContent = 'in ' + at.join('/'); }
-  if (found) { $('head').textContent = 'Is this your folder?'; $('text').textContent = 'It’s the one your earlier Session Builder used. Your songs, setlists and settings stay as they are.'; $('use').hidden = false; $('use').focus(); $('choose').textContent = 'Choose another…'; }
-  else $('choose').className = 'go';
+const $ = (id) => document.getElementById(id);
+let facts = {};
+// One of the four things this window can say. Each button is [what it says, what it does].
+function say(which, back) {
+  const { found, lost, at } = facts, busy = which === 'busy', shown = { found, lost, set: at }[which] || '', parts = shown.split('/');
+  const make = ['Set up a new one', () => say('set', which)], choose = (label) => [label, () => ask('choose', which)];
+  const [head, text, buttons] = {
+    set: ['Welcome to ' + document.title, 'It turns your multitracks into sets for Ableton Live 12.4 or newer, with a click, cues and sections. Everything you make goes in one folder:', [['Set it up', () => { say('busy'); ask('make', 'set'); }], back ? ['Back', () => say(back)] : choose('I already have a folder…')]],
+    found: ['Is this your folder?', 'It’s the one your earlier Session Builder used. Your songs, setlists and settings stay as they are.', [['Use this folder', () => ask('use', which)], choose('Choose another…'), make]],
+    lost: ['I can’t find your folder', 'It was here last time. If it’s on a drive or in Dropbox, connect that and open Stage Session again. If you moved it, choose it where it is now.', [choose('Choose a folder…'), make]],
+    busy: ['Setting up', 'I’m making your starter template and its spoken cues. It takes a minute or two.', []],
+  }[which];
+  $('head').textContent = head; $('text').textContent = text; $('found').hidden = !shown; $('name').textContent = parts.pop(); $('path').textContent = 'in ' + parts.join('/').replace(/^\/Users\/[^/]+/, '~');
+  $('put').hidden = $('gets').hidden = which !== 'set'; $('busy').hidden = !busy;
+  $('row').replaceChildren(...buttons.map(([label, job], i) => Object.assign(document.createElement('button'), { textContent: label, onclick: job, className: i ? '' : 'go' })));
+  const first = $('row').firstChild; if (first) first.focus();
+}
+// When it's done this window closes. If it's still here, you cancelled or it didn't work, and it goes back to what it said.
+async function ask(word, which) { document.querySelectorAll('button').forEach((b) => { b.disabled = true; }); await app.ask(word); $('put').disabled = false; say(which, which === 'set' && (facts.found ? 'found' : facts.lost ? 'lost' : '')); }
+$('put').onclick = async () => { facts = (await app.ask('put')) || facts; say('set', facts.found ? 'found' : facts.lost ? 'lost' : ''); };
+app.told((f) => { if (f.busy) say('busy'); });
+app.ask('welcome').then((f) => {
+  facts = f;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: encodeURI('file://' + f.fonts) }));
+  say(f.busy ? 'busy' : f.found ? 'found' : f.lost ? 'lost' : 'set');
 });
 </script>
 </body></html>

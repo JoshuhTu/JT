@@ -1354,7 +1354,8 @@ class Desk:
         if word in ("open", "settings"):
             bring(self.url + ("#settings" if word == "settings" else ""), self.open_now())
         elif word == "live" and self.latest and self.latest.exists():
-            show(self.latest, "live")
+            with contextlib.suppress(Refused):
+                show(self.latest, "live")
         return word != "quit"
 
     def home(self, _):
@@ -1528,7 +1529,9 @@ def voices():
 
 def show(path, how):
     if MAC:
-        subprocess.run(["open"] + {"live": [], "finder": ["-R"], "text": ["-t"]}[how] + [str(path)], check=False)
+        done = subprocess.run(["open"] + {"live": [], "finder": ["-R"], "text": ["-t"]}[how] + [str(path)], check=False)
+        if done.returncode and how == "live":
+            raise Refused("Nothing on this Mac opens Ableton sets. Is Ableton Live in your Applications folder?")
     else:
         raise Refused(f"Open it yourself: {path}")
 

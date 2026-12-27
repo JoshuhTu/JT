@@ -1,4 +1,4 @@
-# JT: Ableton session builder
+# Stage Session
 
 Turns a folder of stems and a short text file into an Ableton Live set that is
 marked up for AbleSet. It can also combine several songs into one setlist.
@@ -14,9 +14,88 @@ For each song it:
 
 > Built sets open in Live 12.4 with real stems, but haven't been tested in AbleSet yet. Listen through a set before you rely on it for a service or show.
 
-You need Python 3.8 or newer. There is nothing else to install.
+## Stage Session, the Mac app
+
+All of this is one Mac app, with its own window and nothing else to install. It needs
+macOS 13 or later, and there's one download for Macs with an Apple chip and one for
+Macs with an Intel processor. The sets it makes open in Ableton Live 12.4 or newer,
+Standard or Suite.
+
+1. Unzip it and drag **Stage Session** to Applications.
+2. Open it. Apple doesn't know who made it yet, so your Mac says no the first time.
+   Go to **System Settings › Privacy & Security**, scroll down and press **Open Anyway**.
+3. **Set it up** makes a `Stage Session` folder in Music, with a starter template,
+   spoken cues, and places for your songs and setlists. **Change…** puts it somewhere
+   else. If you have a folder with `template.als` and `Songs` in it already, choose
+   **I already have a folder…**. If you've used Session Builder, it suggests that one.
+4. Open a song folder, or press **Make a practice song** to try everything first.
+
+Everything stays in that folder as ordinary files. **Settings › Your folder** changes
+the folder, or makes a new one. The three steps in the menu bar open the window or the
+last set you built, and closing the window leaves the app there. **Stage Session ›
+Quit** stops it.
+
+The app has its own copy of the `session_….py` files and of Python, so replacing the
+files in your folder doesn't change it. A new version is a new download.
+
+### Keys
+
+They work like Ableton's where the app does the same thing. Press `?` for the list.
+
+| Key | What it does |
+| --- | --- |
+| Space, ⇧Space | Play from what you selected or stop, carry on from where it stopped |
+| ← →, ↑ ↓ | Section before or after, track above or below. In Session it's the other way round |
+| ⌥← ⌥→, ⌥↑ ⌥↓ | Move the section earlier or later, go to the song before or after |
+| Return, Home | Play the selected section, go to the start |
+| Tab, A, B, L | Switch between Arrangement and Session, Arrangement, both, loops |
+| S, 0, U | Solo or mute the track, open or close its group |
+| +, − | Zoom |
+| C | Add a cue at the playhead |
+| ⌘D, ⌘I, ⌘T | Duplicate the section, add an empty one, add a track |
+| ⌘R, Delete | Rename, or take out, what you selected |
+| ⌘Z, ⇧⌘Z | Undo, redo |
+| ⌘S, ⌘B, ⌘F | Save, build, search |
+| ⌘1, ⌘2, ⌘3, ⌘, | Songs, Setlist, Template, Settings |
+
+**Settings › Keyboard** gives Tab back to moving between buttons. In a browser, ⌘T, ⌘R
+and ⌘1 to ⌘3 belong to the browser.
+
+## How it fits together
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| The builder | Reads a song's stems and text, and writes the Live set | `session_builder.py`, `session_scenes.py` |
+| Tools for it | Template, cues, loops, imports, syncing, timecode, the practice song | the other `session_….py` files |
+| The server | Answers the page: lists your songs, plays files, saves, builds | `session_app.py` |
+| The page | Everything you see and click | `app/index.html` |
+| The Mac app | The window, the menus, the menu bar icon and the first start | `mac/main.js`, `mac/welcome.html` |
+
+An `.als` file is text (XML) in a zip-like wrapper. The builder unpacks your template,
+adds tracks, clips and locators to that text, and packs it up as a new set. The Mac
+app starts the server, and shows the page in its window. The page asks the server for
+things at addresses such as `/api/build`. Nothing leaves your computer.
+
+`python3 -m unittest` tries the builder and the server with made-up songs. To make the
+Mac app, on a Mac or on Linux: `python3 mac/build.py arm64` for Apple chips, `x64` for
+Intel. The zip lands in `mac/out`. `node mac/icons.js` draws its icons,
+`python3 mac/starter.py` makes the starter template from a template of your own, and
+`.github/workflows/mac.yml` tries the app on both kinds of Mac.
+
+# Using it from Terminal
+
+Everything the app does can be done with text files and Terminal too, and the rest of
+this page says how, with the app's buttons next to it. You need Python 3.8 or newer. There is nothing else to install.
 
 ## 1. Make your template (once)
+
+In the app, the **Template** tab does this for you. **Use the starter template** gives
+you one with groups for a full band, a click, cues and BPM clicks. **Use another set…**
+takes a copy of a set of yours: it says what's missing and adds it, and can take out
+clips and locators that songs left in it. **Where your stems go** shows which group each
+kind of stem ends up in, and you can change that.
+
+To make one by hand:
 
 1. In Live 12, open a new set.
 2. Add an audio track named `Stem`. New tracks are copied from it, so set its
@@ -231,30 +310,6 @@ python3 session_builder.py build "Songs/Way Maker"
 The set appears in `Builds`, with its audio copied in. Building again makes a new
 numbered copy, so it never overwrites a set you have edited.
 
-## Stage Session, the Mac app
-
-**Stage Session** is all of this as one Mac app, with its own window and nothing
-else to install. It needs macOS 13 or later, and there's one download for Macs with
-an Apple chip and one for Macs with an Intel processor.
-
-1. Unzip it and drag **Stage Session** to Applications.
-2. Open it. Apple doesn't know who made it yet, so your Mac says no the first time.
-   Go to **System Settings › Privacy & Security**, scroll down and press **Open Anyway**.
-3. Choose your folder: the one with `template.als` and `Songs` in it. If you've used
-   Session Builder, it suggests the same one.
-
-Your folder, songs, setlists and settings stay where they are, and Session Builder
-can still open them. **Settings › Your folder** changes the folder. The three steps in
-the menu bar open the window or the last set you built, and closing the window leaves
-the app there. **Stage Session › Quit** stops it.
-
-The app has its own copy of the `session_….py` files and of Python, so replacing the
-files in your folder doesn't change it. A new version is a new download.
-
-To make the app, on a Mac or on Linux: `python3 mac/build.py arm64` for Apple chips,
-`x64` for Intel. The zip lands in `mac/out`. `node mac/icons.js` draws its icons, and
-each push tries the app on both kinds of Mac (`.github/workflows/mac.yml`).
-
 ## Session Builder, the app from before
 
 On a Mac you can do all of this in a window instead of Terminal. Keep all
@@ -379,7 +434,7 @@ it don't sync back to the setlist, so make it again after you change things.
 
 **Arrangement**, **Session** and **Both** at the top switch how you see a song or
 a setlist, as often as you like. What you selected, changed or are playing stays
-as it is, and each view opens where you left it. The keys are A, S and B.
+as it is, and each view opens where you left it. Tab switches between the first two.
 
 **Settings** has three looks: Stage (dark), Desk (light) and Colour, which gives
 each song its own colour. The app opens in the look and view you used last.

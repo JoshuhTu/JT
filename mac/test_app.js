@@ -15,7 +15,7 @@ const until = async (what, job, ms = 20000) => {
     await wait(100);
   }
 };
-const start = async () => {
+const start = async (home = path.join(work, 'home')) => {
   const from = Date.now();
   const it = await _electron.launch({ executablePath: program, args: [...(source ? [path.resolve(source)] : []), ...(MAC ? [] : ['--no-sandbox'])], env: { ...process.env, SESSION_APP_HOME: home, SESSION_APP_WAIT: '1' } });
   // Answers the app's questions, and keeps what it asked.
@@ -37,9 +37,60 @@ const start = async () => {
 let it, page;
 const snap = async (page, name) => { if (pics) await page.screenshot({ path: path.join(pics, name + '.png') }); };
 const step = (name) => console.log('ok  ' + name);
+// As if you chose it from the menus.
+const menu = (label) => it.evaluate(({ Menu }, label) => { const all = (m) => m.items.flatMap((x) => [x, ...(x.submenu ? all(x.submenu) : [])]), found = all(Menu.getApplicationMenu()).find((x) => x.label === label); if (!found || !found.enabled) throw Error('no ' + label); found.click(); }, label);
+const sections = () => page.evaluate(() => document.querySelectorAll('button.sec').length);
 
 (async () => {
   execFileSync('python3', [path.join(HERE, 'practice.py'), mine]);
+
+  // ---- somebody new
+  const newHome = path.join(work, 'new home'), made = path.join(newHome, 'Music/Stage Session'), from = Date.now();
+  it = await start(newHome);
+  let hello = await it.page('welcome.html');
+  await hello.waitForSelector('text=Welcome to Stage Session');
+  await snap(hello, 'new');
+  await hello.click('text=Set it up');
+  await hello.waitForSelector('text=Setting up');
+  await snap(hello, 'setting up');
+  page = await until('the page', () => it.windows().find((w) => w.url().includes('127.0.0.1')), 200000);
+  await page.waitForSelector('text=No songs yet');
+  console.log(`--  set up in ${((Date.now() - from) / 1000).toFixed(1)} s, with ${fs.existsSync(path.join(made, 'Cues')) ? fs.readdirSync(path.join(made, 'Cues')).length : 'no'} cues`);
+  for (const f of ['template.als', 'Songs', 'Setlists']) assert.ok(fs.existsSync(path.join(made, f)), f);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, 'app.json'))).folder, made);
+  await snap(page, 'no songs');
+  await page.click('text=Make a practice song');
+  await page.waitForSelector('text=Ready to build');
+  step('it sets everything up for somebody new, and makes a song to try');
+
+  await menu('Template');
+  await page.waitForSelector('h2:has-text("Your template")');
+  await snap(page, 'template');
+  if (MAC) assert.ok(await page.waitForSelector('text=LIVE CUES'), 'it says the cues');
+  await menu('Songs');
+  await page.waitForSelector('text=Ready to build');
+  await menu('Keyboard Shortcuts');
+  await page.waitForSelector('text=Play from what you selected');
+  await snap(page, 'shortcuts');
+  await page.keyboard.press('Escape');
+  await menu('Session');
+  await page.waitForSelector('#sesview');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#sesview', { state: 'detached' });
+  step('the menus and the keys do the same things');
+  await it.answer([made]);                                                // the folder it has already: nothing to do
+  await menu('Change My Folder…');
+  await wait(300);
+  await it.answer([work], 'Make It');
+  await menu('Change My Folder…');
+  await until('the second folder', () => fs.existsSync(path.join(work, 'Stage Session/template.als')), 200000);
+  await until('its page', async () => JSON.parse(fs.readFileSync(path.join(newHome, 'app.json'))).folder === path.join(work, 'Stage Session'), 200000);
+  assert.deepEqual((await it.asked()).slice(-1), [`Make a new folder in “${path.basename(work)}”?`]);
+  await until('the other window goes', () => !it.windows().some((w) => w.url().includes('welcome.html')));
+  step('it can set up another folder');
+  it.evaluate(({ app }) => app.quit()).catch(() => {});
+  await it.gone;
+  page = null;
 
   // ---- the first time, with the earlier version still open
   const before = spawn('python3', ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.dirname(HERE))}); import session_app as a
@@ -48,8 +99,8 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   const ended = new Promise((ok) => before.once('exit', ok));
   await new Promise((ok) => before.stdout.once('data', ok));
   it = await start();
-  let hello = await it.page('welcome.html');
-  await hello.waitForSelector('#use:not([hidden])');
+  hello = await it.page('welcome.html');
+  await hello.waitForSelector('text=Use this folder');
   await snap(hello, 'welcome');
   assert.equal(await hello.textContent('#name'), 'My Songs é');
   await ended;
@@ -57,7 +108,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   step('it finds the earlier version’s folder, and closes that version');
 
   await it.answer([path.join(mine, 'Songs')], 'Use “My Songs é”');
-  await hello.click('#choose');
+  await hello.click('text=Choose another…');
   page = await it.page('127.0.0.1');
   page.on('dialog', () => {});                                            // the app answers those itself
   await page.waitForSelector('text=Grace');
@@ -151,8 +202,29 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
     await page.evaluate(() => document.activeElement.blur());
     if (keys('keystroke "z" using command down')) {
       await page.waitForSelector('.top button:has-text("Save")[disabled]');
-      await page.click('button:has-text("Duplicate")');
-      step('Command-Z takes back a change to the song');
+      const n = await sections();
+      keys('keystroke "d" using command down');
+      await until('one more section', async () => await sections() === n + 1);
+      await wait(400);
+      assert.equal(await sections(), n + 1, 'the page and the menu both did it');
+      step('Command-Z takes back a change to the song, and Command-D duplicates a section once');
+      keys('key code 49');
+      await until('Space plays', moves);
+      keys('key code 49');
+      await until('Space stops', async () => !(await moves()));
+      const at = page.url();
+      keys('keystroke "r" using command down');
+      await until('Command-R renames', () => page.evaluate(() => /name$/.test(document.activeElement.id)));
+      keys('keystroke "d" using command down');
+      await wait(400);
+      assert.equal(await sections(), n + 1, 'it duplicated while you type');
+      assert.equal(page.url(), at);
+      keys('key code 53');
+      keys('keystroke "3" using command down');
+      await page.waitForSelector('h2:has-text("Your template")');
+      keys('keystroke "1" using command down');
+      await page.waitForSelector('.disp:has-text("Hope")');
+      step('Space, Command-R and Command-1 to 3 work, and the keys wait while you type');
     }
   }
   await page.click('.top button:has-text("Save")');
