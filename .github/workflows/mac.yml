@@ -2,6 +2,7 @@ name: Mac app
 on:
   push:
     paths: ["mac/**", "app/**", "session_*.py", "test_session_*.py", ".github/workflows/mac.yml"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -9,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}      # Macs cost minutes in a private repository, so there it's only when you ask
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +43,7 @@ jobs:
         with: { name: "pictures ${{ matrix.chip }}", path: "${{ runner.temp }}/pics", retention-days: 3 }
 
   builder:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}      # Macs cost minutes in a private repository, so there it's only when you ask
     runs-on: macos-latest
     timeout-minutes: 12
     steps:
