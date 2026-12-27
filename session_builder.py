@@ -86,6 +86,8 @@ class Song:
     more: list = field(default_factory=list)     # your own empty tracks: [(name, group, whether it's MIDI)]
     counts: str = "start"        # what the made cues count into: 'start' (only the song), 'sections' or nothing
     sound: str = ""              # the click sound this song asks for by name, or the one in Settings
+    loops: list = field(default_factory=list)    # what you put under it from session_loops.py: [Use]
+    lost_loops: list = field(default_factory=list)           # places for them that aren't there, as written
 
     @property
     def flow(self):
@@ -165,7 +167,7 @@ def parse_sig(text):
 
 SETTINGS = {"title", "audio from", "bpm", "original bpm", "time", "key", "play in", "transpose",
             "count-in", "gap", "after", "start at", "leave out", "stem lead-in", "click", "cues", "loop", "tracks", "timecode",
-            "my cues", "new tracks"}
+            "my cues", "new tracks", "loops"}
 SET_ONLY = {"arrangement"}       # what a setlist line can also change: 'arrangement: Verse; Chorus; Verse'
 SECTION = re.compile(r"(?P<name>.+?)\s+(?P<bars>\d+)(?:\s*bars?)?"
                      r"(?P<extra>(?:\s+(?:@[\d.]+|\d+/\d+))*)", re.I)
@@ -387,6 +389,7 @@ def read_song(folder, overrides=None):
     found = find_stems(from_session().audio(folder) if view == "session" else folder)
     stems = leave_out(found, get("leave out"), path)
     placed, misplaced = read_placed(get("my cues"), sections, path)
+    loops_in, lost_loops = loop_tools().read(get("loops"), sections, path) if get("loops") else ([], [])
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -401,7 +404,7 @@ def read_song(folder, overrides=None):
                 placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path),
                 stems=stems, routes=read_routes(found, get("tracks"), path),
                 order=order, recorded_key=get("key"), left_out=get("leave out"),
-                loop=int(loops[1] or 0),
+                loop=int(loops[1] or 0), loops=loops_in, lost_loops=lost_loops,
                 timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
 
 
@@ -556,6 +559,14 @@ def timecode_tools():
     except ImportError as e:
         raise BuildError("Timecode needs session_timecode.py next to session_builder.py.") from e
     return session_timecode
+
+
+def loop_tools():
+    try:
+        import session_loops
+    except ImportError as e:
+        raise BuildError("Loops need session_loops.py next to session_builder.py.") from e
+    return session_loops
 
 
 def long_stems(folder):
@@ -1059,6 +1070,8 @@ class Clip:
     track: object = None
     audio: object = None
     stem: str = ""              # the stem it plays, whatever its track is called
+    loop: dict = None           # for one of your loops: what it goes round, and how
+    like: object = None         # and the clip to copy for it
 
     @property
     def until(self):
@@ -1066,7 +1079,7 @@ class Clip:
 
     @property
     def warp(self):
-        return REPITCH if self.label == TIMECODE else COMPLEX
+        return self.loop["warp"] if self.loop else REPITCH if self.label == TIMECODE else COMPLEX
 
 
 class LiveSet:
@@ -1098,12 +1111,15 @@ class LiveSet:
         if self.main is None:
             raise BuildError(f"'{path}' has no Main track.")
         audio = self.tracks.findall("AudioTrack")
+        self.path, self.lender, self.known = path, None, None
         if template is not None:
             return self.reopen(audio, LiveSet(template))
         self.pattern = next((t for t in audio if words(self.name(t)) == ["stem"]), None)
         clip = None
         if self.pattern is not None:
             clip = self.events(self.pattern).find("AudioClip")
+            if clip is None and self.main_template():    # a small template for songs can use the main one's
+                clip = self.main_template().clip_pattern
         if clip is None:
             raise BuildError("The template needs an audio track named 'Stem' with one audio clip on "
                              "it in Arrangement View. See 'Make your template' in the README.")
@@ -1137,6 +1153,8 @@ class LiveSet:
         self.sections = self.find_sections()
         midi = next(self.tracks.iter("MidiClip"), None)
         self.midi_pattern = None if midi is None else self.emptied(midi)
+        if midi is None and self.main_template():
+            self.midi_pattern = self.main_template().midi_pattern
         if self.sections is not None:
             box = self.section_events()
             for old in list(box):
@@ -1155,6 +1173,130 @@ class LiveSet:
         # Start at the top with looping off, whatever the template was doing.
         val(self.live, "Transport/LoopOn", False)
         val(self.live, "Transport/CurrentTime", 0)
+
+    def main_template(self):
+        """The template next to this one that has what a small one for songs leaves out, or None."""
+        if self.lender is None:
+            main = next((p for p in (self.path.parent / MAIN, self.path.parent.parent / MAIN) if p.is_file()), None)
+            self.lender = LiveSet(main) if main and is_song_template(self.path) else False
+        return self.lender or None
+
+    # ---- loops
+
+    def loops(self):
+        """The loops on this template's own tracks."""
+        if self.known is None:
+            self.known = loop_tools().own_loops(self)
+        return self.known
+
+    def lenders(self):
+        """The templates to look for loops in, this set's own first."""
+        yield self
+        if self.main_template():
+            yield from self.main_template().lenders()
+
+    def box(self, track):
+        """Where a track keeps its clips in Arrangement View."""
+        el = track.find("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events") if track.tag == "MidiTrack" else self.events(track)
+        if el is None:
+            raise BuildError(f"The template's {self.name(track)} track isn't laid out the way I expect. Re-save the template from Live 12.")
+        return el
+
+    def borrow(self, own, source):
+        """A loop's track from another template, in the same group."""
+        there = self.named_group(own.group)
+        same = [t for t in self.tracks if t.tag == own.track.tag and there is not None and self.parent(t) == there.get("Id")
+                and self.name(t).strip().lower() == source.name(own.track).strip().lower()]
+        if same:
+            return same[0]
+        if there is None:
+            group = next(g for g in source.tracks.findall("GroupTrack") if g.get("Id") == source.parent(own.track))
+            there = self.taken_over(group, source)
+            val(there, "TrackGroupId", "-1")
+            returns = self.tracks.find("ReturnTrack")
+            self.tracks.insert(len(self.tracks) if returns is None else list(self.tracks).index(returns), there)
+        t = self.taken_over(own.track, source)
+        val(t, "TrackGroupId", there.get("Id"))
+        self.tracks.insert(max(i for i, x in enumerate(self.tracks) if x is there or self.parent(x) == there.get("Id")) + 1, t)
+        self.added.append(t)
+        return t
+
+    def taken_over(self, track, source):
+        """A copy of another set's track that fits this one: as many scenes and sends, and nothing on it."""
+        t = self.copied(track, source.name(track))
+        for box in [*t.iter("Events"), *t.iterfind("DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value"),
+                    *t.iterfind("TakeLanes/TakeLanes"), *t.iterfind("AutomationEnvelopes/Envelopes")]:
+            for el in [el for el in box if el.tag in ("AudioClip", "MidiClip", "TakeLane", "AutomationEnvelope")]:
+                box.remove(el)
+        for parent in list(t.iter()):                # a knob on your controller keeps its own track
+            for el in parent.findall("KeyMidi"):
+                parent.remove(el)
+        rows = len(self.live.findall("Scenes/Scene"))
+        for slots in [*t.iter("ClipSlotList"), *t.iter("Slots")]:
+            blank = copy.deepcopy(slots[0]) if len(slots) else None
+            for el in list(slots)[rows:]:
+                slots.remove(el)
+            while blank is not None and len(slots) < rows:
+                more = copy.deepcopy(blank)
+                more.set("Id", str(len(slots)))
+                slots.append(more)
+        sends, wanted = t.find("DeviceChain/Mixer/Sends"), len(self.tracks.findall("ReturnTrack"))
+        if sends is not None and len(sends):
+            for el in list(sends)[wanted:]:
+                sends.remove(el)
+            while len(sends) < wanted:
+                more = copy.deepcopy(sends[-1])
+                more.set("Id", str(1 + max(int(x.get("Id")) for x in sends)))
+                for el in more.iter():
+                    if is_pointee(el):
+                        el.set("Id", str(self.new_id()))
+                val(more, "Send/Manual", SEND_OFF)
+                sends.append(more)
+        val(t, "LinkedTrackGroupId", "-1")
+        return t
+
+    def loop_track(self, name, group, taken):
+        """A track for a loop that comes from a file."""
+        if self.named_group(group) is None:
+            for source in self.lenders():
+                own = next((x for x in source.loops() if x.group.lower() == group.lower()), None)
+                if own and source is not self:       # its group comes along, with its own effects
+                    empty = self.borrow(own, source)
+                    self.tracks.remove(empty)
+                    self.added = [t for t in self.added if t is not empty]
+                    break
+        taken = [*taken, *(x.track for x in self.loops())]
+        return self.track(name, "", taken, group if self.named_group(group) is not None else NO_GROUP)
+
+    def add_loop(self, track, label, name, like, at, until, audio, rel, view, soft):
+        """Have a clip go round from beat `at` to `until`."""
+        value = lambda path, default="": getattr(like.find(path), "attrib", {}).get("Value", default)
+        first, last = float(value("Loop/LoopStart", "0")), float(value("Loop/LoopEnd", "0"))
+        start, fade = first + float(value("Loop/StartRelative", "0")), 1.0 if soft and until - at >= 4 and like.tag == "AudioClip" else 0.0
+        about = {"from": first, "to": last, "warp": int(value("WarpMode", "0")), "volume": float(value("SampleVolume", "1")),
+                 "fine": float(value("PitchFine", "0")), "view": view, "drawn": like.find("Envelopes/Envelopes/*") is not None}
+        marks = sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in like.iterfind("WarpMarkers/WarpMarker"))
+        clip = Clip(label, name, rel, float(at), start, start + until - at, marks, int(float(value("PitchCoarse", "0"))), False,
+                    fade, fade, track, audio, "", about, like)
+        self.clips.append(clip)
+        if not self.sketch:
+            self.box(track).append(self.element(clip))
+
+    def looped(self, clip):
+        """One of your loops the way Live writes it."""
+        c, about = copy.deepcopy(clip.like), clip.loop
+        c.set("Id", str(len(self.box(clip.track))))
+        c.set("Time", f"{clip.at:.10g}")
+        for path, value in {"CurrentStart": float(clip.at), "CurrentEnd": float(clip.until), "Loop/LoopOn": True,
+                            "Loop/StartRelative": round_to(clip.start, about) - about["from"], "Name": clip.name,
+                            "Annotation": loop_tools().VIEWS.get(about["view"], ""), "Color": clip.track.find("Color").get("Value"),
+                            "Disabled": about["view"] == "session", "IsSongTempoLeader": False, "FollowAction/FollowActionEnabled": False,
+                            "Fades/CrossfadeInState": 0, "Fade": True}.items():
+            val(c, path, value)
+        for side, beats in (("In", clip.fade_in), ("Out", clip.fade_out)):
+            val(c, f"Fades/Fade{side}Length", beats)
+            val(c, f"Fades/IsDefaultFade{side}", not beats)
+        return c
 
     def first_free_id(self):
         return 1 + max([int(e.get("Id")) for e in self.root.iter() if is_pointee(e)]
@@ -1298,6 +1440,7 @@ class LiveSet:
     def reopen(self, audio, source):
         """Take only the patterns from the template."""
         self.clip_pattern, self.midi_pattern = source.clip_pattern, source.midi_pattern
+        self.lender = source                         # its loops still have their clips where I expect them
         self.pattern = copy.deepcopy(source.pattern)
         self.next_id = self.first_free_id()
         self.tempo = next((t for t in audio if words(self.name(t)) == ["tempo"]), None)
@@ -1507,6 +1650,8 @@ class LiveSet:
 
     def element(self, clip):
         """The clip as Live writes it."""
+        if clip.loop:
+            return self.looped(clip)
         track, audio, at, start, end = clip.track, clip.audio, clip.at, clip.start, clip.end
         c = copy.deepcopy(self.clip_pattern)
         c.set("Id", str(len(self.events(track))))
@@ -1653,6 +1798,25 @@ class LiveSet:
 
 
 TIMECODE = "TIMECODE"
+MAIN = "template.als"
+
+
+def is_song_template(path):
+    """'template(song).als', a small template to build single songs from. Kept versions have a date and a mark after that."""
+    return set(words(re.sub(r"\[.*", "", path.stem))) == {"template", "song"}
+
+
+def song_template(template):
+    """The template for single songs next to the main one, or the main one."""
+    return next((p for p in sorted(template.parent.glob("*.als")) if is_song_template(p) and not p.name.startswith(".")), template)
+
+
+def round_to(beat, loop):
+    """The same spot in a loop, before its end."""
+    size = loop["to"] - loop["from"]
+    return beat if beat < loop["to"] - 1e-9 or size <= 0 else loop["from"] + (beat - loop["from"]) % size
+
+
 COLORS = [({"click", "cues", "cue", "guide"}, 13), ({"drums", "kick", "snare", "percussion", "loop"}, 0),
           ({"bass"}, 1), ({"guitar"}, 3), ({"keys", "piano", "organ", "synth", "pad", "strings"}, 9),
           ({"vocals", "bgvs", "choir", "soprano", "alto", "tenor", "baritone"}, 11)]
@@ -2054,6 +2218,10 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         beats = min(audio.seconds * bpm / 60, after - when)
         if beats > 0.01:
             live.add_clip(live.cue_track(), name, audio, rel, when, 0.0, beats, [(0.0, 0.0), (32 * 60 / bpm, 32.0)], label=MY_CUES)
+    if song.lost_loops:
+        say("these loops have no place in the song any more: " + "; ".join(song.lost_loops) + ".")
+    if song.loops:
+        loop_tools().lay(live, song, recorded, starts, shelf, Path(cues_dir).parent, taken, say)
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
         for clip in leader:
@@ -2133,6 +2301,8 @@ def template_of(als, template):
     """
     note, kept = als.parent / "Session Builder" / "template.txt", kept_templates(template)
     mark = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+    if mark and (template.parent / "Templates").is_dir():     # it may be from the one for songs
+        kept = sorted((template.parent / "Templates").glob("*.als"))
     own = [p for p in kept if mark and p.stem.endswith(mark)] if mark else kept[:1]
     return own[0] if own else template
 

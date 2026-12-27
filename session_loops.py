@@ -1,0 +1,451 @@
+"""Loops, percussion, drones and textures to put under a song. Used by session_builder.py and session_app.py.
+
+They come from the template's own tracks, which have a Session View clip for every key, or from audio files:
+your Splice folder, the 'Loops' folder and any other folder you add. Each one gets a track of its own, in the
+template's group for it. In song.txt:
+
+    loops: Altar > drones @ Verse 1, Chorus #2; ~/Splice/shaker 120.wav > perc @ Chorus (beats)
+"""
+import copy
+import math
+import os
+import re
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import session_builder as sb
+
+LANES = ("perc", "loops", "drones", "textures")
+CALLED = {"perc": "perc percussion percs shakers", "loops": "loop loops arps", "drones": "drone drones pad pads",
+          "textures": "texture textures ambience atmos ambient"}
+STILL = ("drones", "textures")   # they have no beat, so they play straight through, and come in and out softly
+MODES = {"beats": 0, "complex": sb.COMPLEX}
+VIEWS = {"arrangement": "Only in Arrangement View", "session": "Only in Session View"}      # said on the clip itself
+LIMIT = 6000                     # files to list from one folder
+EPS = 1e-3
+
+
+@dataclass
+class Use:
+    """One loop in a song, as you wrote it."""
+    what: str                    # a template track, or a file
+    group: str
+    where: list                  # the numbers of the sections it plays in
+    warp: str = ""               # 'beats' or 'complex', or whatever suits it
+    stay: bool = False           # in its own key
+    view: str = ""               # only in this view
+    bpm: float = 0.0             # its own tempo, if its name doesn't say
+
+    @property
+    def file(self):
+        return is_file(self.what)
+
+    @property
+    def name(self):
+        return tidy(Path(self.what).stem) if self.file else self.what
+
+    @property
+    def label(self):
+        return f"loop: {self.what} > {self.group}".lower()
+
+
+def is_file(what):
+    return Path(what).suffix.lower() in sb.AUDIO and re.search(r"[/\\]", what) is not None
+
+
+def written(path, base=None):
+    """A file's name in song.txt: short if it's in your home folder or next to the songs, and safe to read back."""
+    for root, start in ((base, ""), (Path.home(), "~/")):
+        if root and Path(root) in Path(path).parents:
+            path = start + Path(path).relative_to(root).as_posix()
+            break
+    return re.sub(r"[%;|@>#]", lambda m: f"%{ord(m[0]):02X}", str(path))
+
+
+def place(what, base):
+    """The file that `written` wrote."""
+    path = Path(what).expanduser()
+    return path if path.is_absolute() else Path(base) / path
+
+
+def options(text):
+    """What's in the brackets after a loop, or None if they belong to the section's name."""
+    out = {}
+    for part in filter(None, (x.strip().lower() for x in text.split(","))):
+        if part in MODES:
+            out["warp"] = part
+        elif part == "own key":
+            out["stay"] = True
+        elif m := re.fullmatch(r"(arrangement|session) only", part):
+            out["view"] = m[1]
+        elif m := re.fullmatch(r"(\d+(?:\.\d+)?) ?bpm", part):
+            out["bpm"] = float(m[1])
+        else:
+            return None
+    return out
+
+
+def read(text, sections, path):
+    """(loops, places that aren't there any more) from the setting."""
+    uses, lost = [], []
+    for part in filter(None, (x.strip() for x in text.split(";"))):
+        what, at, where = part.rpartition(" @ ")
+        what, _, group = (x.strip() for x in what.partition(">"))
+        what, how = urllib.parse.unquote(what), {}
+        m = re.fullmatch(r"(.*\S)\s*\(([^()]*)\)", where)
+        if m and options(m[2]) is not None:
+            where, how = m[1], options(m[2])
+        if not at or not what or not 0 <= how.get("bpm", 60) <= 999:
+            raise sb.BuildError(f"{path}: I can't read '{part}' in 'loops'. Write it like 'Altar > drones @ Verse 1, Chorus #2'.")
+        found = []
+        for name in [where] if spot(where, sections) is not None else where.split(","):
+            i = spot(name, sections)
+            if name.strip().lower() == "all" and i is None:
+                found += range(len(sections))
+            elif i is None:
+                lost.append(f"{Use(what, group, []).name} @ {name.strip()}")
+            else:
+                found.append(i)
+        if found:
+            uses.append(Use(what, group, sorted(set(found)), **how))
+    return uses, lost
+
+
+def spot(name, sections):
+    try:
+        return sb.find_section(name, sections, "")
+    except sb.BuildError:
+        return None
+
+
+# ------------------------------------------------------------ what a file's name says
+
+def pieces_of(name):
+    return [x for x in re.split(r"[\s_()\[\],]+|(?<=[A-Za-z#])-|-(?=[A-Za-z])", re.sub(r"\[[^\]]*\d{6}[^\]]*\]", " ", name)) if x]
+
+
+def tempo_of(name):
+    """The tempo in a file's name: 'sweep B 80bpm' or 'cw_170_Siberia'. 0 if there is none."""
+    m = re.search(r"(?<![\d.])(\d{2,3}(?:\.\d+)?)[\s_-]*bpm", name, re.I)
+    found = [float(m[1])] if m else [float(x) for x in pieces_of(name) if re.fullmatch(r"\d{2,3}", x)]
+    return next((x for x in found if 50 <= x <= 220), 0.0)
+
+
+KEY = re.compile(r"([A-Ga-g])(#|b|♯|♭|sharp|flat)?(m|min|minor|maj|major)?")
+
+
+def key_of(name):
+    """The key in a file's name, like 'Eb' or 'F#m'. "" if there is none."""
+    parts = pieces_of(name)
+    for i, part in enumerate(parts):
+        m = KEY.fullmatch(part)
+        if not m or (m[1].islower() and not m[2]) or part.lower() in ("am", "em") and part.islower():
+            continue
+        if not m[2] and not m[3]:                    # a letter alone is often only a word
+            near = " ".join(parts[max(0, i - 1):i] + parts[i + 1:i + 2]).lower()
+            sure = f"({part})" in name or re.search(r"\bin\b|bpm|\b\d{2,3}\b", near) or i == len(parts) - 1
+            if not sure and not (i == 0 and m[1] != "A" and not re.match(r"(e|a) (piano|guitar|bass)", " ".join(parts[:2]).lower())):
+                continue
+        flat = {"#": "#", "♯": "#", "sharp": "#", "b": "b", "♭": "b", "flat": "b"}.get(m[2] or "", "")
+        return m[1].upper() + flat + ("m" if (m[3] or "") in ("m", "min", "minor") else "")
+    return ""
+
+
+def lane_of(*names):
+    """Which of the four a loop belongs with, by the words in its name, and then its folders."""
+    for name in names:
+        found = set(sb.words(name)) | set(re.findall(r"[a-z]+", name.lower()))
+        for lane, these in (("drones", "drone drones pad pads"),
+                            ("textures", "texture textures ambience ambient atmos atmosphere atmospheric foley noise field birds rain vinyl"),
+                            ("perc", "perc percussion shaker shakers tamb tambourine tambourines clap claps snap snaps hat hats hihat rim rims kick "
+                                     "snare drum drums top tops conga congas bongo bongos stomp stomps cajon ride cymbal beat beats breakbeat")):
+            if found & set(these.split()):
+                return lane
+    return "loops"
+
+
+def tidy(name):
+    """A name to read: 'SO_AM_120_shaker_dust' is 'so am 120 shaker dust' to nobody."""
+    name = re.sub(r"\[[^\]]*\d{6}[^\]]*\]", " ", name)
+    parts = [x for x in re.split(r"[\s_]+", name) if x]
+    while len(parts) > 2 and re.fullmatch(r"[A-Z0-9]{2,5}", parts[0]) and not re.fullmatch(r"\d{2,3}", parts[0]):
+        parts.pop(0)                                 # the pack's initials
+    kept = [x for x in parts if not re.fullmatch(r"\(?\d{2,3}(\.\d+)?(bpm)?\)?", x, re.I) and x.lower() != "bpm"]
+    return " ".join(kept or parts).strip(" -") or name
+
+
+def one_shot(path):
+    return re.search(r"one[\s_-]?shot|(^|[\s_/-])(hit|stab)s?([\s_/.-]|$)", path, re.I) is not None
+
+
+def listing(root, sure=True):
+    """Every audio file in a folder that could be a loop. `sure` takes all but the one-shots."""
+    out = []
+    for here, folders, names in os.walk(root):
+        folders[:] = sorted(d for d in folders if not d.startswith("."))
+        for name in sorted(names):
+            path = Path(here) / name
+            if name.startswith(".") or path.suffix.lower() not in sb.AUDIO:
+                continue
+            inside = path.relative_to(root).as_posix()
+            if one_shot(inside) or not sure and not (tempo_of(path.stem) or re.search(
+                    r"loop|drone|pad|atmos|texture|ambien|foley|noise|field", inside, re.I)):
+                continue
+            out.append(path)
+            if len(out) >= LIMIT:
+                return out
+    return out
+
+
+# ------------------------------------------------------------ the template's own
+
+ROW = re.compile(r"([A-G][#b]?)(?:/[A-G][#b]?)?(?![a-z])", re.I)
+
+
+def key_row(text):
+    """The key a clip or scene is for: 'KEY: Db (Bounce)', 'C#/Db PAD', 'eb' or 'F# - Plucky'. None if it isn't for one."""
+    m = ROW.match(re.sub(r"^\s*key\s*:\s*", "", text.strip(), flags=re.I))
+    return sb.key_number(m[1][0].upper() + m[1][1:].lower())[0] if m and (len(text.strip()) <= 3 or m[1][0].isupper()) else None
+
+
+@dataclass
+class Own:
+    """A track of loops in the template, with the clip for each key."""
+    name: str
+    group: str
+    track: object
+    clips: dict = field(default_factory=dict)        # {key number: clip}
+
+    @property
+    def lane(self):
+        return next((lane for lane, names in CALLED.items() if self.group.strip().lower() in names.split()), "loops")
+
+    @property
+    def midi(self):
+        return self.track.tag == "MidiTrack"
+
+    @property
+    def keyed(self):
+        """Whether another key sounds different."""
+        about = lambda c: tuple(value(c, p) for p in ("PitchCoarse", "SampleRef/FileRef/Path"))
+        return len(self.clips) > 1 and (self.midi or len({about(c) for c in self.clips.values()}) > 1)
+
+
+def value(el, path, default=""):
+    found = el.find(path)
+    return default if found is None else found.get("Value", default)
+
+
+def own_loops(live):
+    """The loops in an open template, in its order."""
+    groups = {g.get("Id"): live.name(g) for g in live.groups()}
+    lanes = {i for i, n in groups.items() if any(n.strip().lower() in names.split() for names in CALLED.values())}
+    scenes = [value(s, "Name") for s in live.live.iterfind("Scenes/Scene")]
+    out, seen = [], {}
+    for track in live.tracks:
+        if track.tag not in ("AudioTrack", "MidiTrack") or live.parent(track) not in lanes:
+            continue
+        clips = {}
+        for k, slot in enumerate(track.iterfind("DeviceChain/MainSequencer/ClipSlotList/ClipSlot")):
+            clip = next(iter(slot.iterfind("ClipSlot/Value/*")), None)
+            if clip is None:
+                continue
+            for text in (scenes[k] if k < len(scenes) else "", value(clip, "Name")):
+                if key_row(text) is not None:
+                    clips.setdefault(key_row(text), clip)
+                    break
+            else:
+                clips.setdefault(None, clip)
+        if clips:
+            name, group = live.name(track).strip(), groups[live.parent(track)].strip()
+            seen[name.lower(), group.lower()] = n = seen.get((name.lower(), group.lower()), 0) + 1
+            if len(clips) > 1:
+                clips.pop(None, None)
+            out.append(Own(name if n == 1 else f"{name} #{n}", group, track, clips))
+    return out
+
+
+def markers_of(clip):
+    return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iterfind("WarpMarkers/WarpMarker"))
+
+
+def pace_of(clip):
+    """The tempo a warped clip was made at."""
+    marks = markers_of(clip)
+    if len(marks) < 2 or marks[-1][0] <= marks[0][0]:
+        return 0.0
+    first = marks[:2] if len(marks) == 2 else [marks[0], marks[-2]] if marks[-2][0] > marks[0][0] else marks[:2]
+    return (first[1][1] - first[0][1]) / (first[1][0] - first[0][0]) * 60
+
+
+def major(number, minor):
+    """Pads and loops go by the major key with the same notes, so a song in Am gets the ones for C."""
+    return (number + 3) % 12 if minor else number
+
+
+def nearest(shift):
+    shift %= 12
+    return shift - 12 if shift > 6 else shift
+
+
+def song_key(song):
+    """The number of the key the song is played in, or None."""
+    text = song.key or song.recorded_key
+    if not text:
+        return None
+    number = major(*sb.key_number(text))
+    return number if song.key else (number + song.transpose) % 12
+
+
+def times(bpm, song_bpm):
+    """1, or 2 or a half when the loop fits better at double or half time: 136 plays along with 68."""
+    if not bpm:
+        return 1.0
+    return min((1.0, 0.5, 2.0), key=lambda f: abs(math.log2(bpm * f / song_bpm)) + (0 if f == 1 else .02))
+
+
+def guess(seconds, near):
+    """A tempo that makes this many seconds a whole number of bars, like Live does with a loop it doesn't know."""
+    found = [(abs(bpm - round(bpm)) + .1 * abs(math.log2(bpm / near)), bpm) for bars in (1, 2, 4, 8, 16, 32)
+             for bpm in [bars * 240 / seconds] if 55 <= bpm <= 185]
+    return min(found)[1] if found else 0.0
+
+
+# ------------------------------------------------------------ into a set
+
+def lay(live, song, recorded, starts, shelf, base, taken, say):
+    """Put a song's loops in, each on its own track. `starts` is where its sections go, in the order they play."""
+    order = [i for i, *_ in recorded.order] or range(len(recorded.sections))
+    target, busy, here, unkeyed, switched = song_key(song), {}, [], [], False
+    for use in song.loops:
+        got = (from_file if use.file else from_template)(live, song, use, target, shelf, base, [*taken, *here], say)
+        alike = {x.group.lower() for home in live.lenders() for x in home.loops() if x.name.lower() == use.name.lower()}
+        called = f"{use.name} ({use.group})" if len(alike) > 1 else use.name
+        if got is None:
+            if target is None and not use.file:
+                unkeyed.append(use.name)
+            continue
+        track, clip, audio, rel = got
+        here.append(track)
+        live.homes = {**live.homes, use.label: track}
+        size = float(value(clip, "Loop/LoopEnd")) - float(value(clip, "Loop/LoopStart"))
+        still, runs = use.group.strip().lower() in " ".join(CALLED[x] for x in STILL).split(), []
+        for i, at in zip(order, starts):
+            if i not in use.where:
+                continue
+            beats = recorded.sections[i].beats
+            # Carry on into the next section, unless a beat would come out of step with its bars.
+            if runs and abs(runs[-1][1] - at) < EPS and (still or abs((at - runs[-1][0]) / size - round((at - runs[-1][0]) / size)) < EPS):
+                runs[-1][1] += beats
+            else:
+                runs.append([at, at + beats])
+        mine = busy.setdefault(id(track), [])
+        for at, until in runs:
+            if any(a < until - EPS and b > at + EPS for a, b in mine):
+                say(f"{use.name} is in the same place twice, so I put it in once.")
+                continue
+            mine.append((at, until))
+            live.add_loop(track, use.label, f"{song.title} - {called}", clip, at, until, audio, rel, use.view, still)
+            switched = switched or use.view == "session"
+    if unkeyed:
+        say("I don't know this song's key, so I left these out: " + ", ".join(unkeyed) + ". Fill in its key first.")
+    if switched:
+        say("loops you want only in Session View are in the arrangement too, switched off.")
+
+
+def from_template(live, song, use, target, shelf, base, taken, say):
+    own, source = next(((x, home) for home in live.lenders() for x in home.loops()
+                        if x.name.lower() == use.what.lower() and use.group.lower() in ("", x.group.lower())), (None, None))
+    if own is None:
+        say(f"your template has no loop called {use.name}" + (f" in {use.group}" if use.group else "") + ", so I left it out.")
+        return None
+    use.group = own.group
+    asis = [k for k, c in own.clips.items() if value(c, "PitchCoarse", "0") == "0"]
+    home = asis[0] if use.stay and len(asis) == 1 else target
+    if None in own.clips or not own.keyed:
+        clip, shift = next(iter(own.clips.values())), 0
+        if own.clips.keys() != {None} and len(own.clips) == 1 and home is not None and not own.midi and own.lane != "perc":
+            shift = 0 if use.stay else nearest(home - next(iter(own.clips)))      # it's there in one key only
+    elif home in own.clips:
+        clip, shift = own.clips[home], 0
+    elif home is None and target is not None:        # none of them is as it was recorded
+        clip, shift = own.clips.get(target, next(iter(own.clips.values()))), 0
+    elif home is None:
+        return None
+    elif own.midi:
+        say(f"{use.name} has no clip for this song's key, so I left it out.")
+        return None
+    else:
+        near = min(own.clips, key=lambda k: abs(nearest(home - k)))
+        clip, shift = own.clips[near], nearest(home - near)
+    track = live.homes.get(use.label)
+    if track is None:
+        track = own.track if source is live else live.borrow(own, source)
+    if own.midi:
+        return track, copy.deepcopy(clip), None, ""
+    path = Path(value(clip, "SampleRef/FileRef/Path"))
+    if value(clip, "IsWarped", "true") != "true" or value(clip, "Loop/LoopOn") != "true":
+        if not path.is_file():
+            say(f"turn on Warp and Loop for the {use.name} clip in your template, so it can follow the song. I left it out.")
+            return None
+        return made(live, song, use, path, target if shift or own.keyed else None, track, shelf, say)
+    clip = copy.deepcopy(clip)
+    if shift:
+        sb.val(clip, "PitchCoarse", int(float(value(clip, "PitchCoarse", "0"))) + shift)
+    if use.warp:
+        sb.val(clip, "WarpMode", MODES[use.warp])
+    if clip.find("Envelopes/Envelopes/*") is None:
+        paced(clip, times(pace_of(clip), song.bpm))
+    return track, clip, None, ""
+
+
+def paced(clip, factor):
+    """Have a clip's beats go by at double or half time."""
+    if factor == 1:
+        return
+    spots = ("LoopStart", "LoopEnd", "StartRelative", "OutMarker", "HiddenLoopStart", "HiddenLoopEnd")
+    for el in [e for p in spots for e in clip.findall(f"Loop/{p}")]:
+        el.set("Value", f"{float(el.get('Value')) * factor:.12g}")
+    for el in list(clip.iterfind("WarpMarkers/WarpMarker")) + list(clip.iterfind("SavedWarpMarkersForStretched/*")):
+        if el.get("BeatTime") is not None:
+            el.set("BeatTime", f"{float(el.get('BeatTime')) * factor:.12g}")
+
+
+def from_file(live, song, use, target, shelf, base, taken, say):
+    path = place(use.what, base)
+    if not path.is_file():
+        say(f"I can't find {path.name}, so I left it out. It was in {path.parent}.")
+        return None
+    use.group = use.group or lane_of(path.stem, path.parent.name)
+    track = live.homes.get(use.label)
+    if track is None:
+        track = live.loop_track(use.name, use.group, taken)
+    return made(live, song, use, path, None if use.stay else target, track, shelf, say)
+
+
+def made(live, song, use, path, target, track, shelf, say):
+    """(track, clip, audio, its name in the project) for a file."""
+    try:
+        audio, rel = shelf.add(path, path.name)
+    except sb.BuildError as e:
+        say(str(e))
+        return None
+    still = lane_of(use.group) in STILL
+    known = use.bpm or tempo_of(path.stem)
+    bpm = known or (song.bpm if still else guess(audio.seconds, song.bpm) or song.bpm)
+    bpm *= times(known, song.bpm)
+    beats = audio.seconds * bpm / 60
+    bar = sb.bar_beats(song.sections[0].sig) if still and not known else 4.0
+    whole = round(beats / bar) * bar                 # to the bar, whether it's a hair short or rings out
+    loop = whole if whole and abs(beats - whole) < .02 * beats else max(1, beats // bar) * bar if beats >= bar else beats
+    own = key_of(path.stem)
+    pitch = nearest(target - major(*sb.key_number(own))) if own and target is not None and lane_of(use.group) != "perc" else 0
+    plain = sb.Clip("", "", rel, 0.0, 0.0, float(loop), [(0.0, 0.0), (audio.seconds, audio.seconds * bpm / 60)], pitch,
+                    track=track, audio=audio)
+    clip = live.element(plain)
+    for name, v in (("LoopOn", True), ("LoopStart", 0.0), ("LoopEnd", float(loop)), ("OutMarker", float(loop)),
+                    ("HiddenLoopStart", 0.0), ("HiddenLoopEnd", float(loop))):
+        sb.val(clip, f"Loop/{name}", v)
+    sb.val(clip, "WarpMode", MODES[use.warp or ("beats" if lane_of(use.group) == "perc" else "complex")])
+    return track, clip, audio, rel

@@ -56,6 +56,11 @@ def apart(changes):
     return {k: re.sub(r"\s+", " ", v).lower() for k, v in changes.items() if k != "after"}
 
 
+def ours(clip):
+    """Whether the app made this clip up, and it isn't one of the song's stems."""
+    return clip.label in MADE or bool(clip.loop)
+
+
 def stamp(folder):
     """Changes when the song's own text or stems do."""
     text = (folder / "song.txt").read_text(encoding="utf-8-sig")
@@ -93,7 +98,7 @@ def load(als):
 
 
 def store(als, data):
-    fields = [f for f in sb.Clip.__dataclass_fields__ if f not in ("track", "audio")]
+    fields = [f for f in sb.Clip.__dataclass_fields__ if f not in ("track", "audio", "like")]
     songs = [{**s, "clips": [{f: getattr(c, f) for f in fields} for c in s["clips"]]} for s in data["songs"]]
     path = record_path(als)
     path.parent.mkdir(exist_ok=True)
@@ -128,7 +133,7 @@ def describe(name, changes, song, laid):
         sections.append({"name": flow[0][1][2:], "at": at, "beats": flow[1][0] - flow[0][0], "i": FLOW, "in": None,
                          "out": None, "sig": list(song.sections[order[-1][0]].sig)})
         at += sections[-1]["beats"]
-    clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None}) for c in laid["clips"]]
+    clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None, "like": None}) for c in laid["clips"]]
     return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": sb.rearrange(song)[0].tempos[0][1],
             "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "routes": {k: list(v) for k, v in song.routes.items()}, "stamp": stamp(song.folder),
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
@@ -189,13 +194,15 @@ class Piece:
     def markers(self):
         return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in self.el.iterfind("WarpMarkers/WarpMarker"))
 
-    def tweaked(self, warp):
-        """Changed in Live in a way that has nothing to do with where it is."""
-        el = self.el
-        return (abs(float(value(el, "SampleVolume", "1")) - 1) > 1e-4 or abs(float(value(el, "PitchFine", "0"))) > 1e-4
-                or value(el, "Disabled") == "true" or value(el, "IsWarped", "true") != "true" or self.looped
-                or value(el, "WarpMode", str(warp)) != str(warp)
-                or el.find("Envelopes/Envelopes/*") is not None)
+    def tweaked(self, clip):
+        """Changed in Live in a way that has nothing to do with where it is. `clip` is how the app made it."""
+        el, was = self.el, clip.loop or {"volume": 1, "fine": 0, "view": "", "drawn": False}
+        number = lambda path, usual: float(value(el, path, usual))
+        return (abs(number("SampleVolume", "1") - was["volume"]) > 1e-4 or abs(number("PitchFine", "0") - was["fine"]) > 1e-4
+                or (value(el, "Disabled") == "true") != (was["view"] == "session") or value(el, "IsWarped", "true") != "true"
+                or self.looped != bool(clip.loop) or value(el, "WarpMode", str(clip.warp)) != str(clip.warp)
+                or bool(clip.loop) and abs(number("Loop/LoopStart", "0") - was["from"]) + abs(number("Loop/LoopEnd", "0") - was["to"]) > EPS
+                or (el.find("Envelopes/Envelopes/*") is not None) != was["drawn"])
 
     def place(self, at, until):
         """Move the clip, or show less or more of it."""
@@ -212,7 +219,8 @@ class Piece:
         if abs(first) < 1e-9 and abs(length - before) < 1e-9:
             return
         if self.looped:
-            sb.val(el, "Loop/StartRelative", float(value(el, "Loop/StartRelative", "0")) + first)
+            around = {"from": float(value(el, "Loop/LoopStart", "0")), "to": float(value(el, "Loop/LoopEnd", "0"))}
+            sb.val(el, "Loop/StartRelative", sb.round_to(self.start + first, around) - around["from"])
             return
         scale = 1.0
         if value(el, "IsWarped", "true") != "true" and before > 0:   # counted in seconds
@@ -405,7 +413,7 @@ class Ableton:
         """Sections were moved, repeated or removed in Live: say so as an Arrangement, or leave the song alone."""
         b, recorded = now.base, now.base["recorded"]
         spots, ends = self.looping(now, spots, ends)
-        stems = {c.rel for c in b["clips"] if c.label not in MADE}
+        stems = {c.rel for c in b["clips"] if not ours(c)}
         if b["count"] == 0 and (not spots or spots[0][0] > EPS):
             spots = [(0.0, b["sections"][0]["name"])] + spots
         base_sections = [s for s in b["sections"] if s["i"] != FLOW]
@@ -510,7 +518,7 @@ class Ableton:
 
         first = {}
         for c in b["clips"]:
-            if c.label not in MADE:
+            if not ours(c):
                 first.setdefault((c.name, c.rel), c)
         moved, gone = [], []
         for (name, rel), c in first.items():
@@ -857,9 +865,10 @@ class Sync:
             best = None
             if not p.lane and p.track is self.live.sections:
                 best = next((("section", k) for k, (_, t, _, _) in enumerate(plan.base_sections) if abs(t - at) < EPS), None)
-            elif not p.lane and p.rel:
+            elif not p.lane and (p.rel or p.looped):   # a loop of the template's has no copy of its file here
                 scores = [((c.name == p.name, min(until, c.until) - max(at, c.at)), k)
-                          for k, c in enumerate(plan.base) if c.rel == p.rel and min(until, c.until) - max(at, c.at) > EPS]
+                          for k, c in enumerate(plan.base) if c.rel == p.rel and min(until, c.until) - max(at, c.at) > EPS
+                          and (c.rel or c.name == p.name)]
                 best = max(scores, key=lambda x: x[0])[1] if scores else None
             if best is None:
                 plan.extras.append(p)
@@ -931,7 +940,7 @@ class Sync:
         new = sb.Clip(**{**vars(clip), "at": plan.begin + at, "start": clip.start + at - clip.at,
                          "end": clip.start + until - clip.at, "fade_in": clip.fade_in if abs(at - clip.at) < EPS else 0.0,
                          "fade_out": clip.fade_out if abs(until - clip.until) < EPS else 0.0})
-        self.put(self.live.events(new.track), new.at, new.until, None, False, lambda: self.live.element(new))
+        self.put(self.live.box(new.track), new.at, new.until, None, False, lambda: self.live.element(new))
 
     def lay(self, plan):
         now = plan.now
@@ -966,8 +975,9 @@ class Sync:
         if len(ps) != 1:
             return True
         p, near = ps[0], lambda a, b: abs(a - b) < EPS
-        return p.tweaked(c.warp) or p.pitch != c.pitch or not (
-            near(p.at - plan.now.begin, c.at) and near(p.until - plan.now.begin, c.until) and near(p.start, c.start)
+        return p.tweaked(c) or p.pitch != c.pitch or not (
+            near(p.at - plan.now.begin, c.at) and near(p.until - plan.now.begin, c.until)
+            and near(p.start, sb.round_to(c.start, c.loop) if c.loop else c.start)
             and near(p.fades[0], c.fade_in) and near(p.fades[1], c.fade_out))
 
     def merge(self, plan, new, used):
@@ -979,6 +989,8 @@ class Sync:
             if (c.label, c.name, c.rel) != (new.label, new.name, new.rel) and not (
                     rerouted and (c.stem or c.label, c.rel) == (new.stem, new.rel)):
                 continue
+            if new.loop and (c.loop, c.pitch, [list(m) for m in c.markers]) != (new.loop, new.pitch, [list(m) for m in new.markers]):
+                continue                             # another key, tempo or view, so it's another clip
             for a, b, d in plan.segments:
                 if abs((c.start - c.at) - (new.start - new.at + d)) > EPS:
                     continue
@@ -1027,7 +1039,7 @@ class Sync:
             fade_out = fade_out if fade_out is not None else new.fade_out if near(to, new.until) else 0.0
             if rerouted and p.track is not new.track:
                 self.left.append(p.track)
-            self.put(self.live.events(new.track) if rerouted else p.box, plan.begin + frm, plan.begin + to, p, False,
+            self.put(self.live.box(new.track) if rerouted else p.box, plan.begin + frm, plan.begin + to, p, False,
                      lambda p, c=c, fades=(fade_in, fade_out): self.update(p, c, new, fades),
                      moved=plan.begin + d - plan.now.begin)
 
@@ -1145,7 +1157,7 @@ class Sync:
             self.notes.append(f"your songs don't use the empty {'track' if len(bare) == 1 else 'tracks'} {', '.join(bare)} "
                               f"any more, so you can delete {'it' if len(bare) == 1 else 'them'} in Ableton.")
         for track in self.live.added:                # tracks that turned out not to be needed
-            if not any(track is t for t in self.live.wanted) and not len(self.live.events(track)):
+            if not any(track is t for t in self.live.wanted) and not len(self.live.box(track)):
                 self.live.tracks.remove(track)
 
     # ---- markers and automation

@@ -157,7 +157,9 @@ class Session:
         self.als, self.notes = als, []
         self.live = sb.LiveSet(als, template)
         self.live_set = self.live.live
-        self.pieces = [p for p in sync.pieces_in(self.live) if not p.lane and value(p.el, "Disabled") != "true"]
+        here, there = (sb.loop_tools().VIEWS[v] for v in ("session", "arrangement"))
+        self.pieces = [p for p in sync.pieces_in(self.live) if not p.lane and value(p.el, "Annotation") != there
+                       and (value(p.el, "Disabled") != "true" or value(p.el, "Annotation") == here)]
         for track in self.live.tracks:
             if value(track, "Freeze") == "true" and any(p.track is track for p in self.pieces):
                 raise sb.BuildError(f"The track '{self.live.name(track)}' is frozen. Unfreeze it in Ableton, save, then try again.")
@@ -223,7 +225,13 @@ class Session:
         el = copy.deepcopy(p.el)
         copied = sync.Piece(p.track, None, el)
         if p.looped:                                 # it keeps looping what it loops
-            sb.val(el, "Loop/StartRelative", float(value(el, "Loop/StartRelative", "0")) + lo - p.at)
+            around = {"from": float(value(el, "Loop/LoopStart", "0")), "to": float(value(el, "Loop/LoopEnd", "0"))}
+            start = sb.round_to(p.start + lo - p.at, around)
+            for path, v in (("Loop/StartRelative", start - around["from"]), ("CurrentStart", 0.0), ("CurrentEnd", around["to"] - start)):
+                sb.val(el, path, float(v))
+            if value(el, "Annotation") in sb.loop_tools().VIEWS.values():
+                sb.val(el, "Annotation", "")
+                sb.val(el, "Disabled", False)
             return el
         copied.crop(lo, hi, 0.0)
         copied = sync.Piece(p.track, None, el)

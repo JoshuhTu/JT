@@ -1,0 +1,302 @@
+"""Run with: python3 -m unittest"""
+import gzip
+import random
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
+
+import session_builder as sb
+import session_loops as loops
+import session_scenes as scenes
+import session_sync as sync
+from session_sync import value
+from test_session_builder import CLIP, MIDI_CLIP, TEMPLATE, midi_track, track, write_wav
+from test_session_scenes import SCENE
+from test_session_sync import Base
+
+ROWS = ("C PAD", "E PAD", "A PAD")
+
+
+def slots(*clips):
+    return "<ClipSlotList>" + "".join(f'<ClipSlot Id="{k}"><ClipSlot><Value>{clip}</Value></ClipSlot><HasStop Value="true"/></ClipSlot>'
+                                      for k, clip in enumerate(clips)) + "</ClipSlotList>"
+
+
+def clip(name, file, pitch=0, beats=8, bpm=120, warp=6, start=0, volume=1):
+    """A clip the way the template's loops are: round and round, with markers for its tempo."""
+    text = CLIP.replace('<IsWarped Value="false"/>', '<IsWarped Value="true"/>').replace('<PitchCoarse Value="0"/>', f'<PitchCoarse Value="{pitch}"/>'
+                                                                                  f'<PitchFine Value="0"/><SampleVolume Value="{volume}"/><Disabled Value="false"/><Annotation Value=""/>')
+    for a, b in (('Name Value="x"', f'Name Value="{name}"'), ("/x.wav", file), ('WarpMode Value="0"', f'WarpMode Value="{warp}"'),
+                 ('LoopEnd Value="4"', f'LoopEnd Value="{beats}"'), ('LoopStart Value="0"', f'LoopStart Value="{start}"'),
+                 ('StartRelative Value="0"', f'StartRelative Value="{-start}"'),
+                 ('BeatTime="0"/>', f'BeatTime="0"/><WarpMarker Id="10" SecTime="{60 / bpm}" BeatTime="1"/>')):
+        assert a in text, a
+        text = text.replace(a, b)
+    return text
+
+
+def group(id, name):
+    return f"""<GroupTrack Id="{id}"><Name><EffectiveName Value="{name}"/><UserName Value="{name}"/></Name><Color Value="7"/>
+    <TrackGroupId Value="-1"/><Slots><GroupTrackSlot Id="0"/><GroupTrackSlot Id="1"/><GroupTrackSlot Id="2"/></Slots><DeviceChain><Mixer/></DeviceChain></GroupTrack>"""
+
+
+def inside(text, id):
+    return text.replace('<TrackGroupId Value="-1"/>', f'<TrackGroupId Value="{id}"/>') if "TrackGroupId" in text else \
+        text.replace("<DeviceChain>", f'<TrackGroupId Value="{id}"/><DeviceChain>', 1)
+
+
+def playing(text, *clips):
+    return text.replace("<MainSequencer>", "<MainSequencer>" + slots(*clips))
+
+
+def tempo(els):
+    return [round(loops.pace_of(el)) for el in els]
+
+
+class Loops(Base):
+    def setUp(self):
+        super().setUp()
+        note = MIDI_CLIP.replace('Name Value="old"', 'Name Value="{}"').replace('<Color Value="1"/>', '<Color Value="1"/><Annotation Value=""/><Disabled Value="false"/>') \
+            .replace('<LoopOn Value="true"/>', '<LoopOn Value="true"/><StartRelative Value="0"/>')
+        mine = [group(50, "drones"),
+                playing(inside(track(51, "Altar"), 50), *(clip(f"KEY: {k}", f"/altar {k}.wav", beats=40, start=20, bpm=60) for k in "CEA")),
+                playing(inside(midi_track(52, "sus"), 50), *(note.format(k) for k in ROWS)),
+                playing(inside(track(53, "p2"), 50), *(clip(k, "/drone.wav", p, 32, 60) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
+                group(60, "loops"),
+                playing(inside(track(61, "neroli"), 60), *(clip(k, "/neroli.wav", p) for k, p in (("c", -4), ("e", 0), ("a", 5)))),
+                playing(inside(track(62, "p2"), 60), clip("one", "/one.wav"), "", ""),
+                group(70, "perc"),
+                playing(inside(track(71, "RIMS"), 70), *(clip("RIMS", "/rims.wav", bpm=60, volume=2) for _ in ROWS))]
+        blank = "".join(slots("", "", ""))
+        text = re.sub("<MainSequencer>", "<MainSequencer>" + blank, gzip.decompress(self.template.read_bytes()).decode())
+        text = text.replace("<ReturnTrack", "".join(mine) + "<ReturnTrack", 1).replace(
+            "<Transport>", "<Scenes>" + "".join(SCENE.format(k, n) for k, n in enumerate(ROWS)) + "</Scenes><Transport>")
+        self.template.write_bytes(gzip.compress(text.encode()))
+
+    def check_valid(self, root, project):
+        """The template's own loops stay where they are, and their Session View clips are all at the start."""
+        root = ET.fromstring(ET.tostring(root))
+        for t in root.find("LiveSet/Tracks"):
+            for slots in list(t.iter("ClipSlotList")):
+                for box in slots.iterfind("ClipSlot/ClipSlot/Value"):
+                    for el in list(box):
+                        box.remove(el)
+        for t in root.iter("AudioTrack"):
+            for ref in t.iter("SampleRef"):
+                if value(ref, "FileRef/RelativePath") == "":
+                    self.assertRegex(value(ref, "FileRef/Path"), "^/")
+                    ref.remove(ref.find("FileRef"))
+        super().check_valid(root, project)
+
+    def set(self, line, name="Ant", **more):
+        als = self.make(f"{name} | loops: {line} | after: stop\n", **more)
+        return als, self.here(als)
+
+    def here(self, als):
+        """{track: [(from, to, clip)]} of the loops in the arrangement"""
+        live, out = sb.LiveSet(als, self.template), {}
+        groups = {g.get("Id"): live.name(g) for g in live.tracks.findall("GroupTrack")}
+        for p in sync.pieces_in(live):
+            if p.looped and live.parent(p.track) in groups:
+                out.setdefault(f"{live.name(p.track)} > {groups[live.parent(p.track)]}", []).append((p.at, p.until, p.el))
+        return out
+
+    # 'Ant' has a bar of count-in, then Intro 2, Verse 4, Chorus 4 and Outro 2 at 120 BPM, in E.
+    def test_a_loop_gets_its_own_track_and_the_songs_key(self):
+        als, got = self.set("neroli > loops @ Verse, Outro; Altar > drones @ Verse; sus > drones @ Verse")
+        self.assertEqual({k: [x[:2] for x in v] for k, v in got.items()},
+                         {"neroli > loops": [(12, 28), (44, 52)], "Altar > drones": [(12, 28)], "sus > drones": [(12, 28)]})
+        el = got["neroli > loops"][0][2]
+        key = sb.key_number(sb.read_song(self.dir / "Songs/Ant").key)[0]
+        self.assertEqual((value(el, "PitchCoarse"), value(el, "WarpMode"), value(el, "Name")), ({0: "-4", 4: "0", 9: "5"}[key], "6", "Ant - neroli"))
+        self.assertEqual([value(got["Altar > drones"][0][2], p) for p in ("Loop/LoopStart", "Loop/LoopEnd", "Loop/StartRelative")], ["40", "80", "-40"])
+        self.assertIn(value(got["Altar > drones"][0][2], "SampleRef/FileRef/Path"), [f"/altar {k}.wav" for k in "CEA"])
+
+    def test_many_loops_in_one_section(self):
+        _, got = self.set("neroli > loops @ Verse; RIMS > perc @ Verse; Altar > drones @ Verse; p2 > drones @ Verse; p2 > loops @ Verse")
+        self.assertEqual(sorted(got), ["Altar > drones", "RIMS > perc", "neroli > loops", "p2 > drones", "p2 > loops"])
+        self.assertEqual({value(v[0][2], "Name") for v in got.values()},
+                         {"Ant - neroli", "Ant - RIMS", "Ant - Altar", "Ant - p2 (drones)", "Ant - p2 (loops)"})
+
+    def test_the_same_loop_twice_in_one_place(self):
+        _, got = self.set("RIMS > perc @ Verse; RIMS > perc @ Verse, Chorus")
+        spans = sorted(x[:2] for x in got["RIMS > perc"])
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), spans)
+
+    def test_another_key_and_tempo(self):
+        for change, pitch in (("play in: A", "5"), ("play in: C", "-4"), ("transpose: 1", None)):
+            als = self.make(f"Ant | loops: neroli > loops @ Verse | {change} | after: stop\n")
+            got = self.here(als)["neroli > loops"][0][2]
+            if pitch:
+                self.assertEqual(value(got, "PitchCoarse"), pitch, change)
+        got = self.here(self.make("Ant | bpm: 62 | loops: neroli > loops @ Verse; RIMS > perc @ Verse | after: stop\n"))
+        self.assertEqual(tempo(x[0][2] for x in (got["neroli > loops"], got["RIMS > perc"])), [60, 60])     # 120 plays at half time
+
+    def test_no_key(self):
+        path = self.dir / "Songs/Ant/song.txt"
+        path.write_text(re.sub(r"(?m)^(key|play in|transpose):.*\n", "", path.read_text()))
+        songs = sb.read_setlist(None, self.dir / "Songs", "Ant | loops: neroli > loops @ Verse; RIMS > perc @ Verse\n")
+        als, notes = sb.build(songs, "Set", self.template, self.dir / "Cues", self.dir / "Out")
+        self.assertEqual(list(self.here(als)), ["RIMS > perc"])
+        self.assertTrue(any("left these out: neroli" in n for n in notes), notes)
+
+    def test_files(self):
+        write_wav(self.dir / "Loops/Perc/SO_AM_120_shaker_dust.wav", 8.2)
+        write_wav(self.dir / "Loops/warm; pad Am 100bpm.wav", 9.6)
+        write_wav(self.dir / "Loops/no name.wav", 7.5)
+        pad = loops.written(self.dir / "Loops/warm; pad Am 100bpm.wav", self.dir)
+        self.assertEqual(pad, "Loops/warm%3B pad Am 100bpm.wav")
+        als, got = self.set(f"Loops/Perc/SO_AM_120_shaker_dust.wav > perc @ Verse; {pad} > drones @ Verse; Loops/no name.wav > loops @ Verse (beats)")
+        self.assertEqual(sorted(got), ["no name > loops", "shaker dust > perc", "warm; pad Am > drones"])
+        about = lambda name: (tempo([got[name][0][2]])[0], *(value(got[name][0][2], p) for p in ("Loop/LoopEnd", "WarpMode")))
+        self.assertEqual(about("shaker dust > perc"), (120, "16", "0"))                 # it rings out for 0.2 s
+        self.assertEqual(about("warm; pad Am > drones"), (100, "16", "4"))
+        self.assertEqual(about("no name > loops"), (128, "16", "0"))                    # four bars, by its length
+        for x in got.values():
+            self.assertTrue((als.parent / value(x[0][2], "SampleRef/FileRef/RelativePath")).is_file())
+        self.assertEqual(len(list(als.parent.rglob("*shaker*"))), 1)
+
+    def test_what_isnt_there(self):
+        songs = sb.read_setlist(None, self.dir / "Songs", "Ant | loops: nope > loops @ Verse; Loops/gone.wav > perc @ Verse; RIMS > perc @ Bridge\n")
+        als, notes = sb.build(songs, "Set", self.template, self.dir / "Cues", self.dir / "Out")
+        self.assertEqual(self.here(als), {})
+        for part in ("no loop called nope in loops", "can't find gone.wav", "no place in the song any more: RIMS @ Bridge"):
+            self.assertTrue(any(part in n for n in notes), (part, notes))
+
+    def test_reading(self):
+        parts = [sb.Section(n, 4, (4, 4)) for n in ("Verse", "Chorus", "Chorus", "Tag (soft)", "In, out")]
+        uses, lost = loops.read("RIMS > perc @ Chorus #2, Verse (beats, 72 bpm); a @ Tag (soft) (session only, own key); b @ In, out; c @ all", parts, "x")
+        self.assertEqual([(u.what, u.group, u.where, u.warp, u.bpm, u.stay, u.view) for u in uses],
+                         [("RIMS", "perc", [0, 2], "beats", 72, False, ""), ("a", "", [3], "", 0, True, "session"),
+                          ("b", "", [4], "", 0, False, ""), ("c", "", [0, 1, 2, 3, 4], "", 0, False, "")])
+        self.assertEqual(lost, [])
+        for bad in ("RIMS > perc", "@ Verse"):
+            with self.assertRaises(sb.BuildError):
+                loops.read(bad, parts, "x")
+
+    def test_names(self):
+        for name, bpm, key in (("4:4 arp loop (70BPM in D)", 70, "D"), ("BLOOM (Eb)77BPM", 77, "Eb"), ("sweep B 80bpm", 80, "B"), ("cw_170_Siberia1", 170, ""),
+                               ("basil F# 90bpm", 90, "F#"), ("spark-Ab", 0, "Ab"), ("C-FLUTTER DRONE", 0, "C"), ("Freeze 15-Kontakt [2024-10-08 234632]", 0, ""),
+                               ("TL_72_pad_loop_Emin", 72, "Em"), ("A New Day", 0, ""), ("Reawaken Worship Pads - Foundations - 05 Db", 0, "Db"),
+                               ("37-Audio 0002 [2026-03-03 213930]", 0, ""), ("EXTENDED DRONE", 0, "")):
+            self.assertEqual((loops.tempo_of(name), loops.key_of(name)), (bpm, key), name)
+        self.assertEqual([loops.lane_of(n) for n in ("SO_120_shaker", "warm pad", "birds ambience", "arp loop")], ["perc", "drones", "textures", "loops"])
+        self.assertEqual([loops.key_row(t) for t in ("KEY: Db (Bounce)", "C#/Db PAD", "eb", "F# - Plucky", "birds", "DNB", "DRONES", "one")],
+                         [1, 1, 3, 6, None, None, None, None])
+
+    def test_only_in_one_view(self):
+        als, got = self.set("RIMS > perc @ Verse (session only); neroli > loops @ Verse (arrangement only); Altar > drones @ Verse")
+        self.assertEqual({k: value(v[0][2], "Disabled") for k, v in got.items()},
+                         {"RIMS > perc": "true", "neroli > loops": "false", "Altar > drones": "false"})
+        done, _ = scenes.build(als, self.template, True)
+        live = sb.LiveSet(done, self.template)
+        row = [value(s, "Name") for s in live.live.iterfind("Scenes/Scene")].index("Verse")
+        there = {}
+        for t in live.tracks:
+            slots = t.find("DeviceChain/MainSequencer/ClipSlotList")
+            el = None if slots is None else slots[row].find("ClipSlot/Value/*")
+            if el is not None and value(el, "Loop/LoopOn") == "true":
+                there[live.name(t)] = (value(el, "Disabled"), value(el, "Annotation"))
+        self.assertEqual(there, {"RIMS": ("false", ""), "Altar": ("false", "")})
+        self.assertEqual(value(self.here(done)["RIMS > perc"][0][2], "Disabled"), "true")     # the arrangement stays as it was
+
+    def test_a_scene_picks_up_where_the_loop_is(self):
+        als, got = self.set("Altar > drones @ Intro, Verse, Chorus")
+        self.assertEqual([x[:2] for x in got["Altar > drones"]], [(4, 44)])                 # one long clip, so it never starts over
+        done, _ = scenes.build(als, self.template)
+        live = sb.LiveSet(done, self.template)
+        t = next(t for t in live.tracks if live.name(t) == "Altar")
+        starts = [float(value(el, "Loop/LoopStart")) + float(value(el, "Loop/StartRelative"))
+                  for s in t.find("DeviceChain/MainSequencer/ClipSlotList") if (el := s.find("ClipSlot/Value/*")) is not None and value(el, "Name").startswith("Ant")]
+        self.assertEqual(starts, [0, 8, 24])
+
+    # ---- syncing
+
+    def both(self, als):
+        return {k: [(a, b, value(el, "Name"), value(el, "PitchCoarse"), value(el, "Loop/StartRelative"), value(el, "SampleVolume")) for a, b, el in sorted(v, key=lambda x: x[0])]
+                for k, v in self.here(als).items()}
+
+    def test_syncing_loops(self):
+        write_wav(self.dir / "Loops/shaker 120.wav", 8)
+        lines = ["Ant | loops: neroli > loops @ Verse; Altar > drones @ all; sus > drones @ Chorus; Loops/shaker 120.wav > perc @ Chorus | after: stop",
+                 "Bee | after: stop"]
+        als = self.make("\n".join(lines) + "\n")
+        now = self.read(als)
+        self.assertEqual(sync.compare(now, "\n".join(lines) + "\n", self.dir / "Songs")[0], "same")
+        for text in ("\n".join(lines[::-1]), lines[0].replace("neroli > loops @ Verse", "neroli > loops @ Verse, Outro; RIMS > perc @ Verse"),
+                     lines[0].replace("| after", "| play in: A | after"), lines[0].replace("| after", "| arrangement: Chorus; Verse; Chorus | after"),
+                     lines[0].replace("| after", "| bpm: 61 | after"), lines[0].replace("sus > drones @ Chorus", "sus > drones @ Chorus (session only)"),
+                     "Ant | after: stop\n" + lines[1], "\n".join(lines)):
+            got = self.sync(als, text + "\n")
+            self.assertNotIn("losses", got, text)
+            self.assertEqual(self.both(als), self.both(self.make(text + "\n")), text)
+            self.assertEqual(self.read(als).text().strip(), text.strip())
+
+    def test_syncing_keeps_what_you_did_to_a_loop(self):
+        als = self.make("Ant | loops: neroli > loops @ Verse; RIMS > perc @ Verse | after: stop\nBee | after: stop\n")
+
+        def change(root):
+            for t in root.iter("AudioTrack"):
+                box = sb.LiveSet.events(t)
+                for el in list(box):
+                    if value(el, "Name") == "Ant - neroli":
+                        sb.val(el, "SampleVolume", .5)
+                    if value(el, "Name") == "Ant - RIMS":
+                        box.remove(el)
+        self.edit(als, change)
+        self.assertEqual(self.read(als).text(), "Ant | loops: neroli > loops @ Verse; RIMS > perc @ Verse | after: stop\nBee | after: stop\n")
+        got = self.sync(als, "Bee | after: stop\nAnt | loops: neroli > loops @ Verse; RIMS > perc @ Verse | after: stop\n")
+        self.assertNotIn("losses", got)
+        now = self.both(als)
+        self.assertEqual([x[5] for x in now["neroli > loops"]], ["0.5"])
+        self.assertNotIn("RIMS > perc", now)         # you took it out
+        got = self.sync(als, "Bee | after: stop\nAnt | after: stop\n")
+        self.assertIn("neroli", " ".join(got["losses"]))
+
+    # ---- a small template for songs
+
+    def small(self):
+        path = self.dir / "template(song).als"
+        text = TEMPLATE.replace(CLIP, "").replace("<Transport>", "<Scenes>" + SCENE.format(0, "") + SCENE.format(1, "") + "</Scenes><Transport>")
+        path.write_bytes(gzip.compress(text.replace("<MainSequencer>", "<MainSequencer>" + slots("", "")).encode()))
+        return path
+
+    def test_a_template_for_songs(self):
+        path = self.small()
+        self.assertEqual(sb.song_template(self.template), path)
+        write_wav(self.dir / "Loops/shaker 120.wav", 8)
+        song = sb.read_song(self.dir / "Songs/Ant", {"loops": "neroli > loops @ Verse; p2 > drones @ Verse; Loops/shaker 120.wav > perc @ Verse"})
+        als, _ = sb.build([song], "Ant", path, self.dir / "Cues", self.dir / "Out")
+        self.assertEqual(sb.template_of(als, self.template).name.split(" [")[0], "template(song)")
+        live = sb.LiveSet(als, sb.template_of(als, self.template))
+        groups = {g.get("Id"): live.name(g) for g in live.tracks.findall("GroupTrack")}
+        self.assertEqual([(live.name(t), groups[live.parent(t)]) for t in live.tracks if live.parent(t) in groups],
+                         [("neroli", "loops"), ("p2", "drones"), ("shaker", "perc")])
+        self.assertEqual({len(x) for t in live.tracks for x in [*t.iter("ClipSlotList"), *t.iter("Slots")]}, {2})
+        ids = [e.get("Id") for e in live.root.iter() if sb.is_pointee(e)]
+        self.assertEqual(len(ids), len(set(ids)))
+        done, _ = scenes.build(als, sb.template_of(als, self.template), True)
+        self.assertTrue(done.is_file())
+        self.assertEqual(sb.template_of(self.make("Ant | after: stop\n"), self.template).name.split(" [")[0], "template")
+
+    def test_many_syncs(self):
+        rng = random.Random(7)
+        write_wav(self.dir / "Loops/shaker 120.wav", 8)
+        every = ("neroli > loops", "Altar > drones", "sus > drones", "p2 > drones", "p2 > loops", "RIMS > perc", "Loops/shaker 120.wav > perc")
+        parts = {"Ant": ["Intro", "Verse", "Chorus", "Outro"], "Bee": ["Verse", "Verse #2", "Chorus", "End"], "Cat": ["Verse", "Bridge", "Chorus"]}
+
+        def line(name):
+            picked = [f"{x} @ {', '.join(rng.sample(parts[name], rng.randint(1, 3)))}{rng.choice(['', '', ' (session only)', ' (complex)'])}"
+                      for x in rng.sample(every, rng.randint(0, 4))]
+            more = rng.choice(["", "", " | play in: G", " | bpm: 100", " | count-in: 2"]) if name != "Cat" else ""
+            return name + (f" | loops: {'; '.join(picked)}" if picked else "") + more + f" | after: {rng.choice(['stop', 'continue', 'crossover'])}"
+
+        def text():
+            return "\n".join(line(n) for n in rng.sample(list(parts), rng.randint(1, 3))) + "\n"
+        als = self.make(text())
+        for _ in range(25):
+            now = text()
+            self.assertNotIn("losses", self.sync(als, now), now)
+            fresh = self.make(now)
+            self.assertEqual(self.both(als), self.both(fresh), now)
