@@ -2964,17 +2964,65 @@ def template_of(als, template):
 
     Sets from before versions were kept belong to the oldest one.
     """
-    note, kept = als.parent / "Session Builder" / "template.txt", kept_templates(template)
-    mark = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+    note, kept, mark = als.parent / "Session Builder" / "template.txt", kept_templates(template), ""
+    with contextlib.suppress(OSError, ValueError, AttributeError):       # sets in one project can come from different versions
+        mark = json.loads(note.with_name(f"{als.stem}.json").read_text(encoding="utf-8")).get("template") or ""
+    if not mark:
+        mark = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
     if mark and (template.parent / "Templates").is_dir():     # it may be from the one for songs
         kept = sorted((template.parent / "Templates").glob("*.als"))
     own = [p for p in kept if mark and p.stem.endswith(mark)] if mark else kept[:1]
     return own[0] if own else template
 
 
-def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout=""):
+def safe_name(name):
+    return re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
+
+
+def free_set(project, name):
+    """The first name with this one in it that no set in the project has."""
+    there = {p.stem.lower() for p in project.glob("*.als")}
+    return next(x for n in itertools.count(1) for x in [name if n == 1 else f"{name} {n}"] if x.lower() not in there)
+
+
+def replace_set(spare, to):
+    """Put a finished set in its place. The one that was there goes to the project's Backup folder."""
+    if to.exists():
+        backup = to.parent / "Backup"
+        backup.mkdir(exist_ok=True)
+        name = f"{to.stem} [{datetime.datetime.now().strftime('%Y-%m-%d %H%M%S')}]"
+        shutil.copy2(to, backup / f"{free_set(backup, name)}.als")
+    os.replace(spare, to)
+
+
+def audio_in(project, songs, base):
+    """What the app copied into this project before, for a Shelf, so another set there shares it."""
+    got, shelf = {"folders": {}, "sources": {}}, Shelf(project, base)
+    records = [p for p in (project / "Session Builder").glob("*.json") if not p.name.startswith(".")]
+    for path in sorted(records, key=lambda p: p.stat().st_mtime):
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for what, box in got.items():
+                box.update(data.get(what) or {})
+    for song in songs:                               # a set from before the app wrote that down
+        home = project / "Samples" / "Imported" / (safe_name(song.title) if song.title.strip(" .") else "Song")
+        if shelf.key(song.folder) in got["folders"] or home.name in got["folders"].values() or not home.is_dir():
+            continue
+        got["folders"][shelf.key(song.folder)] = home.name
+        look = lambda p: (p.stat().st_size, int(p.stat().st_mtime))
+        there = {look(p): p.name for p in sorted(home.iterdir()) if p.is_file()}
+        for _, path in song.stems:
+            if path.is_file() and look(path) in there:
+                got["sources"].setdefault(shelf.key(path), [f"Samples/Imported/{home.name}/{there[look(path)]}", *look(path)])
+    return got
+
+
+def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout="", into=None, over=None, base=None):
     """(the new set, notes). `log`, a dict, is filled with what went where. `busses` is for a set that has other ones than the template,
-    and with the `layout` 'songs' every song has a group of its own."""
+    and with the `layout` 'songs' every song has a group of its own.
+
+    It gets a project of its own, unless it goes `into` one you have. There it takes the place of the set `over`, or gets a free name.
+    `base` is the folder your songs are in."""
     use_sounds(Path(cues_dir).parent)
     if busses:
         import session_template
@@ -2984,14 +3032,15 @@ def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout=
         import session_folders
         live.folders = session_folders.Folders(live)
     if log is not None:
-        log.update(layout=layout, busses=busses)
+        log.update(layout=layout, busses=busses, template=keep_template(template))
     if live.flows and songs[-1].after == "continue":    # there's no next song, only the looping clicks
         songs = songs[:-1] + [replace(songs[-1], after="stop")]
-    safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
-    label, n = safe, 2
-    while (out_dir / f"{label} Project").exists():   # never overwrite a set you may have edited
+    safe, n = safe_name(name), 2
+    label = safe if into is None else over.stem if over else free_set(into, safe)
+    while into is None and (out_dir / f"{label} Project").exists():      # never overwrite a set you may have edited
         label, n = f"{safe} {n}", n + 1
     out_dir.mkdir(parents=True, exist_ok=True)
+    base = base or songs[0].folder.parent
     notes = list(filter(None, [missing_pack()]))
     if live.sections is not None and live.midi_pattern is None:
         notes.append("your Sections track is empty, because the template has no MIDI clip for me to copy. "
@@ -3000,13 +3049,17 @@ def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout=
         notes.append("your Tempo track holds a copy of the click, so set its output to Sends Only "
                      "or you'll hear the click twice.")
     # Build aside and move into place, so a failed build leaves nothing behind.
-    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-") as tmp:
-        project = Path(tmp) / f"{label} Project"
-        (project / "Ableton Project Info").mkdir(parents=True)
-        (project / "Session Builder").mkdir()
-        (project / "Session Builder" / "template.txt").write_text(keep_template(template) + "\n", encoding="utf-8")
+    with contextlib.ExitStack() as undo:
+        if into is None:
+            project = Path(undo.enter_context(tempfile.TemporaryDirectory(dir=out_dir, prefix=".building-"))) / f"{label} Project"
+            (project / "Ableton Project Info").mkdir(parents=True)
+            (project / "Session Builder").mkdir()
+            (project / "Session Builder" / "template.txt").write_text(keep_template(template) + "\n", encoding="utf-8")
+            shelf = Shelf(project, base)
+        else:                                        # with the audio that's there, and without what a failed build adds
+            project, shelf = into, Shelf(into, base, audio_in(into, songs, base))
+            undo.callback(lambda: [path.unlink() for path in shelf.made if path.exists()])
         at, locators, tempos, sigs = 0.0, [], [], []
-        shelf = Shelf(project, songs[0].folder.parent)
         songs = give_timecodes(songs, notes)
         for song, (overlap, joined) in zip(songs, joins(songs, notes)):
             seen, begin = (len(live.clips), len(live.section_clips)), at
@@ -3037,13 +3090,20 @@ def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout=
         live.set_automation("TimeSignature", "EnumEvent", dedupe(sigs))
         if log is not None:
             log.update(folders=shelf.folders, sources=shelf.sources)
-        final = out_dir / project.name
+        final = into or out_dir / project.name
         for path in live.root.iter("Path"):
             here = project.resolve().as_posix()
             if path.get("Value", "").startswith(here):
                 path.set("Value", final.resolve().as_posix() + path.get("Value")[len(here):])
-        live.save(project / f"{label}.als")
-        project.rename(final)
+        if into is None:
+            live.save(project / f"{label}.als")
+            project.rename(final)
+        else:
+            spare = into / f".{label}.part.als"
+            undo.callback(lambda: spare.exists() and spare.unlink())
+            live.save(spare)
+            replace_set(spare, into / f"{label}.als")
+            shelf.made = []                          # it's in use now
     return final / f"{label}.als", notes
 
 

@@ -456,16 +456,21 @@ class Session:
         return el
 
 
-def build(als, template, both=False):
-    """(the Session View set, or one with both views, notes). It goes next to the arrangement set and shares its audio."""
+def label(als, both):
+    return f"{als.stem} - {'Both' if both else 'Session'}"
+
+
+def build(als, template, both=False, over=None):
+    """(the Session View set, or one with both views, notes). It goes next to the arrangement set and shares its audio.
+    It takes the place of the one `over`, or gets a free name."""
     job = Session(als, template)
     try:
         job.work(both)
-        base = f"{als.stem} - {'Both' if both else 'Session'}"
-        name, n = base, 2
-        while (als.parent / f"{name}.als").exists():
-            name, n = f"{base} {n}", n + 1
-        job.live.save(als.parent / f"{name}.als")
+        name = over.stem if over else sb.free_set(als.parent, label(als, both))
+        spare = als.parent / f".{name}.part.als"
+        job.shelf.made.append(spare)
+        job.live.save(spare)
+        sb.replace_set(spare, als.parent / f"{name}.als")
     except BaseException:
         for path in job.shelf.made:
             if path.exists():

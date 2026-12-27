@@ -352,8 +352,9 @@ class Server(unittest.TestCase):
         now = desk.template({"saved": first["saved"]})
         self.assertIn("Renamed Drums to Kit", now["news"]["text"])
         self.assertEqual(app.sb.template_of(old, path).read_bytes(), was)        # the set you had keeps the version it was made with
-        new = Path(json.loads(self.ask("/api/build", {"folder": str(self.dir / "Songs/One")})[1])["path"])
-        self.assertEqual(app.sb.template_of(new, path).read_bytes(), renamed)
+        new = Path(json.loads(self.ask("/api/build", {"folder": str(self.dir / "Songs/One"), "over": "beside"})[1])["path"])
+        self.assertEqual((new.parent, new.name, app.sb.template_of(new, path).read_bytes()), (old.parent, "One 2.als", renamed))
+        self.assertEqual(app.sb.template_of(old, path).read_bytes(), was)        # also with a newer one beside it
         self.assertIn(b'Value="Kit"', gzip.decompress(new.read_bytes()))
         self.assertEqual(len(list((self.dir / "Templates").glob("*.als"))), 2)
 
@@ -486,12 +487,12 @@ class Server(unittest.TestCase):
         (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
         build = lambda **x: json.loads(self.ask("/api/build", x)[1])
         for name in ("One", "One 2"):                 # the second build must not see the first one's audio
-            made = build(folder=str(folder))
-            self.assertEqual((made["name"], made["where"]), (name, "One/Edits"))
+            made = build(folder=str(folder), over="beside")
+            self.assertEqual((made["name"], made["where"]), (name, "One/Edits/One Project"))
             self.assertEqual(made["notes"], ["One: no matching track in your template, so I added: Bass."])
         self.assertEqual([n for n, _ in sb.find_stems(folder)], ["Bass"])
         self.assertEqual(len(self.desk.library(None)["roots"][0]["files"]), 2)
-        self.assertEqual(build(name="Sun", text="One\n")["where"], "Setlist Builds")
+        self.assertEqual(build(name="Sun", text="One\n")["where"], "Setlist Builds/Sun Project")
         away = self.dir / "Away"
         away.mkdir()
         with mock.patch.object(app, "pick_folder", return_value=str(away)):
@@ -504,7 +505,80 @@ class Server(unittest.TestCase):
         away.rename(self.dir / "Gone")
         self.assertIn("isn't there", build(folder=str(folder))["error"])
         self.ask("/api/settings", {"usual": "songs"})
-        self.assertEqual(build(folder=str(folder))["where"], "Builds")
+        self.assertEqual(build(folder=str(folder))["where"], "Builds/One Project")
+
+    def test_a_new_build_stays_in_its_project(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder = self.dir / "Songs/One"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        build = lambda **x: json.loads(self.ask("/api/build", x)[1])
+        files = lambda project: {p.relative_to(project).as_posix(): p.read_bytes() for p in project.rglob("*") if p.is_file() and p.suffix != ".als" and p.suffix != ".json"}
+        for what, home in (({"folder": str(folder)}, folder / "Edits"), ({"name": "Sun", "text": "One | after: stop\n", "was": "Sun"}, self.dir / "Setlist Builds")):
+            first = Path(build(**what)["path"])
+            project, was, audio = first.parent, first.read_bytes(), files(first.parent)
+            self.assertTrue([x for x in audio if x.endswith(".wav")])
+            asked = build(**what)["ask"]             # it asks first, and has done nothing yet
+            self.assertEqual((asked["name"], asked["free"], asked["touched"], first.read_bytes()), (first.stem, f"{first.stem} 2", False, was))
+            self.assertFalse((project / "Backup").exists())
+            mine = gzip.compress(gzip.decompress(was).replace(b"Drums", b"Mine!"))
+            first.write_bytes(mine)                  # you did something in Ableton
+            self.assertTrue(build(**what)["ask"]["touched"])
+            self.assertEqual(build(**what, over="rewrite")["path"], str(first))
+            self.assertEqual([p.read_bytes() for p in (project / "Backup").iterdir()], [mine])
+            self.assertEqual(gzip.decompress(first.read_bytes()), gzip.decompress(was))
+            beside = Path(build(**what, over="beside")["path"])
+            self.assertEqual((beside.parent, beside.stem), (project, f"{first.stem} 2"))
+            self.assertEqual(files(project), audio)  # they share the audio
+            self.assertEqual([p.name for p in home.iterdir()], [project.name])
+            self.assertEqual(build(**what)["ask"]["name"], beside.stem)          # the last one you built
+        got = json.loads(self.ask("/api/state", {"name": "Sun", "text": "One | after: stop\n"})[1])
+        self.assertEqual((got["status"], got["path"]), ("same", str(beside)))
+
+    def test_a_build_that_fails_changes_nothing(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder = self.dir / "Songs/One"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        first = Path(json.loads(self.ask("/api/build", {"folder": str(folder)})[1])["path"])
+        look = lambda: {p: p.read_bytes() for p in first.parent.rglob("*") if p.is_file()}
+        was = look()
+        tone(folder / "Organ.wav", 4)
+        with mock.patch.object(sb.LiveSet, "save", side_effect=OSError("no room")):
+            self.assertNotEqual(self.ask("/api/build", {"folder": str(folder), "over": "rewrite"})[0], 200)
+        self.assertEqual(look(), was)
+
+    def test_a_project_from_before(self):
+        """One from an older version, without a record: its audio is used again, and it asks too."""
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder = self.dir / "Songs/One"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        build = lambda **x: json.loads(self.ask("/api/build", {"folder": str(folder), **x})[1])
+        first = Path(build()["path"])
+        shutil.rmtree(first.parent / "Session Builder")
+        sounds = sorted((first.parent / "Samples").rglob("*.wav"))
+        self.assertEqual((build()["ask"]["name"], build()["ask"]["touched"]), ("One", False))
+        self.assertEqual(build(over="rewrite")["path"], str(first))
+        self.assertEqual(sorted((first.parent / "Samples").rglob("*.wav")), sounds)
+        first.unlink()                               # you threw the set away, but not its folder
+        self.assertEqual(build()["path"], str(first))
+        first.rename(first.with_name("My own mix.als"))                          # what you named yourself is never replaced
+        self.assertEqual(build()["path"], str(first))
+        self.assertTrue(first.with_name("My own mix.als").exists())
+
+    def test_a_song_and_a_setlist_with_one_name(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder, both = self.dir / "Songs/One", self.dir / "Both"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        both.mkdir()
+        with mock.patch.object(app, "pick_folder", return_value=str(both)):
+            self.ask("/api/settings", {"choose": "songs", "own": False})
+            self.ask("/api/settings", {"choose": "sets"})
+        build = lambda **x: json.loads(self.ask("/api/build", x)[1])
+        song = Path(build(folder=str(folder))["path"])
+        a_set = Path(build(name="One", text="One\n")["path"])
+        self.assertNotEqual(song.parent, a_set.parent)
+        self.assertEqual(Path(build(folder=str(folder), over="rewrite")["path"]), song)
+        self.assertEqual(Path(build(name="One", text="One\n", was="One", over="rewrite")["path"]), a_set)
+        self.assertEqual(json.loads(self.ask("/api/state", {"name": "One", "text": "One\n"})[1])["path"], str(a_set))
 
     def test_the_window_remembers_its_look(self):
         about = lambda: json.loads(re.search(r"SESSION_LOOKS = (\{.*?\})", self.ask("/")[1].decode())[1])

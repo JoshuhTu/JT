@@ -384,6 +384,21 @@ a setlist moves as one piece, and a song you only added in Ableton stays there.
 
 Setlists built before this existed need building once more.
 
+## One project folder
+
+Every song and every setlist has one Ableton project folder. When you build again,
+sync, or make a Session View set, the new `.als` goes in that folder and uses the
+audio that's there already. If it would replace your last one, the app asks first:
+
+- **Rewrite it** puts the new one in its place, then opens it in Ableton. The old one
+  goes into the project's `Backup` folder.
+- **Keep both** saves the new one beside it, such as `Sunday 2.als`.
+- **Cancel** changes nothing.
+
+Building again starts from your songs, so what you changed in the set in Ableton is
+only in the old one. **Sync** keeps your work in Ableton. A set you saved under a name
+of your own is never replaced.
+
 ## The click after each song
 
 Every song that ends in `stop` or `continue` is followed by a section with only
@@ -736,7 +751,7 @@ it or add tracks to it, and syncing keeps that. A new song gets a group, the gro
 follow the order of the songs, and a song you take out takes its group along unless
 something of yours is in it. Effects on your template's own groups aren't in such a
 set, so put them on a bus. A set you built keeps the way it was built, so to change
-that press **Build a new set**.
+that press **Build it again**.
 
 In Terminal that's `--layout songs`, with `--busses returns` or `audio` for the busses:
 

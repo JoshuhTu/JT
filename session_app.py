@@ -1446,7 +1446,8 @@ class Desk:
                 for path in place.glob("*/Session Builder/*.json"):
                     als = path.parent.parent / f"{path.stem}.als"
                     with contextlib.suppress(OSError, ValueError, AttributeError):
-                        if als.is_file() and json.loads(path.read_text(encoding="utf-8")).get("setlist") == name:
+                        data = json.loads(path.read_text(encoding="utf-8")) if als.is_file() else {}
+                        if data.get("setlist") == name and data.get("kind") != "song":
                             found.append((path.stat().st_mtime, als))
         return max(found)[1] if found else None
 
@@ -1458,6 +1459,33 @@ class Desk:
             if not shared and not als.name.startswith(".") and not re.search(r" - (Session|Both)( \d+)?$", als.stem):
                 found.append((als.stat().st_mtime, als))
         return max(found)[1] if found else None
+
+    def last_build(self, name, out, folder=None):
+        """(the project that new builds of this go into, the set in it that the app built last), or None where there isn't one.
+        `folder` is the song's, or None for a setlist."""
+        safe, found = sb.safe_name(name), []
+        ours = lambda als: not (said := self.record(als)) or (said.get("kind") == "song") == bool(folder)      # one without a record can be either
+        if folder is None and (als := self.linked(name)) is not None:
+            return (als.parent, als) if als.parent.parent == out else (None, None)
+        for project in out.glob("*") if out.is_dir() else ():
+            if re.fullmatch(re.escape(safe) + r"( \d+)? Project", project.name) and project.is_dir():
+                found += [(als.stat().st_mtime, als) for als in project.glob("*.als") if re.fullmatch(re.escape(safe) + r"( \d+)?", als.stem) and ours(als)]
+        if found:
+            return max(found)[1].parent, max(found)[1]
+        project = out / f"{safe} Project"
+        return (project, None) if project.is_dir() and all(ours(als) for als in project.glob("*.als")) else (None, None)
+
+    def record(self, als):
+        """What the app wrote down about a set, or {}."""
+        with contextlib.suppress(OSError, ValueError):
+            got = json.loads(sync.record_path(als).read_text(encoding="utf-8"))
+            return got if isinstance(got, dict) else {}
+        return {}
+
+    def before(self, als, free):
+        """What to ask before a build takes the place of this one: {"ask": ...}."""
+        said = self.record(als).get("digest")
+        return {"ask": {"name": als.stem, "when": als.stat().st_mtime, "where": self.where(als.parent), "free": free, "touched": bool(said) and sync.digest(als) != said}}
 
     def look(self, als):
         """(what the files look like now, the set as Ableton last saved it)"""
@@ -1541,7 +1569,11 @@ class Desk:
                 if als is None:
                     raise Refused(f"Build this {'song' if folder else 'setlist'} first. "
                                   "The version with scenes is made from that set.")
-                path, notes = scenes.build(als, sb.template_of(als, self.base / "template.als"), both=bool(ask.get("both")))
+                how, over = ask.get("over"), als.parent / f"{scenes.label(als, bool(ask.get('both')))}.als"
+                if over.exists() and how not in ("rewrite", "beside"):
+                    return self.before(over, sb.free_set(als.parent, over.stem))
+                path, notes = scenes.build(als, sb.template_of(als, self.base / "template.als"), both=bool(ask.get("both")),
+                                           over=over if how == "rewrite" and over.exists() else None)
                 if folder:
                     notes = [f"It's made from {als.stem}, as you last saved it in Ableton.", *notes]
                 self.finished(path)
@@ -1599,28 +1631,36 @@ class Desk:
         return out.relative_to(home).as_posix() if home in out.parents else str(out)
 
     def build(self, ask):
+        """Build a song or a setlist, in the project it has or in a new one. If that has a build already, this only says so,
+        until you ask to 'rewrite' it or to keep both, with the new one 'beside' it."""
         with self.lock:
             self.busy += 1
             try:
-                if ask.get("folder"):
-                    folder = self.folder(ask["folder"])
-                    songs, name, out = [sb.read_song(folder, songs=self.songs)], folder.name, self.place("songs", folder)
+                folder = self.folder(ask["folder"]) if ask.get("folder") else None
+                name = folder.name if folder else self.free_name(ask["name"], ask.get("was"))
+                out, how = self.place("songs" if folder else "sets", folder), ask.get("over")
+                into, last = self.last_build(name, out, folder)
+                if last and how not in ("rewrite", "beside"):
+                    return self.before(last, sb.free_set(into, sb.safe_name(name)))
+                over = last if how == "rewrite" else None
+                if folder:
+                    songs = [sb.read_song(folder, songs=self.songs)]
                 else:
                     path = Path(self.save_set(ask)["path"])
-                    songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
+                    songs = sb.read_setlist(path, self.songs)
                 log, template, how = {}, self.base / "template.als", {}
-                if not ask.get("folder"):
+                if not folder:
                     layout, kind = ask.get("layout", "shared"), ask.get("busses", "")
                     if layout not in LOOKS["layout"] or kind not in LOOKS["busses"]:
                         raise Refused("I don't know that kind of set.")
                     how = {"layout": "" if layout == "shared" else layout, "busses": kind}
-                als, notes = sb.build(songs, name, sb.song_template(template) if ask.get("folder") else template, self.base / "Cues", out, log, **how)
-                if not ask.get("folder"):
-                    sync.remember(als, name, ask["text"], songs, log)
+                als, notes = sb.build(songs, name, sb.song_template(template) if folder else template, self.base / "Cues", out, log,
+                                      into=into, over=over, base=self.songs, **how)
+                sync.remember(als, name, folder.name if folder else ask["text"], songs, log, kind="song" if folder else "")
                 self.finished(als)
             finally:
                 self.busy -= 1
-        return {"path": str(als), "name": als.stem, "notes": notes, "where": self.where(out)}
+        return {"path": str(als), "name": als.stem, "notes": notes, "where": self.where(als.parent)}
 
     def open(self, ask):
         if ask.get("template"):

@@ -7,14 +7,12 @@ everything else along with its song.
 """
 import copy
 import dataclasses
-import datetime
 import difflib
 import hashlib
 import json
 import math
 import os
 import re
-import shutil
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -157,11 +155,11 @@ def describe(name, changes, song, laid):
             "frozen": ""}
 
 
-def remember(als, name, text, songs, log):
-    """Write the record of a set that sb.build() just made."""
+def remember(als, name, text, songs, log, kind=""):
+    """Write the record of a set that sb.build() just made. Its `kind` is 'song' for a song by itself."""
     data = {"version": 1, "setlist": name, "text": text, "seen": text, "before": "", "digest": digest(als),
             "folders": log["folders"], "sources": log["sources"], "timecode output": log.get("timecode output", ""),
-            "layout": log.get("layout", ""), "busses": log.get("busses", ""), "songs": [describe(*entry, song, laid) for entry, song, laid in zip(parse(text), songs, log["songs"])]}
+            "layout": log.get("layout", ""), "busses": log.get("busses", ""), "template": log.get("template", ""), **({"kind": kind} if kind else {}), "songs": [describe(*entry, song, laid) for entry, song, laid in zip([(text, {})] if kind == "song" else parse(text), songs, log["songs"])]}
     store(als, data)
 
 
@@ -1367,17 +1365,13 @@ class Sync:
             data = {"version": 1, "setlist": name, "text": self.text, "seen": self.text,
                     "before": self.data["text"] if to == self.als else "", "digest": digest(spare),
                     "folders": self.shelf.folders, "sources": self.shelf.sources, "songs": songs,
-                    "timecode output": self.aimed, "layout": self.data.get("layout", ""), "busses": self.data.get("busses", "")}
+                    "timecode output": self.aimed, "layout": self.data.get("layout", ""), "busses": self.data.get("busses", ""),
+                    **{k: self.data[k] for k in ("template", "kind") if self.data.get(k)}}
             check = Ableton(spare, copy.deepcopy(data), template)
             if not same(check.text(), self.text):
                 raise sb.BuildError("Something didn't line up when I checked the synced set, so I left your Ableton set as it "
                                     f"was. Setlist: {self.text.strip()!r}. Result: {check.text().strip()!r}.")
-            if to.exists():
-                backup = to.parent / "Backup"
-                backup.mkdir(exist_ok=True)
-                when = datetime.datetime.now().strftime("%Y-%m-%d %H%M%S")
-                shutil.copy2(to, backup / f"{to.stem} [{when}].als")
-            os.replace(spare, to)
+            sb.replace_set(spare, to)
             store(to, data)
         except BaseException:
             if spare.exists():
