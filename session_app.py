@@ -117,7 +117,7 @@ def save_song(folder, settings, order=None):
             at = max((i + 1 for i, x in enumerate(top) if x.strip()), default=0)
             top.insert(at, f"{name}: {value}")
     if order is not None:
-        names = [plain(x, "section") for x in order]
+        names = [plain(x, "section", 5000) for x in order]
         kept, inside = [], False
         for x in rest:
             low = re.sub(r"(^|\s)#(\s.*|$)", "", x).strip().lower()
@@ -154,7 +154,7 @@ def move_cues(text, old, new, was):
     for part in filter(None, (x.strip() for x in text.split(";"))):
         m = sb.PLACED.fullmatch(part)
         try:
-            i = sb.find_section(m["section"], [SimpleNamespace(name=n) for n in old], "")
+            i = sb.find_section(m["section"], [sb.Section(n, 1, (4, 4)) for n in old], "")
             name = new[was.index(i)]
         except (sb.BuildError, TypeError, ValueError):
             lost.append(m["say"].strip() if m else part)
@@ -167,7 +167,7 @@ def move_cues(text, old, new, was):
 
 def move_tracks(text, old, new, was):
     """The same for your own empty tracks. One whose section is gone is for the whole song."""
-    names = [[SimpleNamespace(name=n) for n in some] for some in (old, new)]
+    names = [[sb.Section(n, 1, (4, 4)) for n in some] for some in (old, new)]
     def moved(part):
         track, at, where = part.rpartition(" @ ")
         with contextlib.suppress(sb.BuildError, ValueError):
@@ -176,16 +176,25 @@ def move_tracks(text, old, new, was):
     return "; ".join(moved(x.strip()) for x in text.split(";") if x.strip())
 
 
-def empties_in(lines):
-    """The names of the sections that an Arrangement's lines make up: 'Break empty 4 bars'."""
-    found = {}
+def extras_in(lines, own=()):
+    """The names of the sections in an Arrangement's lines that aren't among its `own`: 'Break empty 4 bars' and 'Chorus from Way Maker'."""
+    found, own = {}, {x.lower() for x in own}
     for x in lines:
         x = re.sub(r"(^|\s)#(\s.*|$)", "", x).strip()
-        while (m := sb.FADE.search(x)):
-            x = x[:m.start()]
+        while True:
+            fade, loud, less = sb.FADE.search(x), sb.WITH.fullmatch(x), sb.WITHOUT.fullmatch(x)
+            if fade:
+                x = x[:fade.start()]
+            elif loud and sb.levels_in(loud["levels"], "") or less and x.lower() not in own:
+                x = (loud if loud and sb.levels_in(loud["levels"], "") else less)["name"]
+            else:
+                break
         m = sb.EMPTY.fullmatch(x)
         if m:
             found.setdefault(m["name"].lower(), m["name"])
+        elif lent := sb.lent_in((sb.PLAYS.fullmatch(x) or {"name": x})["name"]) if re.sub(r"\s+#\d+$", "", x.lower()) not in own else None:
+            name = sb.lent_name(*lent)
+            found.setdefault(name.lower(), name)
     return list(found.values())
 
 
@@ -200,7 +209,7 @@ def same_rows(old, new):
     return out
 
 
-def write_map(path, ask):
+def write_map(path, ask, songs=None):
     """Put the window's song, tempo, key and sections in song.txt. Everything else in it stays. Returns what had to go."""
     rows, names, came = [], [], []                   # `came`: the section it was before, counted from 0
     for name, bars, rest, *before in ask["rows"]:
@@ -241,7 +250,7 @@ def write_map(path, ask):
     gone, old_names = [], [r[0] for r in map_in(old)["rows"]]
     if not any(len(r) > 3 for r in ask["rows"]):
         came = same_rows(old_names, names)
-    more = empties_in(parts.get("arrangement:", []))         # cues and loops can be in those too
+    more = extras_in(parts.get("arrangement:", []), old_names)       # cues and loops can be in those too
     came += range(len(old_names), len(old_names) + len(more))
     recorded = len(old_names), len(names)
     old_names, names = old_names + more, names + more
@@ -265,7 +274,7 @@ def write_map(path, ask):
                     text += ["", part.capitalize()] + lines
             write(path, "\n".join(text) + "\n")
             try:
-                song = sb.read_song(path.parent)
+                song = sb.read_song(path.parent, songs=songs)
                 if fresh["key"]:
                     sb.key_number(fresh["key"])
                 if song.lost_loops:                  # they only played in bars their section doesn't have any more
@@ -586,13 +595,46 @@ class Desk:
                 sets.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
         return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
                 "template": self.template(), "song template": sb.song_template(self.base / "template.als").name,
-                "audio": self.recordings()}
+                "audio": self.recordings(), "sections": self.saved_sections()}
 
     def recordings(self):
         """Your own audio, that you put on sections."""
         root = self.base / "Audio"
         return [self.recording(p) for p in sorted(root.rglob("*")) if p.suffix.lower() in sb.AUDIO
                 and not any(x.startswith(".") for x in p.relative_to(root).parts) and p.is_file()] if root.is_dir() else []
+
+    # ---- sections you saved to use again: a small text file each, that the window reads and writes
+
+    def saved_sections(self):
+        out = []
+        for path in sorted((self.base / "Sections").glob("*.txt")):
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                out.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
+        return out
+
+    def section(self, ask):
+        """Save a section under this name, give it another name, or remove it. Returns all of them."""
+        folder, name, was = self.base / "Sections", plain(ask["name"], "name", 80), ask.get("was")
+        if not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("."):
+            raise Refused("Give the section a name without any of these: / \\ : * ? \" < > |")
+        path = folder / f"{name}.txt"
+        with self.lock:
+            if ask.get("drop"):
+                if path.is_file():
+                    bin = folder / "Removed"         # so a slip isn't the end of it
+                    bin.mkdir(exist_ok=True)
+                    os.replace(path, bin / path.name)
+                return {"sections": self.saved_sections()}
+            if path.exists() and not ask.get("sure") and was != name:
+                raise Refused(f"You already have a section called '{name}'. Pick another name.")
+            text = ask["text"]
+            if not isinstance(text, str) or len(text) > 100000:
+                raise Refused("That section is too long to save.")
+            folder.mkdir(exist_ok=True)
+            write(path, text)
+            if was and was != name and re.search(r'[<>:"/\\|?*]', was) is None and (folder / f"{was}.txt").is_file():
+                (folder / f"{was}.txt").unlink()
+        return {"sections": self.saved_sections()}
 
     def recording(self, path):
         now = path.stat()
@@ -817,7 +859,7 @@ class Desk:
                     raise Refused(f"You already have a song called '{name}'. Give this one another title.")
                 folder.mkdir(parents=True)
             try:
-                _, gone = write_map(folder / "song.txt", ask)
+                _, gone = write_map(folder / "song.txt", ask, self.songs)
             except BaseException:
                 if made:
                     folder.rmdir()
@@ -1249,7 +1291,7 @@ class Desk:
             try:
                 if ask.get("folder"):
                     folder = self.folder(ask["folder"])
-                    songs, name, out = [sb.read_song(folder)], folder.name, self.place("songs", folder)
+                    songs, name, out = [sb.read_song(folder, songs=self.songs)], folder.name, self.place("songs", folder)
                 else:
                     path = Path(self.save_set(ask)["path"])
                     songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
@@ -1446,7 +1488,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")

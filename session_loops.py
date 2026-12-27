@@ -150,7 +150,7 @@ def read(text, sections, path, sure=True, recorded=None):
 
 def said(uses, sections, recorded=None):
     """The setting that `read` reads."""
-    names, out = [s.name for s in sections], []
+    names, out = [s.called for s in sections], []
     whole = [*range(len(names) if recorded is None else recorded)]
     for use in uses:
         for lone in (True, False):                   # a name with a comma in it needs a line to itself

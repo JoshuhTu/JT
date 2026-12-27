@@ -266,6 +266,42 @@ class Server(unittest.TestCase):
         got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Tag", 2, "", 0], ["End", 4, "", 1]]})[1])
         self.assertEqual((got["gone"], got["cues"]), (["arrangement"], ["Go", "Up"]))
 
+    def test_editing_a_map_keeps_sections_from_other_songs(self):
+        other = self.dir / "Songs/Two"
+        tone(other / "Bass.wav", 8)
+        (other / "song.txt").write_text("title: Two\nbpm: 60\nSections:\nVerse 2\nChorus 4\nChorus 2\n")
+        path = self.dir / "Songs/One/song.txt"
+        order = "Arrangement:\nVerse with Bass -6 dB\nChorus #2 from Two with Bass +2 dB without Bass bar 2\nVerse\n"
+        path.write_text("title: One\nbpm: 70\nmy cues: Go @ Chorus #2 from Two bar 2; Up @ Verse bar 8\nnew tracks: Lead (MIDI) @ Chorus #2 from Two\n"
+                        "loops: RIMS > perc @ Verse, Chorus #2 from Two bar 1\n\nSections:\nVerse 8\nTag 2\n\n" + order)
+        folder = str(path.parent)
+        now = json.loads(self.ask("/api/map", {"folder": folder})[1])
+        got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Tag", 2, "", 1], ["Verse", 9, "", 0]]})[1])
+        self.assertEqual((got["gone"], got["cues"], got["loops"]), ([], [], []))
+        text = path.read_text()
+        for line in ("my cues: Go @ Chorus #2 from Two bar 2; Up @ Verse bar 8\n", "new tracks: Lead (MIDI) @ Chorus #2 from Two\n",
+                     "loops: RIMS > perc @ Verse, Chorus #2 from Two bar 1\n", order):
+            self.assertIn(line, text)
+        song = app.sb.read_song(path.parent, songs=self.dir / "Songs")
+        self.assertEqual((song.misplaced, song.lost_loops, [s.called for s in song.known]), ([], [], ["Tag", "Verse", "Chorus #2 from Two"]))
+        # Its lines are as you'd write them
+        self.assertEqual(self.ask("/api/save", {"folder": folder, "order": ["Verse", "Chorus from Two play 6 bars"]})[0], 200)
+        self.assertEqual([t.bars for t in app.sb.read_song(path.parent).order], [0, 6])
+
+    def test_sections_you_save(self):
+        ask = lambda **x: (lambda code, got: (code, json.loads(got)))(*self.ask("/api/section", x))
+        text = "section: Chorus from One play 4 bars\n"
+        self.assertEqual(ask(name="Big chorus", text=text), (200, {"sections": [{"name": "Big chorus", "text": text}]}))
+        self.assertEqual(json.loads(self.ask("/api/library")[1])["sections"], [{"name": "Big chorus", "text": text}])
+        self.assertIn("already have", ask(name="Big chorus", text="other")[1]["error"])
+        self.assertEqual(ask(name="Huge chorus", was="Big chorus", text=text)[1], {"sections": [{"name": "Huge chorus", "text": text}]})
+        for name in ("../secret", "", ".x", "a/b", "a\nb"):
+            self.assertEqual(ask(name=name, text=text)[0], 400, name)
+            self.assertIn(ask(name=name, drop=True)[0], (400,), name)
+        self.assertEqual(ask(name="Huge chorus", drop=True)[1], {"sections": []})
+        self.assertEqual((self.dir / "Sections/Removed/Huge chorus.txt").read_text(), text)
+        self.assertEqual((self.dir / "secret.txt").read_text(), "no")
+
     def test_the_template_view(self):
         path = self.dir / "template.als"
         path.write_bytes(gzip.compress(TEMPLATE.encode()))

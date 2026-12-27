@@ -68,7 +68,7 @@ class Base(Case):
             data = (als.parent / p.rel).read_bytes() if p.rel and (p.name.endswith((" - Click", " - Tempo", " - Loop click", " - Loop tempo")) or " - Timecode " in p.name) else file
             out.setdefault(live.name(p.track), []).append(
                 (round(p.at, 4), round(p.until, 4), round(p.start, 4), p.name, hash(data), p.pitch, p.leader,
-                 *(round(f, 4) for f in p.fades), len(p.markers)))
+                 *(round(f, 4) for f in p.fades), len(p.markers), round(float(sync.value(p.el, "SampleVolume", "1")), 4)))
         return {k: sorted(v) for k, v in out.items()}
 
     def marks(self, als):
@@ -112,6 +112,9 @@ LONGER = ["Verse play 6 bars; Chorus; Break empty 3 bars; Verse", "Break empty 2
           "Chorus; Break empty 1 bar 3/4; Break empty 2 bars 3/4; Outro; Tail empty 2 bars",
           "Verse without Bass; Chorus; Verse without Bass bars 2-3", "Verse; Chorus without Drums, Bass bar 1; Verse",
           "Chorus without Bass bars 2.2-3.1; Verse play 6 bars without Drums bars 5-6, Loop, Bass"]
+LENT = ["Verse; Chorus from {}; Chorus", "Chorus from {} play 6 bars without Drums; Verse from {}; Break empty 2 bars; Verse with Bass -6 dB",
+        "Verse with Bass +3 dB; Chorus with Bass -3 dB, Drums -9 dB; Chorus from {} with Bass -12 dB fade in 2 beats; Break empty 1 bar",
+        "Break empty 2 bars; Chorus from {}; Chorus; Chorus from {} play 2 bars; Verse from {} play 8 bars ring out"]
 
 
 def random_line(rng):
@@ -126,7 +129,8 @@ def random_line(rng):
     if rng.random() < .3:
         parts.append("start at: Chorus")
     elif rng.random() < .4:
-        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"] + LONGER))
+        other = rng.choice([x for x in SONGS if x != name])
+        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"] + LONGER + 2 * [x.replace("{}", other) for x in LENT]))
     if rng.random() < .3:
         parts.append("count-in: " + rng.choice(["0", "1", "2"]))
     if rng.random() < .2:
@@ -291,7 +295,7 @@ class Edited(Base):
 
         def change(root):
             for clip in named(root, "Bass").findall(".//Events/AudioClip"):
-                ET.SubElement(clip, "SampleVolume", Value="0.5")
+                sb.val(clip, "SampleVolume", 0.5)
         self.edit(als, change)
         self.sync(als, "Ant | play in: D | after: stop\nBee | after: stop\n")
         root = ET.fromstring(gzip.decompress(als.read_bytes()))
@@ -373,6 +377,65 @@ class Edited(Base):
             self.assertIn("notes", self.sync(als, line.format(order), sure=True))
             self.assertEqual(stems(als), stems(self.make(line.format(order))))
             self.assertEqual(sync.compare(self.read(als), line.format(order), self.dir / "Songs")[0], "same")
+
+    def test_a_section_from_another_song_moved_in_live(self):
+        line = "Ant | arrangement: {} | after: stop | my cues: Go @ Chorus from Bee bar 2\n"
+        # count-in 0-4, Intro 4-12, Bee's Chorus 12-28, its own 28-44, Cat's Bridge (6/8 there, but 4/4 in the Bridge) 44-52, Outro 52-60, loop
+        text = line.format("Intro; Chorus from Bee with Bass -6 dB without Drums bar 1; Chorus; Bridge from Cat; Outro")
+        edges = [0, 12, 28, 44, 52, 60]
+        for moves, now in (([0, 28, 12, 44, 52, 60], "Intro; Chorus; Chorus from Bee with Bass -6 dB without Drums bar 1; Bridge from Cat; Outro"),
+                           ([0, 20, 36, 12, 52, 60], "Intro; Bridge from Cat; Chorus from Bee with Bass -6 dB without Drums bar 1; Chorus; Outro"),
+                           ([0, 12, 28, None, 44, 52], "Intro; Chorus from Bee with Bass -6 dB without Drums bar 1; Chorus; Outro")):
+            als = self.make(text)
+            self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+            self.edit(als, lambda root: shift(root, edges, moves))
+            who, theirs, _, _ = sync.compare(self.read(als), text, self.dir / "Songs")
+            self.assertEqual((who, theirs), ("theirs", line.format(now)))
+            self.assertIn("notes", self.sync(als, theirs))
+            fresh = self.make(theirs)
+            self.assertEqual(self.marks(als), self.marks(fresh))
+            was, want = self.heard(als)["Bass"], self.heard(fresh)["Bass"]
+            self.assertEqual(was, {t: x for t, x in want.items() if t in was})
+            self.assertEqual(sync.compare(self.read(als), theirs, self.dir / "Songs")[0], "same")
+
+    def test_your_edits_to_a_section_from_another_song(self):
+        line = "Ant | arrangement: Intro; Chorus from Bee{}; Outro | after: stop\n"
+        als = self.make(line.format(""))
+
+        def change(root):
+            clip = next(c for c in named(root, "Bass").iter("AudioClip") if c.find("Name").get("Value") == "Bee - Bass")
+            clip.set("Mine", "1")                    # something of yours in one, the other one is gone, and its track has a new name
+            drums = named(root, "Drums")
+            drums.find(".//Events").remove(next(c for c in drums.iter("AudioClip") if c.find("Name").get("Value") == "Bee - Drums"))
+            sb.val(drums, "Name/EffectiveName", "Kit")
+        self.edit(als, change)
+        self.assertEqual(sync.compare(self.read(als), line.format(""), self.dir / "Songs")[:2], ("same", line.format("")))
+        text = line.format(" with Bass -6 dB")       # you turn it down in the app: that's the only thing that changes
+        self.assertIn("notes", self.sync(als, text))
+        root = ET.fromstring(gzip.decompress(als.read_bytes()))
+        mine = next(c for c in root.iter("AudioClip") if c.get("Mine"))
+        self.assertEqual((round(float(mine.find("SampleVolume").get("Value")), 3), mine.find("PitchCoarse").get("Value")), (.501, "-4"))
+        self.assertEqual([c[3] for c in self.clips(als)["Kit"]], ["Ant - Drums"] * 2)
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+        # The other song changes: another key, and its Drums have another name there.
+        path = self.dir / "Songs/Bee/song.txt"
+        path.write_text(path.read_text().replace("key: E", "key: D\ntracks: Bass = Moog > no group"))
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[::2], ("mine", ["Ant"]))
+        self.assertIn("notes", self.sync(als, text))
+        self.assertEqual([(c[0], c[3], c[5], c[10]) for c in self.clips(als)["Moog"]], [(12, "Bee - Moog", -2, .5012)])
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+
+    def test_your_clips_stay_in_a_section_when_one_comes_before_it(self):
+        def mine(root):
+            clip = copy.deepcopy(named(root, "Bass").find(".//Events/AudioClip"))
+            for path, value in (("Name", "mine"), ("CurrentStart", 13), ("CurrentEnd", 15)):
+                sb.val(clip, path, value)
+            clip.set("Time", "13")
+            named(root, "Loop").find(".//Events").append(clip)
+        als = self.make("Ant | arrangement: Intro; Chorus from Bee; Break empty 2 bars; Outro | after: stop\n")
+        self.edit(als, mine)
+        self.assertIn("notes", self.sync(als, "Ant | arrangement: Start empty 1 bar; Intro; Verse from Cat; Chorus from Bee; Break empty 2 bars; Outro | after: stop\n"))
+        self.assertEqual([c[:2] for c in self.clips(als)["Loop"] if c[3] == "mine"], [(29, 31)])
 
     def test_a_stem_that_comes_in_under_the_next_song(self):
         ant = "Ant | arrangement: Intro; Verse without Bass bars 1-3 | after: {}\n"

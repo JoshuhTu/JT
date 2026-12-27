@@ -444,7 +444,7 @@ def prepare(base, cues=True, flows=True):
     names, meters = [], []
     for path in sorted((base / "Songs").glob("*/song.txt")) if (base / "Songs").is_dir() else []:
         try:
-            sections = sb.read_song(path.parent).sections
+            sections = sb.read_song(path.parent, alone=True).sections
             names += [s.name for s in sections]
             meters += [s.sig for s in sections]
         except (sb.BuildError, OSError, UnicodeDecodeError):

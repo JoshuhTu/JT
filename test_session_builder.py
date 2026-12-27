@@ -32,7 +32,7 @@ CLIP = """<AudioClip Id="0" Time="0"><CurrentStart Value="0"/><CurrentEnd Value=
 </FileRef><DefaultDuration Value="1"/><DefaultSampleRate Value="1"/></SampleRef><IsWarped Value="false"/>
 <WarpMode Value="0"/><IsSongTempoLeader Value="false"/><WarpMarkers><WarpMarker Id="9" SecTime="0" BeatTime="0"/></WarpMarkers>
 <Fade Value="false"/><Fades><FadeInLength Value="9"/><FadeOutLength Value="9"/><CrossfadeInState Value="0"/>
-<IsDefaultFadeIn Value="true"/><IsDefaultFadeOut Value="true"/></Fades><PitchCoarse Value="0"/></AudioClip>"""
+<IsDefaultFadeIn Value="true"/><IsDefaultFadeOut Value="true"/></Fades><PitchCoarse Value="0"/><SampleVolume Value="0.5"/></AudioClip>"""
 
 def midi_track(id, name, session="", clip=""):
     return f"""<MidiTrack Id="{id}"><Name><EffectiveName Value="{name}"/></Name><Color Value="56"/><DeviceChain>
@@ -470,6 +470,100 @@ class BuildTests(Case):
                 self.assertEqual(read("Verse play 6 bars" + sb.outs_said([(name, cut), drums])).order, [T(0, bars=6, out=((name, cut), drums))])
         with self.assertRaisesRegex(sb.BuildError, "Drums bars 4-2"):
             read("Verse without Drums bars 4-2")
+
+    def lender(self):
+        """Another song: in A at 100 BPM, with a bar of count-in in its stems and a tempo change in its Bridge."""
+        return self.song("Way Maker (Live)", "bpm: 100\nkey: A\nplay in: C\nstem lead-in: 1 bar\nloop: none\ntracks: Pad = Warm pad\nSections:\nIntro 2\nChorus 4\nBridge 2 @120\nChorus 4 @100\nEnd 2\n"
+                         "Arrangement:\nIntro without Bass\n", ("Drums.wav", "Bass.wav", "Pad.wav", "Click.wav"), seconds=40)
+
+    def test_sections_from_another_song(self):
+        self.lender()
+        folder = self.song("Mine", "bpm: 80\nkey: D\nSections:\nVerse 2\nChorus 2\nArrangement:\nVerse\n"
+                           "Chorus from Way Maker (Live) fade in 2 beats\nBridge from Way Maker (Live) without Bass bar 2\nChorus #2 from Way Maker (Live) play 6 bars\nChorus\n",
+                           ("Drums.wav", "Bass.wav"), seconds=12)
+        song = sb.read_song(folder)
+        self.assertEqual([(s.name, s.bars, s.called) for s in song.empty],
+                         [("Chorus", 4, "Chorus from Way Maker (Live)"), ("Bridge", 2, "Bridge from Way Maker (Live)"), ("Chorus", 4, "Chorus #2 from Way Maker (Live)")])
+        self.assertEqual([t.bars for t in song.order], [0, 0, 0, 6, 0])
+        root = self.build(folder, "Mine")
+        self.assertNotIn("couldn't", self.output)
+        self.assertEqual([n for _, n in self.locators(root)], ["Mine {D, 80 BPM}", "> Verse", "> Chorus", "> Bridge", "> Chorus", "> Chorus", "STOP"])
+        get = lambda c, p: c.find(p).get("Value")
+        clips = lambda name: [(float(c.get("Time")), float(get(c, "CurrentEnd")), float(get(c, "Loop/LoopStart")), get(c, "Name"), get(c, "PitchCoarse"))
+                              for t, el in self.tracks(root).items() if t == name for c in el.iter("AudioClip")]
+        lent = "Way Maker (Live) - "
+        # Its own Verse, then the other song from its bar 4 on (after a bar of count-in and a 2 bar Intro). The Chorus and the Bridge
+        # were recorded together, and so was the next Chorus. What makes that one longer is its last 2 bars again.
+        self.assertEqual(clips("Drums"), [(4, 12, 0, "Mine - Drums", "0"), (12, 52, 12, lent + "Drums", "0"), (52, 60, 44, lent + "Drums", "0"), (60, 68, 8, "Mine - Drums", "0")])
+        self.assertEqual(clips("Bass"), [(4, 12, 0, "Mine - Bass", "0"), (12, 32, 12, lent + "Bass", "5"), (36, 52, 36, lent + "Bass", "5"), (52, 60, 44, lent + "Bass", "5"), (60, 68, 8, "Mine - Bass", "0")])
+        self.assertEqual([x[3:] for x in clips("Warm pad")], [(lent + "Warm pad", "5")] * 2)
+        second = [c for c in self.tracks(root)["Bass"].iter("AudioClip")][1]
+        marks = [(round(float(m.get("SecTime")), 4), float(m.get("BeatTime"))) for m in second.iter("WarpMarker")]
+        self.assertEqual(marks, [(0, 0), (2.4, 4), (16.8, 28), (20.8, 36), (35.2, 60)])      # each beat where that song has it
+        files = {p.relative_to(self.dir / "Builds/Mine Project").as_posix() for p in (self.dir / "Builds/Mine Project").rglob("Drums.wav")}
+        self.assertEqual(files, {"Samples/Imported/Mine/Drums.wav", "Samples/Imported/Way Maker (Live)/Drums.wav"})
+        self.assertFalse((self.dir / "Builds/Mine Project/Samples/Imported/Way Maker (Live)/Click.wav").exists())    # this song's click goes on
+        # In a setlist it follows the key and tempo you pick there.
+        (self.dir / "S.txt").write_text("Mine | play in: E | bpm: 100\nMine | arrangement: Verse; End from Way Maker (Live) | transpose: -2\n")
+        root = self.build(self.dir / "S.txt", "S")
+        self.assertEqual([x[4] for x in clips("Bass")], ["2", "-5", "-5", "-5", "2", "-2", "3"])
+
+    def test_sections_from_another_song_that_go_wrong(self):
+        self.lender()
+        text = "bpm: 80\nkey: D\nSections:\nVerse 2\nLight from Heaven 2\nArrangement:\n"
+        folder = self.song("Mine", text + "Light from Heaven\nVerse from Nowhere\n")
+        self.assertIn("line 8: I can't find the song 'Nowhere'", self.run_cli("build", folder)[1])
+        (folder / "song.txt").write_text(text + "Light from Heaven\nVerse from Way Maker (Live)\n")
+        self.assertIn("line 8: Way Maker (Live) has no section called 'Verse'", self.run_cli("build", folder)[1])
+        (folder / "song.txt").write_text(text + "Light from Heaven\nTag\n")
+        self.assertIn("line 8: there's no section 'Tag'", self.run_cli("build", folder)[1])
+        (folder / "song.txt").write_text(text.replace("key: D\n", "") + "Light from Heaven\nChorus from Way Maker (Live) without Tuba\n")
+        self.build(folder, "Mine")
+        for says in ("no track called Tuba", "I don't know the key of Mine", "recorded at 100 BPM, a long way"):
+            self.assertIn(says, self.output)
+        # A song's own order doesn't matter for the one that borrows from it, so two songs can borrow from each other.
+        (self.dir / "Songs/Way Maker (Live)/song.txt").write_text("bpm: 80\nkey: D\nSections:\nChorus 2\nArrangement:\nChorus\nVerse from Mine\n")
+        self.build(folder, "Mine")
+
+    def test_sections_from_another_song_at_the_edges(self):
+        self.lender()
+        # The end of a song doesn't ring on into another one, and nothing of the other song plays before its first section does.
+        folder = self.song("Mine", "bpm: 100\nkey: C\nstem lead-in: 1 bar\nSections:\nVerse 2\nArrangement:\nIntro from Way Maker (Live)\nVerse\nEnd from Way Maker (Live)\nBreak empty 2\n",
+                           ("Drums.wav",), seconds=30)
+        root = self.build(folder, "Mine")
+        times = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value"))) for c in self.tracks(root)[t].iter("AudioClip")]
+        self.assertEqual(times("Drums"), [(4, 12), (12, 20), (20, 28)])
+        # Over a crossover it plays under the next song's count-in like its own ending would.
+        (self.dir / "S.txt").write_text("Mine | arrangement: Verse; End from Way Maker (Live) | after: crossover\nMine\n")
+        root = self.build(self.dir / "S.txt", "S")
+        ends = [float(c.find("Fades/FadeOutLength").get("Value")) for c in self.tracks(root)["Drums"].iter("AudioClip")]
+        self.assertEqual((times("Drums")[:2], ends[:2]), ([(0, 12), (12, 20)], [1, 4]))
+        # Cues of yours and loops can go in it.
+        self.assertEqual(sb.read_song(folder, {"my cues": "Drums in @ End from Way Maker (Live) bar 2; Hey @ End"}).placed, [(2, 4.0, "Drums in")])
+
+    def test_how_loud_a_track_is(self):
+        folder = self.song("One", SIMPLE + "Arrangement:\nVerse 1 with Drums -6 dB, bass +6 dB\nChorus with Drums -6.0 dB without Bass fade out 1 beat\nVerse 1\n", ("Drums.wav", "Bass.wav"), seconds=40)
+        song = sb.read_song(folder)
+        self.assertEqual([t.levels for t in song.order], [(("Drums", -6.0), ("bass", 6.0)), (("Drums", -6.0),), ()])
+        self.assertEqual([t.out for t in song.order], [(), (("Bass", None),), ()])
+        root = self.build(folder, "One")
+        loud = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value")), round(float(c.find("SampleVolume").get("Value")), 3)) for c in self.tracks(root)[t].iter("AudioClip")]
+        self.assertEqual(loud("Drums"), [(4, 36, 0.501), (36, 52, 1)])
+        self.assertEqual(loud("Bass"), [(4, 20, 1.995), (36, 52, 1)])
+        # What was recorded in one go stays in time where only one of them changes, and Live smooths that edge itself.
+        root = self.build(self.song("Two", SIMPLE + "Arrangement:\nVerse 1\nChorus with Drums -6 dB\n", ("Drums.wav",), seconds=40), "Two")
+        clips = list(self.tracks(root)["Drums"].iter("AudioClip"))
+        get = lambda c, *p: [float(c.find(x).get("Value")) for x in p]
+        self.assertEqual([get(c, "Loop/LoopStart", "Loop/LoopEnd", "Fades/FadeInLength", "Fades/FadeOutLength") for c in clips], [[0, 16, 0, 0], [16, 32, 0, 0]])
+        read = lambda line: sb.read_order("x", [(1, line)], [*song.sections, sb.Section("Tag with Choir", 2, (4, 4))], [])[0]
+        for line, i, out, levels in (("Chorus without Drums with Bass -3 dB", 1, (("Drums", None),), (("Bass", -3.0),)),
+                                     ("Chorus with Drums 2 dB, Kit with%20rock +1dB", 1, (), (("Drums", 2.0), ("Kit with rock", 1.0))),
+                                     ("Tag with Choir", 2, (), ()), ("Tag with Choir with Choir -4.5 dB", 2, (), (("Choir", -4.5),))):
+            self.assertEqual((read(line).i, read(line).out, read(line).levels), (i, out, levels), line)
+        for bad in ("Chorus with Drums", "Chorus with Drums -6 dB, Bass", "Chorus with Drums +40 dB"):
+            with self.assertRaises(sb.BuildError):
+                read(bad)
+        self.assertEqual(sb.levels_in(sb.levels_said((("Kit with sticks, 2", -4.5), ("Bass", 3.0)))[6:], ""), (("Kit with sticks, 2", -4.5), ("Bass", 3.0)))
 
     def test_a_setlist_can_change_the_lengths(self):
         folder = self.song("Own", "bpm: 120\nmy cues: Go @ Break\nSections:\nA 2\nB 2\nArrangement:\nA\nBreak empty 3 bars\nB\n")

@@ -94,7 +94,7 @@ def known(path):
 
 def guide_of(folder):
     """(the song, its guide track)"""
-    song = sb.read_song(folder)
+    song = sb.read_song(folder, alone=True)
     found = [p for stems in (song.stems, sb.find_stems(folder)) for n, p in stems if sb.kind(n) == "cues"]
     if not found:
         raise sb.BuildError(f"{song.title} has no guide track to cut.")

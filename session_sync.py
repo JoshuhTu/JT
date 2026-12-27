@@ -70,6 +70,13 @@ def stamp(folder):
     return hashlib.sha256(json.dumps([text, stems, *turn]).encode()).hexdigest()[:16]
 
 
+def lent_to(song):
+    """{its name: what matters of it} for the other songs that a song has sections from."""
+    used = {song.known[t.i].song.lower(): song.known[t.i].song for t in song.order}
+    return {name: {"name": used[name], "stamp": stamp(guest.folder), "routes": {k: list(v) for k, v in guest.routes.items()}}
+            for name, guest in song.guests.items() if name in used}
+
+
 # ------------------------------------------------------------ the record
 
 def record_path(als):
@@ -118,8 +125,12 @@ def describe(name, changes, song, laid):
     for s in song.sections:
         recorded.append([s.name, source, s.beats])
         source += s.beats
-    recorded += [[s.name, None, s.beats, "" if s.sig == song.sections[0].sig else f" {s.sig[0]}/{s.sig[1]}", sb.bar_beats(s.sig)]
-                 for s in song.empty]                # nobody recorded these
+    for s in song.empty:                             # nobody recorded these here, but another song may have them
+        recorded.append([s.name, None, s.beats, "" if s.sig == song.sections[0].sig else f" {s.sig[0]}/{s.sig[1]}", sb.bar_beats(s.sig)])
+        if s.song:
+            guest = song.guests[s.song.lower()]
+            recorded[-1].append({"called": s.called, "song": s.song.lower(), "lead": sb.lead_in(guest, guest.original_bpm / guest.bpm)[1],
+                                 "source": sb.begins_of(guest)[sb.find_section(s.spot, guest.sections, guest.title)]})
     ends = [(t, n) for t, n in laid["locators"] if is_flow(n) or is_end(n)]
     flow = ends if len(ends) == 2 else None
     count = song.count_in * sb.bar_beats(plays[0].section.sig)
@@ -127,7 +138,7 @@ def describe(name, changes, song, laid):
     for p in plays:
         s, t = p.section, p.turn
         sections.append({"name": s.name, "at": at, "beats": s.beats, "i": t.i, "in": t.fade_in, "out": t.fade_out,
-                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again, "without": [list(x) for x in t.out]})
+                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again, "without": [list(x) for x in t.out], "levels": [list(x) for x in t.levels]})
         at += s.beats
     song_end = at
     if flow:                                         # the looping click counts as its last section
@@ -140,7 +151,7 @@ def describe(name, changes, song, laid):
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
-            "counts": song.counts, "timecode": song.timecode, "starts": laid["starts"], "more": [list(m) for m in song.more],
+            "counts": song.counts, "timecode": song.timecode, "starts": laid["starts"], "more": [list(m) for m in song.more], "lent": lent_to(song),
             "locators": [[t - begin, n] for t, n in laid["locators"]], "clips": clips,
             "section clips": [[n, t - begin, beats, list(sig)] for n, t, beats, sig in laid["section clips"]],
             "frozen": ""}
@@ -197,7 +208,7 @@ class Piece:
 
     def tweaked(self, clip):
         """Changed in Live in a way that has nothing to do with where it is. `clip` is how the app made it."""
-        el, was = self.el, clip.loop if clip.turns else {"volume": 1, "fine": 0, "view": "", "drawn": False}
+        el, was = self.el, clip.loop if clip.turns else {"volume": clip.gain, "fine": 0, "view": "", "drawn": False}
         number = lambda path, usual: float(value(el, path, usual))
         return (abs(number("SampleVolume", "1") - was["volume"]) > 1e-4 or abs(number("PitchFine", "0") - was["fine"]) > 1e-4
                 or (value(el, "Disabled") == "true") != (was["view"] == "session") or value(el, "IsWarped", "true") != "true"
@@ -379,6 +390,9 @@ class Ableton:
         same_spots = len(spots) == len(was) and all(abs(t - w) < EPS for (t, _), w in zip(spots, was))
         if [n for _, n in spots] != named and sorted(n for _, n in spots) == sorted(named):
             same_spots = False                       # sections of the same length changed places
+        if same_spots and not now.frozen:            # and so did ones that have the same name too
+            heard = self.recording_at(now)
+            same_spots = all(s["i"] in votes for s in b["sections"] if s["i"] != FLOW for votes in [heard(s["at"])] if votes)
         same_end = not ends or not was_end or abs(ends[0][0] - was_end[0]) < EPS
         if crossing and same_spots and abs(length - b["next"]) > EPS:
             same_end = False
@@ -420,23 +434,30 @@ class Ableton:
         return [{"name": n, "at": t, "beats": max(0.0, until - t)}
                 for (t, n), until in zip(spots, [t for t, _ in spots[1:]] + [reach])]
 
+    @staticmethod
+    def recording_at(now):
+        """A function that says which of its sections begin at a beat, going by the stems that play there: a Counter."""
+        b, recorded = now.base, now.base["recorded"]
+        whose = {c.rel: c.lent.lower() for c in b["clips"] if not ours(c)}      # which song each file is from
+        lent = {k: x[5] for k, x in enumerate(recorded) if len(x) > 5}
+        begins = [(i, lent[i]["song"], lent[i]["source"] + lent[i]["lead"]) if i in lent else (i, "", source + b["lead"])
+                  for i, (_, source, *_) in enumerate(recorded) if source is not None or i in lent]
+        stems = [(p, p.at - now.begin, p.until - now.begin, whose[p.rel]) for p in now.pieces if p.rel in whose and not p.lane]
+        return lambda t: Counter(i for p, at, until, song in stems if at <= t + EPS < until
+                                 for i, theirs, begin in begins if song == theirs and abs(p.start + t - at - begin) < 0.02)
+
     def rearranged(self, now, spots, ends, crossing):
         """Sections were moved, repeated or removed in Live: say so as an Arrangement, or leave the song alone."""
         b, recorded = now.base, now.base["recorded"]
         spots, ends = self.looping(now, spots, ends)
-        stems = {c.rel for c in b["clips"] if not ours(c)}
+        heard = self.recording_at(now)
         if b["count"] == 0 and (not spots or spots[0][0] > EPS):
             spots = [(0.0, b["sections"][0]["name"])] + spots
         base_sections = [s for s in b["sections"] if s["i"] != FLOW]
         order, longs, trouble = [], [], not spots
         for k, (t, name) in enumerate(spots):
             until = spots[k + 1][0] if k + 1 < len(spots) else ends[0][0] if ends else None
-            votes = Counter()
-            for p in now.pieces:
-                at = p.at - now.begin
-                if p.rel in stems and not p.lane and at <= t + EPS < p.until - now.begin:
-                    content = p.start + t - at - b["lead"]
-                    votes.update(i for i, (_, source, *_) in enumerate(recorded) if source is not None and abs(source - content) < 0.02)
+            votes = heard(t)
             names = [i for i, (n, *_) in enumerate(recorded) if n.lower() == name.lower()]
             follows = order[-1] + 1 if order else 0
             i = votes.most_common(1)[0][0] if votes else follows if follows in names else names[0] if names else None
@@ -506,16 +527,20 @@ class Ableton:
     @staticmethod
     def section_text(b, i, beats, was):
         name, source, _, *own = b["recorded"][i]
+        lent = own[2] if len(own) > 2 else None
         alike = [k for k, (n, *_) in enumerate(b["recorded"]) if n.lower() == name.lower()]
         text = name if alike[0] == i or source is None else f"{name} #{alike.index(i) + 1}"
-        if source is None:
+        if lent:
+            text = lent["called"]
+        if source is None and not lent:
             text += f" empty {round(beats / own[1])} bars{own[0]}"
         elif was and was.get("bars"):
             text += f" play {was['bars']} bars" + (f" {was['fill']}" if was["fill"] else f" repeat {was['again']}" if was["again"] else "")
         for side in ("in", "out"):
             if was and was[side] is not None:
                 text += f" fade {side} {was[side] * was['sig'][1] / 4:g} beats"
-        return text + sb.outs_said(was.get("without") if was and source is not None else ())
+        mine = was if was and (source is not None or lent) else {}
+        return text + sb.levels_said(mine.get("levels")) + sb.outs_said(mine.get("without"))
 
     def sound(self, now):
         """Tempo, key and missing tracks."""
@@ -539,7 +564,7 @@ class Ableton:
 
         first = {}
         for c in b["clips"]:
-            if not ours(c):
+            if not ours(c) and not c.lent:
                 first.setdefault((c.name, c.rel), c)
         moved, gone = [], []
         for (name, rel), c in first.items():
@@ -593,9 +618,10 @@ def compare(set_now, text, songs_dir):
     stale = []
     for name, song in {b["name"]: b for b in data["songs"]}.items():
         try:
-            if stamp(songs_dir / name) != song["stamp"]:
+            if stamp(songs_dir / name) != song["stamp"] or any(
+                    stamp(sb.song_called(x["name"], songs_dir / name, songs_dir)) != x["stamp"] for x in song.get("lent", {}).values()):
                 stale.append(name)
-        except (OSError, sb.BuildError):
+        except (OSError, TypeError, sb.BuildError):  # one that isn't there any more
             pass
     if sb.sounds["timecode"]:                        # songs you moved in Ableton start at another hour now
         here = [s.base for s in set_now.songs if not s.guest]
@@ -848,10 +874,10 @@ class Sync:
                 rels = {c.rel for c in plan.base}
                 plan.extras = [p for p in now.pieces if p.lane or (p.rel not in rels and p.track is not self.live.sections)]
                 plan.base, plan.base_sections = [], []
-                homes = self.homes(now, now.base["clips"], plan.song.routes)
+                homes = self.homes(now, now.base["clips"], plan.song.routes, lent_to(plan.song))
             else:
                 self.sort_pieces(plan)
-                homes = self.homes(now, plan.base, plan.song.routes)
+                homes = self.homes(now, plan.base, plan.song.routes, lent_to(plan.song))
         notes = []
         # An empty track of yours goes in once. After that it's Ableton's, also if you rename or delete it there.
         had = now.base.get("more", []) if now else []
@@ -861,11 +887,17 @@ class Sync:
         if not now or not plan.fits:
             self.notes += notes
 
-    def homes(self, now, base, routes):
+    @staticmethod
+    def route(record, clip):
+        """The name and the group you gave a clip's track, in a song's record."""
+        routes = record.get("lent", {}).get(clip.lent.lower(), {}).get("routes", {}) if clip.lent else record.get("routes", {})
+        return list(routes.get(clip.stem or clip.label, ()))
+
+    def homes(self, now, base, routes, lent):
         """{label: the track its clips are on now}, so a renamed track still gets them."""
-        votes, was = {}, now.base.get("routes", {})
+        votes = {}
         for c in base:
-            if list(was.get(c.stem or c.label, ())) != list(routes.get(c.stem or c.label, ())):
+            if self.route(now.base, c) != self.route({"routes": routes, "lent": lent}, c):
                 continue                             # you gave it another name or group since
             for p in now.pieces:
                 if not p.lane and (p.name, p.rel) == (c.name, c.rel):
@@ -907,21 +939,24 @@ class Sync:
                 plan.length = self.reach(plan, now.end + 8.0)
             return
         old, new = now.sections, plan.record["sections"]
-        shape = lambda xs: [(x.get("i", x["name"]), round(x["beats"], 3)) for x in xs]
+        def shape(xs, record):                       # the ones nobody recorded get other numbers when you add one before them
+            made = lambda x: record["recorded"][x["i"]] if x.get("i", FLOW) >= 0 and record["recorded"][x["i"]][1] is None else None
+            named = lambda y: y[5]["called"].lower() if len(y) > 5 else y[0].lower()
+            return [(named(made(x)) if made(x) else x.get("i", x["name"]), round(x["beats"], 3)) for x in xs]
+
         name_shape = lambda xs: [(x["name"].lower(), round(x["beats"], 3)) for x in xs]
-        if now.frozen:
-            shape = name_shape
-        unmoved = shape(old) == shape(new) and abs(now.count - plan.record["count"]) < EPS
+        was, wants = (name_shape(old), name_shape(new)) if now.frozen else (shape(old, now.base), shape(new, plan.record))
+        unmoved = was == wants and abs(now.count - plan.record["count"]) < EPS
         if unmoved:
             plan.segments = [(0.0, FOREVER, 0.0)]
         else:
             shift = plan.record["count"] - now.count
             found = [(max(0.0, -shift), now.count, shift)]
-            blocks = difflib.SequenceMatcher(None, shape(old), shape(new), autojunk=False).get_opcodes()
+            blocks = difflib.SequenceMatcher(None, was, wants, autojunk=False).get_opcodes()
             for tag, x, x2, y, y2 in blocks:
                 left = list(range(y, y2))
-                for s in old[x:x2]:                  # one that's longer or shorter now keeps what it still has
-                    hit = next((k for k in left if tag == "equal" or shape([s])[0][0] == shape([new[k]])[0][0]), None)
+                for s, (name, _) in zip(old[x:x2], was[x:x2]):      # one that's longer or shorter now keeps what it still has
+                    hit = next((k for k in left if tag == "equal" or name == wants[k][0]), None)
                     if hit is not None:
                         left = [k for k in left if k > hit]
                         found.append((s["at"], s["at"] + min(s["beats"], new[hit]["beats"]), new[hit]["at"] - s["at"]))
@@ -1014,8 +1049,7 @@ class Sync:
     def merge(self, plan, new, used):
         """Put in the app's clip, as your version of it wherever the recording is the same as before."""
         covers = []
-        rerouted = new.stem and list(plan.now.base.get("routes", {}).get(new.stem, ())) != list(plan.song.routes.get(new.stem, ())) \
-            if plan.now else False
+        rerouted = new.stem and self.route(plan.now.base, new) != self.route(plan.record, new) if plan.now else False
         for k, c in enumerate(plan.base):
             if (c.label, c.name, c.rel) != (new.label, new.name, new.rel) and not (
                     rerouted and (c.stem or c.label, c.rel) == (new.stem, new.rel)):
@@ -1087,6 +1121,10 @@ class Sync:
                 sb.val(el, f"Fades/IsDefaultFade{side}", not beats)
         if p.pitch == was.pitch != new.pitch:
             sb.val(el, "PitchCoarse", new.pitch)
+        if p.leader == was.leader != new.leader:     # at its recorded tempo again, or not any more
+            sb.val(el, "IsSongTempoLeader", new.leader)
+        if was.gain != new.gain and abs(float(value(el, "SampleVolume", "1")) - was.gain) < 1e-4:
+            sb.val(el, "SampleVolume", float(new.gain))
         if [tuple(m) for m in was.markers] != [tuple(m) for m in new.markers]:
             box = el.find("WarpMarkers")
             for m in list(box):
@@ -1264,7 +1302,7 @@ class Sync:
                 here.append((at, end, None, HOLD if plan.now else None))
             parts += here
             kept = plan.whole or (plan.now and apart(plan.now.changes) == apart(plan.changes) and len(plan.segments) == 1
-                                  and plan.song and plan.record["stamp"] == plan.now.base["stamp"]
+                                  and plan.song and plan.record["stamp"] == plan.now.base["stamp"] and plan.record["lent"] == plan.now.base.get("lent", {})
                                   and plan.overlap == plan.now.base["overlap"])
             for out, own in ((tempo, None if kept else plan.laid["tempos"]),
                              (sigs, None if kept else [(t, sb.sig_number(s)) for t, s in plan.laid["sigs"]])):

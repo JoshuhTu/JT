@@ -54,10 +54,17 @@ class Section:
     name: str
     bars: int
     sig: tuple
+    spot: str = ""               # for one from another song: what you call it there, like 'Chorus #2'
+    song: str = ""               # and that song
 
     @property
     def beats(self):  # Live counts in quarter notes
         return self.bars * bar_beats(self.sig)
+
+    @property
+    def called(self):
+        """Its name in an Arrangement: 'Chorus', or 'Chorus #2 from Way Maker'."""
+        return lent_name(self.spot, self.song) if self.song else self.name
 
 
 @dataclass
@@ -78,7 +85,8 @@ class Song:
     tempos: list                 # [(beats after the first section starts, bpm)]
     stems: list = field(default_factory=list)
     order: list = field(default_factory=list)   # [Turn], if rearranged
-    empty: list = field(default_factory=list)   # sections nobody recorded. They're numbered on from `sections`
+    empty: list = field(default_factory=list)   # sections nobody recorded here: empty ones, and ones from other songs. They're numbered on from `sections`
+    guests: dict = field(default_factory=dict)  # {its name in small letters: the Song} for those other songs
     recorded_key: str = ""       # the key the stems are in
     left_out: str = ""           # stems that 'leave out' names
     routes: dict = field(default_factory=dict)  # {stem: (track name, group)} from 'tracks'; "" group: work it out
@@ -189,11 +197,15 @@ FADE = re.compile(r"\s+fade\s+(in|out)\s+([\d.]+)\s*(bars?|beats?)\s*$", re.I)
 LOOP_BARS = "4 bars"     # of click after each song, unless it says otherwise
 JUMP_OUT, JUMP_IN = 1.0, 0.01   # beats: fades where two sections weren't recorded together
 SEAM = 0.05                     # and where the end of a section goes round again
+LOUD = (-60, 24)                # dB: how far a clip's gain goes
 RING = 1                        # bar: how long a section rings out, unless you say so
 PLAYS = re.compile(r"(?P<name>.+?)\s+play\s+(?P<bars>\d+)(?:\s*bars?)?"
                    r"(?:\s+(?:(?P<fill>ring\s+out|then\s+empty)|repeat(?:\s+(?P<again>\d+)(?:\s*bars?)?)?))?", re.I)
 EMPTY = re.compile(r"(?P<name>.+?)\s+empty\s+(?P<bars>\d+)(?:\s*bars?)?(?:\s+(?P<sig>\d+/\d+))?", re.I)
 WITHOUT = re.compile(r"(?P<name>.*\S)\s+without\s+(?P<out>\S.*)", re.I)
+WITH = re.compile(r"(?P<name>.*\S)\s+with\s+(?P<levels>\S.*)", re.I)
+LEVEL = re.compile(r"(?P<name>.*\S)\s+(?P<db>[+-]?\d+(?:\.\d+)?)\s*dB", re.I)
+FROM = re.compile(r"(?P<spot>.+?)\s+from\s+(?P<song>\S.*)", re.I)
 PART = re.compile(r"(?P<name>.*\S)\s+bars?\s+(?P<a>\d+)(?:\.(?P<b>\d+))?(?:\s*-\s*(?P<c>\d+)(?:\.(?P<d>\d+))?)?", re.I)
 
 
@@ -206,13 +218,31 @@ class Turn(NamedTuple):
     fill: str = ""              # after what was recorded: 'ring out', 'then empty', or else its last bars again
     again: int = 0              # how many of those
     out: tuple = ()             # the stems that stay out of it: ((name, cut or None), ...)
+    levels: tuple = ()          # and the ones that are louder or softer in it: ((name, dB), ...)
+
+
+def hidden(name):
+    """A name for an Arrangement line. Whatever would mean something there is written another way."""
+    return re.sub(r"([%;|,#@])|(?<!\w)(without|with|from|fade|play|empty|bars?|beat)\s", lambda m: f"%{ord(m[1]):02X}" if m[1] else f"{m[2]}%20", name, flags=re.I)
+
+
+def lent_name(spot, song):
+    return re.sub(r"%23(?=\d+$)", "#", hidden(spot)) + " from " + hidden(song)
+
+
+def lent_in(text):
+    """(section, song) from 'Chorus #2 from Way Maker', or None."""
+    m = FROM.fullmatch(text.strip())
+    return m and (re.sub(r"\s+#1$", "", urllib.parse.unquote(m["spot"])), urllib.parse.unquote(m["song"]))
 
 
 def find_section(text, sections, where):
-    """The number of the section called 'Chorus', or 'Chorus #2' for the second one."""
+    """The number of the section called 'Chorus', or 'Chorus #2' for the second one, or 'Chorus from Way Maker'."""
     m = re.fullmatch(r"(.+?)(?:\s+#(\d+))?", text.strip())
     which = int(m[2] or 1)
-    same = [i for i, s in enumerate(sections) if s.name.lower() == m[1].lower()]
+    same = [i for i, s in enumerate(sections) if s.name.lower() == m[1].lower() and not s.song]
+    if not same and (lent := lent_in(text)):
+        same, which = [i for i, s in enumerate(sections) if s.song and (s.spot.lower(), s.song.lower()) == (lent[0].lower(), lent[1].lower())], 1
     if not same:
         raise BuildError(f"{where}: there's no section '{m[1]}' under 'Sections:'.")
     if not 1 <= which <= len(same):
@@ -266,29 +296,57 @@ def outs_in(text, where):
 
 
 def outs_said(out):
-    """The end of an Arrangement line that `outs_in` reads. In a stem's name it hides whatever would mean something there."""
-    hide = lambda name: re.sub(r"([%;|,#])|(?<!\w)(without|fade|play|empty|bars?)\s", lambda m: f"%{ord(m[1]):02X}" if m[1] else f"{m[2]}%20", name, flags=re.I)
-    return " without " + ", ".join(hide(name) + (told(cut) if cut else "") for name, cut in out) if out else ""
+    """The end of an Arrangement line that `outs_in` reads."""
+    return " without " + ", ".join(hidden(name) + (told(cut) if cut else "") for name, cut in out) if out else ""
 
 
-def read_order(path, lines, sections, empty):
-    """[Turn] from the lines of an Arrangement. It adds the sections they make up to `empty`."""
+def levels_in(text, where):
+    """((stem, dB), ...) from 'Drums -6 dB, Bass +2 dB', or None if it says something else."""
+    found = [LEVEL.fullmatch(x.strip().replace("\u2212", "-")) for x in text.split(",") if x.strip()]
+    return tuple((urllib.parse.unquote(m["name"]), number(m["db"], f"{where}: how loud a track is", *LOUD)) for m in found) if found and all(found) else None
+
+
+def levels_said(levels):
+    """The part of an Arrangement line that `levels_in` reads."""
+    return " with " + ", ".join(f"{hidden(name)} {db:+g} dB" for name, db in levels) if levels else ""
+
+
+def lent_section(text, lend, where):
+    """A section from another song, or None if that isn't what this says. `lend` finds the song."""
+    lent = lend and lent_in(text)
+    if not lent:
+        return None
+    spot, song = lent
+    guest = lend(song, where)
+    try:
+        i = find_section(spot, guest.sections, where)
+    except BuildError:
+        raise BuildError(f"{where}: {song} has no section called '{spot}'.")
+    return replace(guest.sections[i], spot=label_of(i, guest.sections), song=song)
+
+
+def read_order(path, lines, sections, empty, lend=None):
+    """[Turn] from the lines of an Arrangement. It adds the sections they make up, or that come from another song, to `empty`."""
     order = []
     for n, line in lines:
-        where, fades, name, out, known = f"{path}, line {n}", {}, line, (), sections + empty
-        named = {s.name.lower() for s in known}
+        where, fades, name, out, levels, known = f"{path}, line {n}", {}, line, (), (), sections + empty
+        named = {s.called.lower() for s in known}
         while True:
             while (m := FADE.search(name)):
                 fades[m[1].lower()] = (number(m[2], "A fade", 0, 64), m[3].lower().startswith("bar"))
                 name = name[:m.start()]
-            m, plain = WITHOUT.fullmatch(name), PLAYS.fullmatch(name)
-            if not m or EMPTY.fullmatch(name) or {re.sub(r"\s+#\d+$", "", x.strip().lower()) for x in (name, plain["name"] if plain else name)} & named:
+            m, plain, w = WITHOUT.fullmatch(name), PLAYS.fullmatch(name), WITH.fullmatch(name)
+            loud = levels_in(w["levels"], where) if w else None
+            if not (m or loud) or EMPTY.fullmatch(name) or {re.sub(r"\s+#\d+$", "", x.strip().lower()) for x in (name, plain["name"] if plain else name)} & named:
                 break
-            name, out = m["name"], outs_in(m["out"], where) + out
+            if loud:
+                name, levels = w["name"], loud + levels
+            else:
+                name, out = m["name"], outs_in(m["out"], where) + out
         i, bars, fill, again = None, 0, "", 0
         with contextlib.suppress(BuildError):        # a section may be called 'Vamp play 2'
             i = find_section(name, known, where)
-            bars = 0 if i < len(sections) else known[i].bars     # one they made up, again
+            bars = 0 if i < len(sections) or known[i].song else known[i].bars     # one they made up, again
         if i is None and (m := EMPTY.fullmatch(name)):
             bars, sig = number(m["bars"], "A section's bar count", 1, 999, whole=True), parse_sig(m["sig"]) if m["sig"] else sections[0].sig
             k = next((k for k, s in enumerate(empty) if s.name.lower() == m["name"].lower()), len(empty))
@@ -296,14 +354,23 @@ def read_order(path, lines, sections, empty):
             i, known = len(sections) + k, sections + empty
         elif i is None:
             m = PLAYS.fullmatch(name)
-            i = find_section(m["name"] if m else name, sections, where)
+            what = m["name"] if m else name
+            try:
+                i = find_section(what, sections, where)
+            except BuildError:
+                got = lent_section(what, lend, where)
+                if got is None:
+                    raise
+                k = next((k for k, s in enumerate(empty) if s.called.lower() == got.called.lower()), len(empty))
+                empty[k:k + 1] = [got]
+                i, known = len(sections) + k, sections + empty
             if m:
                 bars = number(m["bars"], "A section's bar count", 1, 999, whole=True)
                 fill, again = " ".join((m["fill"] or "").lower().split()), int(m["again"] or 0)
-                if bars == sections[i].bars:
+                if bars == known[i].bars:
                     bars = 0
         beats = {k: v * bar_beats(known[i].sig) if long else v * 4 / known[i].sig[1] for k, (v, long) in fades.items()}
-        order.append(Turn(i, beats.get("in"), beats.get("out"), bars, fill, again, out if i < len(sections) else ()))
+        order.append(Turn(i, beats.get("in"), beats.get("out"), bars, fill, again, *((out, levels) if i < len(sections) or known[i].song else ())))
     return order
 
 
@@ -365,8 +432,10 @@ def read_more(text, stems, path, sections=()):
 
 def label_of(i, sections):
     """What you call a section when there's more than one with its name: 'Chorus #2'."""
-    names = [s.name.lower() for s in sections[:i + 1]]
-    nth = names.count(names[i])
+    if sections[i].song:
+        return sections[i].called
+    names = [s.name.lower() for s in sections[:i + 1] if not s.song]
+    nth = names.count(names[-1])
     return sections[i].name + (f" #{nth}" if nth > 1 else "")
 
 
@@ -380,6 +449,7 @@ class Piece:
     fade_in: float = 0.0
     fade_out: float = None      # until pieces_of has worked it out
     called: bool = True         # a guide's last bar calls whatever comes next
+    gain: float = 1.0           # how loud: 0.5 is half
 
 
 @dataclass
@@ -404,25 +474,39 @@ def begins_of(song):
     return [0.0, *itertools.accumulate(s.beats for s in song.sections)]
 
 
+def parts_of(song, turn, at):
+    """What a section plays of its recording, from beat `at`: `Play.parts`."""
+    s, begins = song.sections[turn.i], begins_of(song)
+    bar, bars, end = bar_beats(s.sig), turn.bars or s.bars, begins[turn.i + 1]
+    have = min(bars, s.bars)
+    extra, parts = bars - have, [(at, have * bar, begins[turn.i])]
+    if extra and turn.fill:
+        parts.append((at + have * bar, extra * bar, None))
+    elif extra:
+        n = again(extra, turn.again, have)
+        parts += [(at + k * bar, n * bar, end - n * bar) for k in range(have, bars, n)]
+    return parts
+
+
 def plays_of(song):
-    begins, out, at = begins_of(song), [], 0.0
+    out, at = [], 0.0
     for turn in song.order or [Turn(i) for i in range(len(song.sections))]:
         s = song.known[turn.i]
-        bar, bars, parts = bar_beats(s.sig), turn.bars or s.bars, []
-        if turn.i < len(song.sections):
-            have = min(bars, s.bars)
-            extra, begin, end = bars - have, begins[turn.i], begins[turn.i + 1]
-            parts.append((at, have * bar, begin))
-            if extra and turn.fill:
-                parts.append((at + have * bar, extra * bar, None))
-            elif extra:
-                n = again(extra, turn.again, have)
-                parts += [(at + k * bar, n * bar, end - n * bar) for k in range(have, bars, n)]
-        else:
-            parts.append((at, bars * bar, None))
-        out.append(Play(turn, replace(s, bars=bars), at, parts))
-        at += bars * bar
+        s = replace(s, bars=turn.bars or s.bars)
+        out.append(Play(turn, s, at, parts_of(song, turn, at) if turn.i < len(song.sections) else [(at, s.beats, None)]))
+        at += s.beats
     return out
+
+
+def lent_plays(song, plays):
+    """[(the other song, [Play] of what comes from it)]. A Turn there has the section's number in that song."""
+    out = {}
+    for p in plays:
+        if p.section.song:
+            guest = song.guests[p.section.song.lower()]
+            turn = p.turn._replace(i=find_section(p.section.spot, guest.sections, guest.title))
+            out.setdefault(p.section.song.lower(), (guest, []))[1].append(replace(p, turn=turn, parts=parts_of(guest, turn, p.at)))
+    return list(out.values())
 
 
 def tempos_of(song, plays):
@@ -473,7 +557,7 @@ def pieces_of(song, plays, role="stem"):
                 after = last.source + last.beats     # what comes next in the recording, on its way out
                 size = min(beats, t.fade_out if t.fade_out is not None else beats if near(after, end) else RING * bar)
                 runs = [(at, size, after)] if size else []
-            elif role == "stem" and not k and last and last.fade_out is None and near(last.at + last.beats, at) \
+            elif role == "stem" and not k and not p.section.song and last and last.fade_out is None and near(last.at + last.beats, at) \
                     and last.source + last.beats > end - 1e-6:
                 runs = [(at, beats, last.source + last.beats)]      # the end of the song rings on
             for at, beats, source in runs:
@@ -512,6 +596,8 @@ def silences(song, plays):
     for label, file in song.stems:
         names, gaps = names_of(label, file, song.routes), []
         for p in plays:
+            if p.section.song and p.turn.i >= len(song.sections):       # another song plays there
+                continue
             if p.turn.i >= len(song.sections) and gaps and near(gaps[-1][1], p.at):      # it doesn't ring on into an empty one
                 gaps[-1] = (gaps[-1][0], p.at + p.section.beats)
             cuts = [cut or (1, 1, p.section.bars, 0) for name, cut in p.turn.out if name.lower() in names]
@@ -542,6 +628,40 @@ def outside(pieces, gaps):
     return pieces
 
 
+def louder(song, plays):
+    """{stem: [(from, to, how loud)]} where you turned it up or down, in beats from the first section."""
+    found = {}
+    for label, file in song.stems:
+        names, spans = names_of(label, file, song.routes), []
+        for p in plays:
+            if p.turn.i >= len(song.sections):
+                if spans and not p.section.song and near(spans[-1][1], p.at):      # it rings on as loud as it was
+                    spans[-1] = (spans[-1][0], p.at + p.section.beats, spans[-1][2])
+                continue
+            gain = round(10 ** (next((db for name, db in reversed(p.turn.levels) if name.lower() in names), 0) / 20), 6)
+            if spans and near(spans[-1][1], p.at) and spans[-1][2] == gain:
+                spans[-1] = (spans[-1][0], p.at + p.section.beats, gain)
+            elif gain != 1:
+                spans.append((p.at, p.at + p.section.beats, gain))
+        if spans:
+            found[label] = spans
+    return found
+
+
+def graded(pieces, spans):
+    """A stem's pieces, as loud as you want them. Live smooths the edges between two of them by itself."""
+    for a, b, gain in spans:
+        left = []
+        for p in pieces:
+            until = p.at + p.beats
+            edges = [p.at, *(x for x in (a, b) if p.at + 1e-6 < x < until - 1e-6), until]
+            for x, y in zip(edges, edges[1:]):
+                left.append(replace(p, source=p.source + x - p.at, at=x, beats=y - x, gain=gain if a - 1e-6 < x < b - 1e-6 else p.gain,
+                                    fade_in=min(p.fade_in, y - x) if x == p.at else 0.0, fade_out=min(p.fade_out, y - x) if y == until else 0.0))
+        pieces = left
+    return pieces
+
+
 def rearrange(song):
     """(the song as it will be played, what its stems play of the recording)."""
     plays = plays_of(song)
@@ -556,7 +676,15 @@ def clean_lines(path, text=None):
             yield n, line
 
 
-def read_song(folder, overrides=None):
+def song_called(name, folder, songs=None):
+    """The folder of another song: next to this one, in Songs, or where its path says."""
+    name = Path(name).expanduser()
+    places = [folder.resolve().parent / name, Path(songs or Path(__file__).resolve().parent / "Songs") / name]
+    return next((p for p in places if p.is_dir()), None)
+
+
+def read_song(folder, overrides=None, songs=None, alone=False):
+    """`songs` is where to look for other songs that it has sections from. `alone` leaves out what you did with the song itself, for when it lends one."""
     path = folder / "song.txt"
     if not path.is_file():
         raise BuildError(f"No song.txt in '{folder}'. Create one with:\n"
@@ -585,6 +713,10 @@ def read_song(folder, overrides=None):
                 raise BuildError(f"{path}, line {n}: I don't know the setting '{line}'.")
             settings[name] = value.strip()
     settings.update(overrides or {})
+    if alone:
+        order = []
+        for name in ("start at", "my cues", "new tracks", "loops"):
+            settings.pop(name, None)
     get = lambda name, default="": settings.get(name) or default
 
     if not get("bpm"):
@@ -633,12 +765,22 @@ def read_song(folder, overrides=None):
         if when < at:
             tempos[when] = number(m[3], "A tempo", 20, 999)
 
+    guests = {}
+
+    def lend(name, where):
+        if name.lower() not in guests:
+            there = song_called(name, folder, songs)
+            if there is None:
+                raise BuildError(f"{where}: I can't find the song '{name}'.")
+            guests[name.lower()] = read_song(there, songs=songs, alone=True)
+        return guests[name.lower()]
+
     empty, usual = [], []
     if get("arrangement"):                           # your cues and loops may be in a section the song's own order makes up
         with contextlib.suppress(BuildError):
-            usual = read_order(path, order, sections, empty)
+            usual = read_order(path, order, sections, empty, lend)
         order = [("arrangement", x.strip()) for x in get("arrangement").split(";") if x.strip()]
-    order = read_order(path, order, sections, empty)
+    order = read_order(path, order, sections, empty, lend)
     room = roomy(sections + empty, usual, order)
     if get("start at"):
         i = find_section(get("start at"), sections + empty, f"{path}, 'start at'")
@@ -656,7 +798,11 @@ def read_song(folder, overrides=None):
     placed, misplaced = read_placed(get("my cues"), room, path)
     loops_in, lost_loops = loop_tools().read(get("loops"), room, path, recorded=len(sections)) if get("loops") else ([], [])
     routes = read_routes(found, get("tracks"), path)
-    there = {name for label, file in found if kind(label) == "stem" for name in names_of(label, file, routes)}
+    there = lambda found, routes: {name for label, file in found if kind(label) == "stem" for name in names_of(label, file, routes)}
+    mine, absent = there(found, routes), []
+    for t in order:
+        guest = guests.get((sections + empty)[t.i].song.lower())
+        absent += [name for name, _ in t.out + t.levels if name.lower() not in (there(guest.stems, guest.routes) if guest else mine)]
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,
@@ -669,8 +815,8 @@ def read_song(folder, overrides=None):
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
                 placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path, room),
-                stems=stems, routes=routes, absent=list(dict.fromkeys(name for t in order for name, _ in t.out if name.lower() not in there)),
-                order=order, empty=empty, recorded_key=get("key"), left_out=get("leave out"),
+                stems=stems, routes=routes, absent=list(dict.fromkeys(absent)),
+                order=order, empty=empty, guests=guests, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0), loops=loops_in, lost_loops=lost_loops,
                 timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
 
@@ -691,13 +837,13 @@ def read_setlist(path, songs_dir, text=None):
             raise BuildError(f"{path}, line {n}: there's no song folder '{songs_dir / name}'.")
         # A new bpm in a setlist must stretch the stems, not relabel them.
         if "bpm" in overrides and "original bpm" not in overrides:
-            base = read_song(songs_dir / name)
+            base = read_song(songs_dir / name, songs=songs_dir)
             overrides["original bpm"] = str(base.original_bpm)
-            song = read_song(songs_dir / name, overrides)
+            song = read_song(songs_dir / name, overrides, songs_dir)
             ratio = song.bpm / base.bpm
             song.tempos = [(at, bpm * ratio) for at, bpm in base.tempos]
         else:
-            song = read_song(songs_dir / name, overrides)
+            song = read_song(songs_dir / name, overrides, songs_dir)
         songs.append(song)
     if not songs:
         raise BuildError(f"{path} has no songs in it. Write one song folder name per line.")
@@ -1339,6 +1485,8 @@ class Clip:
     stem: str = ""              # the stem it plays, whatever its track is called
     loop: dict = None           # for one of your loops: what it goes round, and how. Your own audio only has a warp mode
     like: object = None         # and the clip to copy for it
+    gain: float = 1.0           # how loud: 0.5 is half
+    lent: str = ""              # the song it's from, when that's another one
 
     @property
     def until(self):
@@ -1913,15 +2061,21 @@ class LiveSet:
         return self.next_id - 1
 
     def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
-                 leader=False, fades=(0.0, 0.0), label="", stem="", loop=None):
+                 leader=False, fades=(0.0, 0.0), label="", stem="", loop=None, gain=1.0, lent=""):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
         # Fades can't cross, so long ones share a short clip.
         fit = min(1.0, (end - start) / (sum(fades) or 1.0))
         clip = Clip(label, name, rel_path, float(at), float(start), float(end), markers, pitch, leader,
-                    fades[0] * fit, fades[1] * fit, track, audio, stem, loop)
+                    fades[0] * fit, fades[1] * fit, track, audio, stem, loop, gain=gain, lent=lent)
         self.clips.append(clip)
         if not self.sketch:
             self.events(track).append(self.element(clip))
+
+    def in_order(self, track):
+        """Put a track's clips in the order they play, like Live keeps them."""
+        if not self.sketch:
+            events = self.events(track)
+            events[:] = sorted(events, key=lambda c: float(c.get("Time", 0)))
 
     def element(self, clip):
         """The clip as Live writes it."""
@@ -1939,7 +2093,7 @@ class LiveSet:
             "Name": clip.name, "Annotation": "", "Color": track.find("Color").get("Value"), "Disabled": False,
             "IsWarped": True, "WarpMode": clip.warp, "IsSongTempoLeader": clip.leader,
             "PitchCoarse": clip.pitch, "PitchFine": 0,
-            "SampleVolume": 1,
+            "SampleVolume": float(clip.gain),
         }.items():
             val(c, path, value)
         for side, beats in (("In", clip.fade_in), ("Out", clip.fade_out)):
@@ -2152,7 +2306,7 @@ def lead_in(song, scale):
 
 
 def cuts(pieces, role, lead, first, last, start, begin):
-    """[(arrangement beat, from, to, fades)] for one stem, in beats of its own file.
+    """[(arrangement beat, from, to, fades, how loud)] for one stem, in beats of its own file.
 
     The file's music starts at `lead`; only first..last of it can be used.
     """
@@ -2162,17 +2316,17 @@ def cuts(pieces, role, lead, first, last, start, begin):
     if pieces and pieces[0].source == pieces[0].at == 0:
         early[0] = lead - first                     # the recording's own count-in
     elif pieces and role != "stem":
-        spans.append((start - lead + first, first, lead - early[0], (0.0, 0.0)))
+        spans.append((start - lead + first, first, lead - early[0], (0.0, 0.0), 1.0))
     for i, p in enumerate(pieces):
         a = lead + p.source - early[i]
         b = lead + p.source + p.beats - (early[i + 1] if p.called and i + 1 < len(pieces) else 0.0)
         at = start + p.at - early[i]
         skip = max(0.0, first - a, begin - at)
         fades = (p.fade_in, p.fade_out) if role == "stem" else (0.0, 0.0)
-        spans.append((at + skip, a + skip, b, fades))
+        spans.append((at + skip, a + skip, b, fades, p.gain))
     # Stop where the file does, and be faded out by then.
-    return [(at, a, min(b, last), (f[0], max(0.0, f[1] - max(0.0, b - last))))
-            for at, a, b, f in spans if min(b, last) > a + 1e-9]
+    return [(at, a, min(b, last), (f[0], max(0.0, f[1] - max(0.0, b - last))), gain)
+            for at, a, b, f, gain in spans if min(b, last) > a + 1e-9]
 
 
 class Shelf:
@@ -2296,9 +2450,9 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     first = song.sections[0]
     if song.click == "pack" and all(p.parts[0][2] is None for p in plays):
         song = replace(song, click="make")          # none of it was recorded
-    quiet = silences(recorded, plays)
+    quiet, loud = silences(recorded, plays), louder(recorded, plays)
     if song.absent:
-        say("I found no track called " + ", ".join(song.absent) + ", so I couldn't take that out of a section.")
+        say("I found no track called " + ", ".join(song.absent) + ", so I couldn't take that out of a section or change how loud it is.")
     start = begin + song.count_in * bar_beats(first.sig)
     length = sum(s.beats for s in song.sections)
     end = start + length
@@ -2404,11 +2558,11 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             lengths.append(reach)
         # In a crossover the last song still has the stem tracks during this count-in.
         opening = lead_beats if joined and role == "stem" else clip_start
-        mine, bare = (outside(pieces, quiet.get(stem, [])), []) if role == "stem" else pieces_of(recorded, plays, role)
+        mine, bare = (graded(outside(pieces, quiet.get(stem, [])), loud.get(stem, [])), []) if role == "stem" else pieces_of(recorded, plays, role)
         ringing = max([lead_beats + p.source + p.beats for p in mine], default=0.0)      # past the last section
         spans = cuts(mine, role, lead_beats, opening, min(reach, max(total, ringing)), start, begin)
         if role != "stem":
-            spans = [(at, a, min(b, a + handover - at), f) for at, a, b, f in spans if at < handover]
+            spans = [(at, a, min(b, a + handover - at), *x) for at, a, b, *x in spans if at < handover]
         if not spans:
             if reach > clip_start and recorded.order:
                 continue         # it only plays in sections you left out
@@ -2421,15 +2575,21 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken, group)
         taken.append(track)
-        clips = [(audio, rel, at, a, b, markers) for at, a, b, _ in spans]
-        for clip, (*_, fades) in zip(clips, spans):
+        clips = [(audio, rel, at, a, b, markers) for at, a, b, *_ in spans]
+        for clip, (*_, fades, gain) in zip(clips, spans):
             live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None,
-                          fades, name, stem)
+                          fades, name, stem, gain=gain)
         if leads:
             leader = clips
         if role == "click":
             click_track = track
             unclicked += [(track, *x) for x in bare]
+    lent = 0
+    for guest, theirs in lent_plays(recorded, plays):
+        got = add_guest(live, song, guest, theirs, shelf, start, overlap if theirs[-1].at == plays[-1].at else 0.0, say)
+        taken += [t for t in got if not any(t is other for other in taken)]
+        lent += len(got)
+    shelf.open(song)
     fresh = [live.name(t) for t in live.added[added:]]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
@@ -2444,7 +2604,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             say(f"the stems run about {abs(extra):.0f} bar(s) "
                 f"{'longer' if extra > 0 else 'shorter'} than your sections. "
                 "Check the bpm, bar counts and stem lead-in.")
-    else:
+    elif not lent:
         say("it has no stems, so you get its markers, click and cues.")
 
     sound = click_called(song.sound) if song.sound else None
@@ -2547,6 +2707,53 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     elif len(tempos) > 1:
         say("no click clip can lead the tempo here, so its changes are automation on the Main track.")
     return limit, locators, tempos, [x for x in sigs if x[0] < handover]
+
+
+def add_guest(live, song, guest, plays, shelf, start, overlap, say):
+    """Put in the sections that `song` has from another one, in the key and the tempo of `song`. Returns the tracks they're on."""
+    what, tools = ", ".join(dict.fromkeys(p.section.spot for p in plays)) + f" from {guest.title}", loop_tools()
+    if not any(kind(stem) == "stem" for stem, _ in guest.stems):
+        say(f"{guest.title} has no stems, so {what} is only click and cues.")
+        return []
+    here, there = tools.song_key(song), tools.song_key(replace(guest, key="", transpose=0))
+    shift = tools.nearest(here - there) if None not in (here, there) else 0
+    if None in (here, there):
+        say(f"I don't know the key of {song.title if here is None else guest.title}, so {what} stays in its own key.")
+    pace, bpm = guest.original_bpm, {b for _, b in tempos_of(song, plays_of(song))}
+    if max(max(b / pace, pace / b) for b in bpm) > 1.2:
+        say(f"{what} was recorded at {pace:g} BPM, a long way from this song's tempo, so listen to how it sounds.")
+    pieces, quiet, loud = pieces_of(guest, plays)[0], silences(guest, plays), louder(guest, plays)
+    if overlap and pieces and plays[-1].turn.fade_out is None and near(pieces[-1].at + pieces[-1].beats, plays[-1].at + plays[-1].section.beats):
+        pieces[-1].fade_out = overlap
+    lead_sec, lead = lead_in(guest, guest.original_bpm / guest.bpm)
+    markers = tempo_markers(guest.tempos, sum(s.beats for s in guest.sections), guest.original_bpm / guest.bpm, lead_sec, lead)
+    total = markers[-1][1]
+    if lead > 0 and lead_sec > 0:
+        markers.insert(0, (0.0, 0.0))
+    shelf.open(guest)
+    taken, exact = [], [words(live.name(t)) for t in live.originals + live.added]
+    called = lambda stem: guest.routes.get(stem, (stem, ""))
+    for stem, path in sorted(guest.stems, key=lambda x: (words(called(x[0])[0]) not in exact, len(words(called(x[0])[0])))):
+        if kind(stem) != "stem":                     # this song's own click and cues go on
+            continue
+        label, group = called(stem)
+        mine = graded(outside(pieces, quiet.get(stem, [])), loud.get(stem, []))
+        ringing = max([lead + p.source + p.beats for p in mine], default=0.0)
+        audio = audio_info(path)
+        spans = cuts(mine, "stem", lead, lead, min(content_beat(markers, audio.seconds), max(total, ringing)), start, start)
+        if not spans:
+            continue
+        audio, rel = shelf.add(path, path.name, f"{stem}{path.suffix}")
+        own = f"{label} from {plays[0].section.song}"        # a track that you gave another name in Ableton
+        track = live.homes.get(own)
+        if track is None or any(track is t for t in taken):
+            track = live.track(label, "", taken, group)
+        taken.append(track)
+        for at, a, b, fades, gain in spans:
+            live.add_clip(track, f"{guest.title} - {label}", audio, rel, at, a, b, markers, 0 if fixed_pitch(stem, label, group) else shift,
+                          fades=fades, label=own, stem=stem, gain=gain, lent=plays[0].section.song)
+        live.in_order(track)
+    return taken
 
 
 def joins(songs, notes):
@@ -2860,7 +3067,7 @@ def main(argv=None):
             print(f"The template looks good. Saved by {live.version}.\nTracks stems can match: {names}")
         else:
             if args.path.is_dir():
-                songs, name = [read_song(args.path)], args.path.resolve().name
+                songs, name = [read_song(args.path, songs=args.songs)], args.path.resolve().name
             elif args.path.is_file():
                 songs, name = read_setlist(args.path, args.songs), args.path.stem
             else:

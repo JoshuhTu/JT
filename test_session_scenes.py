@@ -164,6 +164,23 @@ class SessionView(Base):
             samples = sound.read(0, sound.frames)
             self.assertEqual([samples[int((bar * 4 + 2) * 4000)] for bar in range(4)], [*levels], name)
 
+    def test_sections_from_another_song_and_how_loud(self):
+        als = self.make("Ant | arrangement: Intro; Chorus from Bee; Verse with Bass -6 dB, Keys +3 dB; Verse with Bass +2 dB without Bass bar 2; Verse | after: stop\n")
+        _, rows = self.scenes(als)
+        self.assertEqual([r[0] for r in rows[:6]], ["Ant", "Intro", "Chorus", "Verse", "Verse", "Verse"])
+        self.assertNotIn("couldn't", " ".join(self.notes))
+        self.assertNotIn("still", " ".join(self.notes))
+        gain = lambda k, name="Bass": round(float(value(self.row(k)[name][3], "SampleVolume", "1")), 3)
+        self.assertEqual([gain(k) for k in range(1, 6)], [1, 1, .501, 1.259, 1])
+        self.assertEqual(gain(3, "Keys"), 1.413)
+        lent = self.row(2)["Bass"][3]
+        self.assertEqual((value(lent, "Name"), value(lent, "PitchCoarse"), value(self.row(1)["Bass"][3], "PitchCoarse")), ("Bee - Bass", "-4", "0"))
+        # A bar is out of this one, so it's a new file. How loud it is stays on the clip.
+        el = self.row(4)["Bass"][3]
+        sound = scenes.Sound(als.parent / value(el, "SampleRef/FileRef/RelativePath"))
+        samples = sound.read(0, sound.frames)
+        self.assertEqual([samples[int((bar * 4 + 2) * 4000)] for bar in range(4)], [16000, 0, 16000, 16000])
+
     def test_one_tempo_each(self):
         (self.dir / "Songs/Ant/song.txt").write_text("bpm: 120\nSections:\nVerse 2\nEnd 2\nTempo changes:\nbar 4 @60\n")
         _, rows = self.scenes(self.make("Ant\n"))
