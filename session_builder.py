@@ -112,6 +112,7 @@ class Song:
         return self.loop if self.after != "crossover" and self.click != "none" else 0
 
 
+BUSSES = "BUSSES"         # the group of audio tracks that other groups play into
 FLOWS = "#flow"           # marks a click in the template that loops at one tempo
 
 
@@ -1533,6 +1534,8 @@ class LiveSet:
     everything in it stays where it is.
     """
 
+    folders = None                                  # the songs' groups, in a set where each has its own
+
     def __init__(self, path, template=None):
         self.clips, self.section_clips = [], []     # everything placed, in order
         self.empties = []                            # and the empty clips on your own MIDI tracks
@@ -1698,6 +1701,10 @@ class LiveSet:
                 val(more, "Send/Manual", SEND_OFF)
                 sends.append(more)
         val(t, "LinkedTrackGroupId", "-1")
+        out = t.find("DeviceChain/AudioOutputRouting/Target")
+        if out is not None and out.get("Value").startswith("AudioOut/Track."):      # a bus that isn't here
+            for path, value in (("Target", "AudioOut/Main"), ("UpperDisplayString", "Master"), ("LowerDisplayString", "")):
+                val(t, f"DeviceChain/AudioOutputRouting/{path}", value)
         return t
 
     def loop_track(self, name, group, taken):
@@ -1711,7 +1718,7 @@ class LiveSet:
                     self.added = [t for t in self.added if t is not empty]
                     break
         taken = [*taken, *(x.track for x in self.loops())]
-        return self.track(name, "", taken, group if self.named_group(group) is not None else NO_GROUP)
+        return self.track(name, "", taken, group if self.named_group(group) is not None else NO_GROUP, shared=True)
 
     def add_loop(self, track, label, name, like, at, until, audio, rel, view, soft, into=0.0):
         """Have a clip go round from beat `at` to `until`. It's `into` beats on by then. `soft`: whether it fades in, and out."""
@@ -1749,11 +1756,11 @@ class LiveSet:
                        + [int(e.get("Value")) for e in self.live.findall("NextPointeeId")])
 
     def is_tool(self, track):
-        """The live cues and the looping clicks aren't for songs."""
+        """The live cues, the looping clicks and the busses aren't for songs."""
         group = track.find("TrackGroupId")
         names = [self.name(track)] + [self.name(g) for g in self.tracks.findall("GroupTrack")
                                       if group is not None and g.get("Id") == group.get("Value")]
-        return names[0].strip().upper() == "LIVE CUES" or is_my_cues(names[0]) or any(re.fullmatch(r"\s*\d+/\d+ FLOWS\s*", n, re.I) for n in names)
+        return names[0].strip().upper() == "LIVE CUES" or is_my_cues(names[0]) or any(re.fullmatch(rf"\s*(\d+/\d+ FLOWS|{BUSSES})\s*", n, re.I) for n in names)
 
     def add_flows(self, begin):
         """Put the template's looping clicks from this beat on. Returns (locators, tempos, sigs)."""
@@ -1772,7 +1779,7 @@ class LiveSet:
     def timecode_track(self):
         """Yours, or a new one that only goes where you send it."""
         if self.timecode is None:
-            self.timecode = self.track(TIMECODE, "+NEVERMUTE", group=NO_GROUP)     # AbleSet leaves it on when you solo
+            self.timecode = self.track(TIMECODE, "+NEVERMUTE", group=NO_GROUP, shared=True)     # AbleSet leaves it on when you solo
             for send in self.timecode.iter("Send"):
                 val(send, "Manual", SEND_OFF)
         return self.timecode
@@ -1926,7 +1933,8 @@ class LiveSet:
 
     def groups(self):
         """The groups a stem can go in."""
-        return [g for g in self.tracks.findall("GroupTrack") if not self.is_tool(g)]
+        songs = self.folders.made if self.folders else []
+        return [g for g in self.tracks.findall("GroupTrack") if not self.is_tool(g) and not any(g is x for x in songs)]
 
     @staticmethod
     def parent(track):
@@ -1937,7 +1945,7 @@ class LiveSet:
         """'arp' among your live loops isn't the place for a stem called Arp, if there's a group for those."""
         if not self.name(track).islower() or self.parent(track) == "-1":
             return False
-        home = self.home_group(family(self.name(track)))
+        home = self.home_group(family(self.name(track)) or loop_tools().sort_of(self, track))
         return home is not None and not self.name(home).islower() and self.parent(track) != home.get("Id")
 
     def named_group(self, name):
@@ -2001,19 +2009,14 @@ class LiveSet:
         self.added.append(t)
         return t
 
-    def track(self, label, flag="", taken=(), group="", midi=False):
-        """The track for this name, or a new copy of 'Stem'.
-
-        `taken` holds tracks this song already uses, so two stems never overlap.
-        `group` is the one you asked for, if you did.
-        """
+    def asked(self, label, group=""):
+        """(the group you want this stem in, whether you want it in none)"""
         if not group and kind(label) == "stem":
             group = self.picks.get(family(label), "")
-        asked = self.named_group(group) if group and group.lower() != NO_GROUP else None
-        apart = group.lower() == NO_GROUP
-        home = self.homes.get(label)
-        if home is not None and not any(home is other for other in taken):
-            return home
+        return self.named_group(group) if group and group.lower() != NO_GROUP else None, group.lower() == NO_GROUP
+
+    def alike(self, label, asked=None, apart=False, midi=False):
+        """The tracks that are for this name, the best one first."""
         key = track_key(label)
         there = self.tracks.findall("MidiTrack") if midi else [t for t in self.originals + self.added if t.tag != "MidiTrack"]
         same = [t for t in there if track_key(self.name(t)) == key and not is_my_cues(self.name(t))
@@ -2021,8 +2024,25 @@ class LiveSet:
                 and (asked is None or self.parent(t) == asked.get("Id")) and not (apart and self.parent(t) != "-1")]
         # Exact names first. Between 'Loop' and 'loop', take the capitalised one:
         # lower-case names tend to be textures, not stems.
-        same.sort(key=lambda t: (words(self.name(t)) != words(label), self.name(t).islower()))
-        for t in same:
+        return sorted(same, key=lambda t: (words(self.name(t)) != words(label), self.name(t).islower()))
+
+    def knows_group(self, name):
+        """Whether your template has a group with this name."""
+        return (self.folders.model if self.folders else self).named_group(name) is not None
+
+    def track(self, label, flag="", taken=(), group="", midi=False, shared=False):
+        """The track for this name, or a new copy of 'Stem'.
+
+        `taken` holds tracks this song already uses, so two stems never overlap.
+        `group` is the one you asked for, if you did. `shared` ones are for every song.
+        """
+        if self.folders and not shared and kind(label) == "stem":
+            return self.folders.track(label, taken, group, midi)
+        asked, apart = self.asked(label, group)
+        home = self.homes.get(label)
+        if home is not None and not any(home is other for other in taken):
+            return home
+        for t in self.alike(label, asked, apart, midi):
             if not any(t is other for other in taken):
                 return t
         t = self.copied(self.midi_track() if midi else self.pattern, f"{label} {flag}".strip())
@@ -2487,6 +2507,8 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     `joined` says the song before did the same to this one's count-in.
     """
     say = lambda text: notes.append(f"{song.title}: {text}")
+    if live.folders:
+        live.folders.enter(song.title)
     recorded, plays, (song, pieces) = song, plays_of(song), rearrange(song)
     first = song.sections[0]
     if song.click == "pack" and all(p.parts[0][2] is None for p in plays):
@@ -2538,7 +2560,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
 
     # Your own tracks. They have nothing on them. A MIDI track for one section gets an empty clip there, to play into.
     for name, group, midi, *where in song.more:
-        if group and group.lower() != NO_GROUP and live.named_group(group) is None:
+        if group and group.lower() != NO_GROUP and not live.knows_group(group):
             say(f"your template has no group called {group}, so I picked a place for {name} myself.")
         if midi and live.midi_track() is None:
             say(f"your template has no MIDI track to copy, so I left out {name}.")
@@ -2587,7 +2609,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     exact = [words(live.name(t)) for t in live.originals + live.added]
     called = lambda stem: song.routes.get(stem, (stem, ""))
     lost = sorted({group for stem, _ in song.stems for group in [called(stem)[1]]
-                   if group and group.lower() != NO_GROUP and live.named_group(group) is None})
+                   if group and group.lower() != NO_GROUP and not live.knows_group(group)})
     if lost:
         say("your template has no group called " + ", ".join(lost) + ", so I picked the group myself.")
     for stem, path in sorted(song.stems, key=lambda x: (words(called(x[0])[0]) not in exact, len(words(called(x[0])[0])))):
@@ -2634,7 +2656,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         taken += [t for t in got if not any(t is other for other in taken)]
         lent += len(got)
     shelf.open(song)
-    fresh = [live.name(t) for t in live.added[added:]]
+    fresh = [live.name(t) for t in live.added[added:] if not (live.folders and any(t is x for x in live.folders.copies))]
     if fresh:
         say("no matching track in your template, so I added: " + ", ".join(fresh) + ".")
     loose = [live.name(t) for t in live.added[added:] if live.parent(t) == "-1" and kind(live.name(t)) == "stem"
@@ -2839,7 +2861,13 @@ def sig_number(sig):
 
 def keep_template(template):
     """Keep this version in the Templates folder beside it, once. Returns its mark."""
-    data = template.read_bytes()
+    if template.parent.name == "Templates":          # it's one of those
+        return template.stem[-12:]
+    return keep_version(template, template.read_bytes()).stem[-12:]
+
+
+def keep_version(template, data):
+    """Keep `data` as a version of this template. Returns the file."""
     mark, folder = hashlib.sha256(data).hexdigest()[:12], template.parent / "Templates"
     if not any(p.stem.endswith(mark) for p in kept_templates(template)):
         folder.mkdir(exist_ok=True)
@@ -2847,7 +2875,7 @@ def keep_template(template):
         spare = folder / f".{mark}.part"
         spare.write_bytes(data)
         os.replace(spare, folder / f"{template.stem} [{when}] {mark}.als")
-    return mark
+    return next(p for p in kept_templates(template) if p.stem.endswith(mark))
 
 
 def kept_templates(template):
@@ -2869,10 +2897,19 @@ def template_of(als, template):
     return own[0] if own else template
 
 
-def build(songs, name, template, cues_dir, out_dir, log=None):
-    """(the new set, notes). `log`, a dict, is filled with what went where."""
+def build(songs, name, template, cues_dir, out_dir, log=None, busses="", layout=""):
+    """(the new set, notes). `log`, a dict, is filled with what went where. `busses` is for a set that has other ones than the template,
+    and with the `layout` 'songs' every song has a group of its own."""
     use_sounds(Path(cues_dir).parent)
+    if busses:
+        import session_template
+        template = session_template.bussed(template, busses)
     live = LiveSet(template)
+    if layout == "songs":
+        import session_folders
+        live.folders = session_folders.Folders(live)
+    if log is not None:
+        log.update(layout=layout, busses=busses)
     if live.flows and songs[-1].after == "continue":    # there's no next song, only the looping clicks
         songs = songs[:-1] + [replace(songs[-1], after="stop")]
     safe = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Set"
@@ -2907,6 +2944,8 @@ def build(songs, name, template, cues_dir, out_dir, log=None):
             tempos += b
             sigs += c
         sigs = [(t, sig_number(s)) for t, s in sigs]
+        if live.folders:
+            notes += live.folders.clear()
         if live.flows:
             a, b, c = live.add_flows(math.ceil(max(at, locators[-1][0] + 4) / 4) * 4.0)
             locators += a
@@ -3105,7 +3144,10 @@ def main(argv=None):
     new.add_argument("path", type=Path)
     new.add_argument("--from", dest="view", choices=("arrangement", "session"),
                      help="which view of the pack's Ableton set the audio comes from")
-    sub.add_parser("build", help="build a song folder or a setlist file").add_argument("path", type=Path)
+    made = sub.add_parser("build", help="build a song folder or a setlist file")
+    made.add_argument("path", type=Path)
+    made.add_argument("--layout", choices=("shared", "songs"), default="shared", help="songs share their tracks, or each has its own group")
+    made.add_argument("--busses", choices=("template", "group", "returns", "audio"), default="template", help="where groups play into, for this set")
     sub.add_parser("check", help="check your template")
     args = p.parse_args(argv)
     try:
@@ -3122,7 +3164,7 @@ def main(argv=None):
                 songs, name = read_setlist(args.path, args.songs), args.path.stem
             else:
                 raise BuildError(f"There's nothing at '{args.path}'.")
-            als, notes = build(songs, name, args.template, args.cues, args.out)
+            als, notes = build(songs, name, args.template, args.cues, args.out, layout=args.layout.replace("shared", ""), busses=args.busses.replace("template", ""))
             for note in notes:
                 print(f"Note: {note}")
             print(f"Built {als}")

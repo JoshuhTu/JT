@@ -3,11 +3,15 @@
 LIVE CUES has one Session View clip for each cue, in scenes that play nothing else.
 The 4/4 FLOWS and 6/8 FLOWS folders have a click for each tempo in Arrangement View,
 with markers that make AbleSet loop it. session_builder.py puts those after the last song.
+Session View has a scene for each of those tempos too. And there are groups for the loops,
+percussion, textures and drones you play live, with a row for every key.
 """
 import array
 import copy
 import datetime
 import gzip
+import io
+import itertools
 import json
 import os
 import re
@@ -19,13 +23,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import session_builder as sb
-from session_loops import on_lane
+import session_busses
+from session_loops import CALLED, on_lane
 from session_sync import envelope, points_of, value, value_at
 
 CUES = "LIVE CUES"
 LEAD, BARS, GAP = 1, 4, 1        # bars to count in, to loop, and before the next tempo
 USUAL = [(bpm, sig) for sig in ((4, 4), (6, 8)) for bpm in range(60, 101, 4)]
 SAY, NUMBERS = sb.SAY, sb.NUMBERS
+FLOW_COLORS = {(4, 4): 9}            # the others get 25, like Live's own colors in a row
+# The groups for what you play live, and the tracks in them to start with. They're in small letters, so that no song's stems go there.
+LANES = [("drones", 42, ("drone 1", "drone 2")), ("textures", 44, ("texture 1", "texture 2")), ("loops", 33, ("loop 1", "loop 2", "loop 3")),
+         ("perc", 49, ("perc 1", "perc 2"))]
+PADS = "DRONES/LOOPS"
+KEYS = ("C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B")
 METERS = [(4, 4), (3, 4), (2, 4), (5, 4), (6, 4), (6, 8), (9, 8), (12, 8), (5, 8), (7, 8)]
 
 
@@ -91,6 +102,7 @@ class Template:
         self.main = self.live.find("MainTrack")
         if self.main is None:
             self.main = self.live.find("MasterTrack")
+        self.starter = STARTER / "template.als"
         self.next_id = self.pattern.next_id if root is None else self.first_free_id()
         self.notes = []
 
@@ -103,7 +115,14 @@ class Template:
     first_free_id = sb.LiveSet.first_free_id
     is_tool = sb.LiveSet.is_tool
     find_sections = sb.LiveSet.find_sections
+    groups, folders = sb.LiveSet.groups, None
     set_automation = sb.LiveSet.set_automation
+
+    def lent(self):
+        """The starter template, if this set was saved by the same Live, so that they can share clips. Or None."""
+        same = lambda r: (r.get("MajorVersion"), r.get("MinorVersion"))
+        root = opened(self.starter) if Path(self.starter).is_file() else None
+        return root if root is not None and same(root) == same(self.root) else None
 
     def audio(self, kind):
         """The template's own click or guide track. One that's always muted on a jump comes last."""
@@ -205,34 +224,58 @@ class Template:
                 self.notes.append(f"your template has no guide track to copy, so check where {CUES} is sent.")
             track = self.clone(like, CUES, self.top(like))
 
+        rows = [(f"{CUES}:", 14, None, None)]
+        for name, audio, *bar in counted + sounds:
+            if bar:                                  # a count follows the tempo
+                el = self.clip(track, name, audio, 0.0, bar[0], [(0.0, 0.0), (audio.seconds, bar[0])])
+            else:
+                el = self.clip(track, name, audio, 0.0, audio.seconds, [(0.0, 0.0), (0.5, 1.0)])
+                sb.val(el, "IsWarped", False)        # it sounds the same at every tempo
+            rows.append((name, 13, None, el))
+        self.add_scenes(rows, [track])
+        return len(counted) + len(sounds)
+
+    def add_scenes(self, rows, stops):
+        """New rows at the end of Session View. `rows` is [(name, colour, (bpm, time signature) or None, a clip for the first of `stops`)].
+        Those tracks stop for the row when it has nothing for them. Everything else plays on."""
         scenes = self.live.find("Scenes")
         count, free = len(scenes), 1 + max(int(s.get("Id")) for s in scenes)
-        for k, name in enumerate([CUES] + [n for n, *_ in counted + sounds]):
+        for k, (name, color, pace, _) in enumerate(rows):
             el = copy.deepcopy(scenes[0])
             el.set("Id", str(free + k))
-            for path, v in (("Name", name if k else f"{CUES}:"), ("Annotation", ""), ("Color", 13 if k else 14), ("IsTempoEnabled", False),
-                            ("IsTimeSignatureEnabled", False), ("FollowAction/FollowActionEnabled", False)):
+            for path, v in (("Name", name), ("Annotation", ""), ("Color", color), ("IsTempoEnabled", bool(pace and pace[0])), ("IsTimeSignatureEnabled", bool(pace)),
+                            ("FollowAction/FollowActionEnabled", False)):
                 sb.val(el, path, v)
+            if pace:
+                sb.val(el, "TimeSignatureId", sb.sig_number(pace[1]))
+                if pace[0]:
+                    sb.val(el, "Tempo", pace[0])
             scenes.append(el)
         for owner, slots in self.slot_lists(count):
             blank = copy.deepcopy(slots[0])
             for v in blank.iterfind("ClipSlot/Value"):
                 for el in list(v):
                     v.remove(el)
-            sb.val(blank, "HasStop", owner is track) # everything else plays on
-            for k, (name, audio, *bar) in enumerate([("", None)] + counted + sounds):
+            sb.val(blank, "HasStop", any(owner is t for t in stops))
+            for k, (*_, clip) in enumerate(rows):
                 slot = copy.deepcopy(blank)
                 slot.set("Id", str(count + k))
-                if owner is track and audio and slot.find("ClipSlot/Value") is not None:
-                    if bar:                          # a count follows the tempo
-                        el = self.clip(track, name, audio, 0.0, bar[0], [(0.0, 0.0), (audio.seconds, bar[0])])
-                    else:
-                        el = self.clip(track, name, audio, 0.0, audio.seconds, [(0.0, 0.0), (0.5, 1.0)])
-                        sb.val(el, "IsWarped", False)    # it sounds the same at every tempo
-                    el.set("Id", "0")
-                    slot.find("ClipSlot/Value").append(el)
+                if clip is not None and owner is stops[0] and slot.find("ClipSlot/Value") is not None:
+                    clip.set("Id", "0")
+                    slot.find("ClipSlot/Value").append(clip)
                 slots.append(slot)
-        return len(counted) + len(sounds)
+
+    def clear_scenes(self):
+        """Take out the rows with no name and nothing in them."""
+        scenes = self.live.find("Scenes")
+        lists = [slots for _, slots in self.slot_lists(len(scenes))]
+        spare = [k for k, s in enumerate(scenes) if not value(s, "Name") and not any(slots[k].find("ClipSlot/Value/*") is not None for slots in lists)]
+        for k in reversed(spare if len(spare) < len(scenes) else spare[1:]):
+            for box in (scenes, *lists):
+                box.remove(box[k])
+        for slots in lists:
+            for k, slot in enumerate(slots):
+                slot.set("Id", str(k))
 
     def count_clips(self, cues_dir, samples, meters):
         """[(name, audio, beats)]: a bar for each count, every number on its beat and silence before a pickup."""
@@ -319,7 +362,6 @@ class Template:
     def add_flows(self, samples):
         """The folders, their clips and their markers. Returns how many tempos there are."""
         if any(sb.is_bpm_flow(value(m, "Name")) for m in self.live.iterfind("Locators/Locators/Locator")):
-            self.notes.append("the BPM clicks were already there, so I left them as they are.")
             return 0
         box = self.live.find("Locators/Locators")
         rows = self.wanted()
@@ -349,11 +391,8 @@ class Template:
                 el.set("Id", str(len(self.events(track))))
                 self.events(track).append(el)
             if mine is None or tempo is not None:
-                path = samples / f"{label} {sig[0]}-{sig[1]}.wav"
-                markers = sb.tempo_markers([(0.0, bpm)], beats)
-                if not path.exists():
-                    sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", LEAD + BARS, sig)]), markers)
-                made = (sb.audio_info(path), 0.0, beats, markers, at)
+                audio, markers = self.flow_click(samples, bpm, sig)
+                made = (audio, 0.0, beats, markers, at)
             if mine is None:
                 self.events(track).append(self.clip(track, label, *made, leader=tempo is None))
             if tempo is not None:                    # it leads here like it does for a song
@@ -378,6 +417,91 @@ class Template:
         steps = [p for i, p in enumerate(sigs) if i == 0 or p[1] != sigs[i - 1][1]]
         self.set_automation("TimeSignature", "EnumEvent", steps)
         return len(rows)
+
+    def add_flow_scenes(self, samples):
+        """The same tempos in Session View: a scene for each, with a click that goes round. Returns how many it added."""
+        track = self.audio("click")
+        if track is None or any(clip is not None for *_, clip in self.wanted()):
+            return 0
+        said = [re.match(r"\s*(\d+(?:\.\d+)?) BPM (\d+)/(\d+)", value(m, "Name")) for m in self.live.iterfind("Locators/Locators/Locator") if sb.is_bpm_flow(value(m, "Name"))]
+        rows = [(float(m[1]), (int(m[2]), int(m[3]))) for m in said if m] or [(float(b), s) for b, s in USUAL]
+        samples.mkdir(parents=True, exist_ok=True)
+        scenes, last = [], None
+        for bpm, sig in rows:
+            color, bar = FLOW_COLORS.get(sig, 25), sb.bar_beats(sig)
+            if sig != last:
+                scenes.append((f"{sig[0]}/{sig[1]} FLOWS:", color, (0, sig), None))
+                last = sig
+            audio, markers = self.flow_click(samples, bpm, sig)
+            el = self.clip(track, f"{sig[0]}/{sig[1]} Click", audio, 0.0, BARS * bar, markers)
+            for path, v in (("Loop/LoopOn", True), ("Color", color)):
+                sb.val(el, path, v)
+            for one in el.iterfind("TimeSignature/TimeSignatures/RemoteableTimeSignature"):
+                sb.val(one, "Numerator", sig[0])
+                sb.val(one, "Denominator", sig[1])
+            scenes.append((f"{bpm:g} BPM", color, (bpm, sig), el))
+        self.add_scenes(scenes, [track])
+        return len(rows)
+
+    @staticmethod
+    def flow_click(samples, bpm, sig):
+        """(the sound of a click at this tempo, where its beats are)"""
+        path = samples / f"{bpm:g} BPM {sig[0]}-{sig[1]}.wav"
+        markers = sb.tempo_markers([(0.0, bpm)], (LEAD + BARS) * sb.bar_beats(sig))
+        if not path.exists():
+            sb.write_click(path, SimpleNamespace(count_in=0, sections=[sb.Section("", LEAD + BARS, sig)]), markers)
+        return sb.audio_info(path), markers
+
+    # ---- the groups you play live from
+
+    def add_lanes(self, only=None):
+        """A group each for drones, textures, loops and percussion, with a few tracks to drop clips on. Returns the ones it added.
+        `only` names the ones you want."""
+        groups = self.tracks.findall("GroupTrack")
+        there = {value(g, "Name/EffectiveName").strip().lower() for g in groups}
+        missing = [row for row in LANES if (only is None or row[0] in only) and not there & set(CALLED[row[0]].split())]
+        inner = next((t for t in self.tracks.findall("AudioTrack") if value(t, "DeviceChain/AudioOutputRouting/Target") == "AudioOut/GroupTrack"
+                      and not self.is_tool(t)), None)
+        plain = [g for g in groups if not self.is_tool(g)]
+        if not missing or not plain or inner is None:
+            if missing:
+                self.notes.append("your template has no group to copy, so I couldn't add the groups for loops. Make one group in Ableton, then try again.")
+            return []
+        home = self.pattern.home_group("fx")         # sounds like these go where your effects go
+        like = next((g for g in plain if home is not None and g.get("Id") == home.get("Id")), plain[0])
+        every = list(self.tracks)
+        after, fresh = every[every.index(plain[0]) - 1] if every.index(plain[0]) else None, []
+        if after is None or value(after, "TrackGroupId", "-1") != "-1" and not self.is_tool(after):
+            after = [t for t in every if t.tag != "ReturnTrack"][-1]
+        for name, color, inside in missing:
+            group = after = self.clone(like, name, after)
+            for path, v in (("Color", color), ("TrackUnfolded", True), ("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0)):
+                sb.val(group, path, v)
+            for called in inside:
+                after = self.clone(inner, called, after)
+                self.quiet(after)
+                sb.val(after, "Color", color)
+                sb.val(after, "TrackGroupId", group.get("Id"))
+                fresh.append(after)
+        if not any(value(s, "Name").strip().upper() == PADS for s in self.live.iterfind("Scenes/Scene")):
+            self.add_scenes([(PADS, 23, None, None)] + [(f"{k} PAD", 22, None, None) for k in KEYS] + [("ANY KEY", 23, None, None)], fresh)
+        return [name for name, *_ in missing]
+
+    def drop_groups(self, keep):
+        """Take out the groups for instruments that aren't in `keep`, with the tracks in them."""
+        lanes = {name for names in CALLED.values() for name in names.split()}
+        for g in self.groups():
+            if self.name(g).strip().lower() not in lanes and self.name(g) not in keep:
+                for t in [t for t in self.tracks if t is g or self.parent(t) == g.get("Id")]:
+                    self.tracks.remove(t)
+
+    def quiet(self, track):
+        """As Live makes a new one: 0 dB, in the middle, sent nowhere."""
+        for path, v in (("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0), ("DeviceChain/MainSequencer/MonitoringEnum", 1),
+                        ("DeviceChain/MainSequencer/Recorder/IsArmed", False), ("TrackDelay/Value", 0)):
+            sb.val(track, path, v)
+        for send in track.iter("Send"):
+            sb.val(send, "Manual", sb.SEND_OFF)
 
     def folder(self, sig):
         """A group with a click track in it, sent where your click goes. Returns the track."""
@@ -419,13 +543,19 @@ class Template:
             sb.val(send, "Manual", sb.SEND_OFF)
         return track
 
+    def packed(self):
+        """The file. The same template always gives the same one."""
+        sb.val(self.live, "NextPointeeId", self.next_id)
+        packed = io.BytesIO()
+        with gzip.GzipFile(filename="", mode="wb", fileobj=packed, mtime=0) as out:
+            out.write(f'<?xml version="1.0" encoding="UTF-8"?>\n{ET.tostring(self.root, encoding="unicode")}\n'.encode("utf-8"))
+        return packed.getvalue()
+
     def save(self, keep=True):
         """Keep the old template in Backup, then replace it."""
-        sb.val(self.live, "NextPointeeId", self.next_id)
         spare = self.path.with_name(f".{self.path.stem}.part.als")
         try:
-            body = ET.tostring(self.root, encoding="unicode")
-            spare.write_bytes(gzip.compress(f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'.encode("utf-8")))
+            spare.write_bytes(self.packed())
             sb.LiveSet(spare)                        # it still has everything a build needs
             kept = None
             if keep and self.path.exists():
@@ -495,12 +625,6 @@ class Own(Template):
         self.midi = next(self.tracks.iter("MidiClip"), None)
         self.finished = any(self.is_tool(t) for t in self.tracks)      # it's a template of this app already
 
-    def lent(self):
-        """The starter template, if this set was saved by the same Live, so that they can share clips. Or None."""
-        same = lambda r: (r.get("MajorVersion"), r.get("MinorVersion"))
-        root = opened(self.starter) if Path(self.starter).is_file() else None
-        return root if root is not None and same(root) == same(self.root) else None
-
     def loops(self, track):
         """Whether its clips are pads and loops to play with, not parts of a song."""
         return on_lane(self, track)
@@ -552,14 +676,6 @@ class Own(Template):
     def output(self, track, target, upper, lower=""):
         for path, v in (("Target", target), ("UpperDisplayString", upper), ("LowerDisplayString", lower)):
             sb.val(track, f"DeviceChain/AudioOutputRouting/{path}", v)
-
-    def quiet(self, track):
-        """As Live makes a new one: 0 dB, in the middle, sent nowhere."""
-        for path, v in (("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0), ("DeviceChain/MainSequencer/MonitoringEnum", 1),
-                        ("DeviceChain/MainSequencer/Recorder/IsArmed", False), ("TrackDelay/Value", 0)):
-            sb.val(track, path, v)
-        for send in track.iter("Send"):
-            sb.val(send, "Manual", sb.SEND_OFF)
 
     def simplest(self, tag):
         """The track with the least on it, to copy."""
@@ -693,12 +809,228 @@ def set_up(base, voice=""):
     if voice and not (base / "Sounds" / "sounds.json").exists():
         (base / "Sounds").mkdir(exist_ok=True)
         (base / "Sounds" / "sounds.json").write_text(json.dumps({"voice": voice}), encoding="utf-8")
-    bring(base)
+    start(base)
+
+
+def choices(want=None):
+    """What goes in a new template: {clicks, cues, lanes: [...], groups: [...], busses}. Everything, unless `want` says so."""
+    want = want if isinstance(want, dict) else {}
+    every = starter_groups()
+    some = lambda key, all_of: [x for x in all_of if x in want[key]] if isinstance(want.get(key), list) else all_of
+    kind = want.get("busses")
+    return {"clicks": want.get("clicks") is not False, "cues": want.get("cues") is not False, "lanes": some("lanes", [row[0] for row in LANES]),
+            "groups": some("groups", every), "busses": kind if kind in session_busses.KINDS else "group"}
+
+
+def starter_groups():
+    """The groups for instruments in the template that comes with the app."""
+    return [value(g, "Name/EffectiveName") for g in opened(STARTER / "template.als").iterfind("LiveSet/Tracks/GroupTrack")]
+
+
+def start(base, want=None, name=""):
+    """The template that comes with the app, with what you `want` in it: cues and counts, BPM clicks in both views, groups for what you play
+    live and for your instruments, and busses. The cues are in the voice you picked, or a guide pack's if there's one in the folder and you
+    didn't. The template you had goes on your list. Returns what `prepare` does."""
+    base, want = Path(base), choices(want)
+    def finish(job):
+        job.drop_groups(want["groups"])
+        if want["busses"] != "group" and session_busses.Busses(job).groups():
+            session_busses.Busses(job).change(want["busses"])
+    put_away(base)
+    called(base, "")                                 # until it's done, this one has no name yet
+    kept = bring(base)
+    guide = pick_guide(base) if want["cues"] else ""
+    how = {"flows": want["clicks"], "keep": False, "lanes": want["lanes"], "fresh": True, "then": finish}
     try:
-        prepare(base, keep=False)
+        got = prepare(base, cues=want["cues"], **how)
     except sb.BuildError as e:                       # this computer has no voice. The Template page offers the cues again
         print(e)
-        prepare(base, cues=False, keep=False)
+        got = prepare(base, cues=False, **how)
+        got["notes"].append(str(e))
+    return {**got, "backup": kept, "guide": guide, "name": called(base, free(base, name or "Starter"), want)}
+
+
+def bussed(path, kind):
+    """This template with its groups on other busses, for one set. It's kept with the versions sets were built from."""
+    job = Template(path)
+    if session_busses.Busses(job).kind() == kind:
+        return path
+    session_busses.Busses(job).change(kind)
+    return sb.keep_version(path, job.packed())
+
+
+# ------------------------------------------------------------ the templates you switch between
+
+SHELF = "My Templates"
+
+
+def noted(base):
+    """{name: what the template you use now is called, want: what you last put in a new one}"""
+    try:
+        got = json.loads((Path(base) / SHELF / "list.json").read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def called(base, name, want=None):
+    """Write down what the template you use now is called."""
+    folder, kept = Path(base) / SHELF, noted(base)
+    kept = {**kept, "name": name, **({"want": want} if want else {})}
+    folder.mkdir(parents=True, exist_ok=True)
+    spare = folder / ".list.part.json"
+    spare.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    os.replace(spare, folder / "list.json")
+    return name
+
+
+def fit_name(name):
+    """A name that can be a file's."""
+    return re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", str(name))).strip(" .")[:60].strip(" .")
+
+
+def free(base, name):
+    """This name, or with a number behind it when you have one called that."""
+    name = fit_name(name) or "My template"
+    taken = {p.stem.lower() for p in (Path(base) / SHELF).glob("*.als")} | {str(noted(base).get("name") or "").lower()}
+    return next(x for n in itertools.count(1) for x in [name if n == 1 else f"{name} {n}"] if x.lower() not in taken)
+
+
+def put_away(base):
+    """Put the template you use now on your list, with what you changed in it. Returns its name, or '' when there's none."""
+    base = Path(base)
+    now = base / "template.als"
+    if not now.exists():
+        return ""
+    name = fit_name(noted(base).get("name") or "") or called(base, free(base, "My template"))
+    to = base / SHELF / f"{name}.als"
+    if to.exists() and to.read_bytes() != now.read_bytes():      # how it was before stays in Backup
+        (base / "Backup").mkdir(exist_ok=True)
+        shutil.copy2(to, base / "Backup" / f"{name} [{datetime.datetime.now().strftime('%Y-%m-%d %H%M%S')}].als")
+    if not to.exists() or to.read_bytes() != now.read_bytes():
+        lay(now, to)
+    return name
+
+
+def lay(file, to):
+    """Copy a file so that nobody sees half of it."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    spare = to.with_name(f".{to.stem}.part.als")
+    try:
+        shutil.copy2(file, spare)
+        os.replace(spare, to)
+    finally:
+        if spare.exists():
+            spare.unlink()
+
+
+def mine(base):
+    """The templates you can pick from: [{name, file, now, when}]. `file` is where it is in your folder, and the first one is in use."""
+    base = Path(base)
+    now, found = base / "template.als", []
+    name = fit_name(noted(base).get("name") or "")
+    if now.exists():
+        found.append({"name": name, "file": now.name, "now": True, "when": now.stat().st_mtime})
+    for folder in (SHELF, ".", "Templates"):         # the last two have what you put there yourself
+        for p in sorted((base / folder).glob("*.als"), key=lambda p: p.name.lower()):
+            kept = folder == "Templates" and re.search(r" \[[^\]]*\] [0-9a-f]{12}$", p.stem)
+            if p.name.startswith(".") or kept or p == now or sb.is_song_template(p) or any(p.stem.lower() == x["name"].lower() for x in found):
+                continue
+            found.append({"name": p.stem, "file": p.relative_to(base).as_posix(), "now": False, "when": p.stat().st_mtime})
+    return found[:1] + sorted(found[1:], key=lambda x: x["name"].lower()) if found and found[0]["now"] else sorted(found, key=lambda x: x["name"].lower())
+
+
+def pick(base, file):
+    """The path of one on your list."""
+    if not any(x["file"] == file and not x["now"] for x in mine(base)):
+        raise sb.BuildError("That template isn't there anymore.")
+    return Path(base) / file
+
+
+def switch(base, file):
+    """Use another one from your list. The one you had goes back on it."""
+    base, path = Path(base), pick(base, file)
+    sb.LiveSet(path)                                 # it has what a build needs
+    put_away(base)
+    called(base, "")
+    if path.parent.name == SHELF:
+        lay(path, base / "template.als")
+        return called(base, path.stem)
+    bring(base, path)                                # a copy, so your own file stays as it is
+    return called(base, free(base, path.stem))
+
+
+def save_as(base, name):
+    """Go on with a copy of the template you use now, under another name. The first time, that only names it."""
+    base = Path(base)
+    if not fit_name(name):
+        raise sb.BuildError("Give it a name first.")
+    if noted(base).get("name"):
+        put_away(base)
+    name = called(base, free(base, name))
+    put_away(base)
+    return name
+
+
+def adopt(base, source, empty=False):
+    """Make a copy of any set the template you use, called what the set is called. Returns where the one before went."""
+    base, now = Path(base), Path(base) / "template.als"
+    if now.exists() and os.path.samefile(source, now):       # the one you have, with what it needs
+        return bring(base, source, empty)
+    job, _ = Own(Path(source)), put_away(base)               # it can be read, before anything changes
+    name = called(base, "")
+    kept = bring(base, source, empty)
+    called(base, name or free(base, Path(source).stem))
+    return kept
+
+
+def take_off(base, file):
+    """Take one off your list. It goes to Backup."""
+    base, path = Path(base), pick(base, file)
+    if path.parent.name != SHELF:
+        raise sb.BuildError("You put that one in your folder yourself, so take it out in Finder.")
+    (base / "Backup").mkdir(exist_ok=True)
+    os.replace(path, base / "Backup" / f"{path.stem} [{datetime.datetime.now().strftime('%Y-%m-%d %H%M%S')}].als")
+
+
+def set_busses(base, kind, want=None):
+    """Change how the groups of your template get to your outputs. Returns where the old one went."""
+    base = Path(base)
+    job = Template(base / "template.als")
+    session_busses.Busses(job).change(kind, want)
+    kept = job.save()
+    return str(kept.relative_to(base)) if kept else ""
+
+
+def pick_guide(base):
+    """The name of the guide pack that speaks your cues, like MultiTracks' English one. It picks one when you haven't picked any voice."""
+    sb.use_sounds(base)
+    found = sb.packs()["voices"]
+    if found and not sb.sounds["pack"] and not sb.sounds["voice"]:
+        first = min(found, key=lambda k: ("english" not in k.lower(), -len(found[k][1]), k))
+        (base / "Sounds").mkdir(exist_ok=True)
+        path = base / "Sounds" / "sounds.json"
+        try:
+            was = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            was = {}
+        spare = path.with_name(".sounds.part.json")
+        spare.write_text(json.dumps({**(was if isinstance(was, dict) else {}), "pack": first}, indent=1), encoding="utf-8")
+        os.replace(spare, path)
+        sb.use_sounds(base)
+        found = sb.packs()["voices"]
+    return found.get(sb.sounds["pack"], ("",))[0]
+
+
+def tempo_scenes(live):
+    """How many scenes in Session View are for a tempo, like '62 BPM'."""
+    return sum(re.fullmatch(r"\s*\d+(\.\d+)?\s*bpm\s*", value(s, "Name"), re.I) is not None for s in live.live.iterfind("Scenes/Scene"))
+
+
+def missing_lanes(live):
+    """The groups for what you play live that a template doesn't have."""
+    there = {live.name(g).strip().lower() for g in live.tracks.findall("GroupTrack")}
+    return [name for name, *_ in LANES if not there & set(CALLED[name].split())]
 
 
 def new_clicks(base):
@@ -713,8 +1045,10 @@ def new_clicks(base):
             os.replace(spare, path)
 
 
-def prepare(base, cues=True, flows=True, keep=True):
-    """{'cues': how many, 'flows': how many, 'backup': the old template, 'notes': [...]}"""
+def prepare(base, cues=True, flows=True, keep=True, lanes=False, fresh=False, then=None):
+    """{'cues': how many, 'flows': how many, 'scenes': how many of those are new in Session View, 'lanes': the groups it added,
+    'backup': the old template, 'notes': [...]}. `lanes` can name the groups you want. `fresh` leaves out Session View's
+    empty rows, and `then` gets the template before it's saved."""
     sb.use_sounds(base)
     job = Template(base / "template.als")
     names, meters = [], []
@@ -725,9 +1059,16 @@ def prepare(base, cues=True, flows=True, keep=True):
             meters += [s.sig for s in sections]
         except (sb.BuildError, OSError, UnicodeDecodeError):
             pass
-    out = {"cues": job.add_cues(base / "Cues", base / "Samples" / "Live Cues", names, meters) if cues else 0,
-           "flows": job.add_flows(base / "Samples" / "BPM Clicks") if flows else 0}
-    if not out["cues"] and not out["flows"]:
+    clicks = base / "Samples" / "BPM Clicks"
+    out = {"lanes": job.add_lanes(None if lanes is True else lanes) if lanes else [], "flows": job.add_flows(clicks) if flows else 0, "scenes": job.add_flow_scenes(clicks) if flows else 0}
+    if flows and not out["flows"] and not out["scenes"]:
+        job.notes.append("the BPM clicks were already there, so I left them as they are.")
+    out["cues"] = job.add_cues(base / "Cues", base / "Samples" / "Live Cues", names, meters) if cues else 0
+    if fresh:
+        job.clear_scenes()
+    if then:
+        then(job)
+    if not any(out.values()) and not then:
         return {**out, "backup": "", "notes": job.notes}
     kept = job.save(keep)
     return {**out, "backup": str(kept.relative_to(base)) if kept else "", "notes": job.notes}

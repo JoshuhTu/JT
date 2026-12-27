@@ -202,12 +202,18 @@ def made(shelf, group, parts, cut):
 
 # ------------------------------------------------------------ in a set
 
-def track_for(live, home, group, label, taken):
-    """The group's own track for this, at its end."""
+def track_for(live, home, group, label, taken, like):
+    """The group's own track for this, at its end. It plays where `like` plays."""
     track = live.homes.get(label)
     if track is not None and not any(track is t for t in taken):
         return track
     had = len(live.added)
+    if live.folders:                                 # each song has one for every bus its tracks play into
+        track = live.folders.track(" ".join([NAME, live.folders.bus(like)]).strip(), taken)
+        if len(live.added) > had:
+            live.folders.along(track, like)
+            sb.val(track, "DeviceChain/Mixer/Volume/Manual", 1)
+        return track
     track = live.track(NAME, "", taken, group)
     if len(live.added) > had:
         sb.val(track, "DeviceChain/Mixer/Volume/Manual", 1)
@@ -226,11 +232,12 @@ def lay(live, title, rings, shelf, tempos, limit):
         fader, on = (value(track, f"DeviceChain/Mixer/{x}/Manual", y) for x, y in (("Volume", "1"), ("Speaker", "true")))
         file = sound(audio.path) if beat < limit - 1 and on == "true" else None
         if file:
-            sets.setdefault(live.parent(track), {}).setdefault(pitch, {}).setdefault(round(beat, 6), []).append((file, at, gain * float(fader)))
-    for home, pitches in sets.items():
+            bus = live.folders.bus(track) if live.folders else ""
+            sets.setdefault((live.parent(track), bus), (track, {}))[1].setdefault(pitch, {}).setdefault(round(beat, 6), []).append((file, at, gain * float(fader)))
+    for (home, bus), (like, pitches) in sets.items():
         taken = []                                   # what's in another key can't share a clip, so it gets a track of its own
         for n, (pitch, spots) in enumerate(sorted(pitches.items(), key=lambda x: (-len(x[1]), x[0]))):
-            group, found = groups.get(home, ""), []
+            group, found = " ".join([groups.get(home, ""), bus]).strip(), []
             for beat, parts in sorted(spots.items()):
                 bpm = [b for t, b in tempos if t <= beat + 1e-6][-1]
                 got = made(shelf, group, parts, CUT * 60 / bpm)
@@ -239,7 +246,7 @@ def lay(live, title, rings, shelf, tempos, limit):
             if not found:
                 continue
             label = f"{NAME} {group}".strip() + (f" {n + 1}" if n else "")
-            track = track_for(live, home, group or sb.NO_GROUP, label, taken)
+            track = track_for(live, home, group or sb.NO_GROUP, label, taken, like)
             taken.append(track)
             for (at, bpm, audio, rel), then in zip(found, [x[0] for x in found[1:]] + [limit]):
                 whole = audio.seconds * bpm / 60

@@ -42,6 +42,7 @@ from types import SimpleNamespace
 
 try:
     import session_builder as sb
+    import session_busses as busses
     import session_cues as spoken
     import session_import as pieces
     import session_loops as sounds
@@ -67,7 +68,8 @@ OTHER_AUDIO = {".aac", ".aifc", ".caf"}     # these become WAV files
 MOST = 4 << 30                   # bytes of one file you drop on the window
 POUR = 32 << 20                  # and of one piece of a practice mix
 PARTS = ("sections:", "tempo changes:", "arrangement:")
-LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both"), "tab": ("views", "focus")}      # the first is the usual one
+LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both"), "tab": ("views", "focus"),
+         "layout": ("shared", "songs"), "busses": ("", *busses.KINDS)}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
          "my cues", "new tracks", "loops"}     # settings the app may change
 
@@ -452,6 +454,12 @@ def template_report(path):
                   ["Optional", "Add a track of spoken cues, to call sections on the fly"])
     checks.append(["Ready", f"Looping clicks at {len(live.flows['tempos'])} tempos, placed after the last song"] if flows else
                   ["Optional", "Add looping clicks for each BPM, in 4/4 and 6/8 folders in Arrangement View"])
+    scenes, lanes = tools.tempo_scenes(live), tools.missing_lanes(live)
+    checks.append(["Ready", f"BPM clicks in Session View too, a scene for each of {scenes} tempos"] if scenes else
+                  ["Optional", "Add a scene for each BPM in Session View"])
+    checks.append(["Ready", "Groups for drones, textures, loops and percussion"] if not lanes else
+                  ["Optional", f"Add {'a group' if len(lanes) == 1 else 'groups'} for {' and '.join(', '.join(lanes).rsplit(', ', 1))}, to drop your own on".replace("perc,", "percussion,")])
+    bus = busses.Busses(live)
     groups = []
     for g in live.tracks.findall("GroupTrack"):
         if live.is_tool(g):
@@ -466,7 +474,8 @@ def template_report(path):
     homes = {}
     for t in sorted((t for t in live.originals if not live.is_texture(t)), key=lambda t: live.name(t).islower()):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
-    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows,
+    return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows, "scenes": scenes, "missing": lanes,
+            "busses": {"kind": bus.kind(), "of": bus.now(), "names": bus.names()},
             "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}, "picks": live.picks,
             "auto": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f, {})] if g is not None},
             "tracks": homes, "rows": rows, "loops": sounds.shown(live, path.parent)}
@@ -744,7 +753,7 @@ class Desk:
             try:
                 stat = path.stat()
             except OSError:
-                return template_report(path)
+                return {**template_report(path), **self.choices()}
             now, (then, was) = (stat.st_mtime_ns, stat.st_size), self.report
             if then == now and ask and ask.get("saved") == stat.st_mtime:
                 return {"same": True}
@@ -758,7 +767,11 @@ class Desk:
                         self.news = {"at": stat.st_mtime, "text": what_changed(self.rows, got["rows"])}
                     self.rows = got["rows"]          # what it was the last time I could read it
                 self.report, self.own = (now, got), own
-            return {**self.report[1], "saved": stat.st_mtime, "news": self.news}
+            return {**self.report[1], "saved": stat.st_mtime, "news": self.news, **self.choices()}
+
+    def choices(self):
+        """The templates you can pick from, and what you last put in a new one."""
+        return {"mine": tools.mine(self.base), "want": tools.choices(tools.noted(self.base).get("want")), "parts": tools.choices()}
 
     def swap(self, ask):
         """Another template: one you choose, or the starter. The first time it only says what's in the set you chose, or in the one
@@ -771,13 +784,46 @@ class Desk:
             try:
                 if not ask.get("starter") and not self.offered:
                     raise Refused("Choose the set again.")
-                kept = tools.bring(self.base, None if ask.get("starter") else self.offered, bool(ask.get("empty")))
-                self.offered, self.rows = None, None
-                self.template()
-                self.news = None                     # that was the app, not you
+                if ask.get("starter"):
+                    got = tools.start(self.base, ask.get("want"), plain(ask.get("name") or "", "name", 200))
+                else:
+                    got = {"backup": tools.adopt(self.base, self.offered, bool(ask.get("empty")))}
+                self.offered = None
+                self.mine_now()
             finally:
                 self.busy -= 1
-        return {"backup": kept, "template": self.template(), "song template": sb.song_template(self.base / "template.als").name}
+        return {**got, **self.which()}
+
+    def mine_now(self):
+        """The app changed the template, not you, so there's no news about it."""
+        self.rows = None
+        self.template()
+        self.news = None
+
+    def which(self):
+        return {"template": self.template(), "song template": sb.song_template(self.base / "template.als").name}
+
+    def templates(self, ask):
+        """The templates you switch between, and the busses of the one in use."""
+        do, got = ask.get("do"), {}
+        with self.lock:
+            self.busy += 1
+            try:
+                if do == "use":
+                    got["name"] = tools.switch(self.base, plain(ask["file"], "file", 500))
+                elif do == "save":
+                    got["name"] = tools.save_as(self.base, plain(ask["name"], "name", 200))
+                elif do == "remove":
+                    tools.take_off(self.base, plain(ask["file"], "file", 500))
+                elif do == "busses" and ask.get("kind") in busses.KINDS:
+                    of = ask.get("of") or {}
+                    got["backup"] = tools.set_busses(self.base, ask["kind"], {plain(k, "group", 200): plain(v, "bus", 60) for k, v in of.items()})
+                else:
+                    raise Refused("I don't know that one.")
+                self.mine_now()
+            finally:
+                self.busy -= 1
+        return {**got, **self.which()}
 
     def groups(self, ask):
         """Where you say a kind of instrument goes, in every song you build from now on. '' lets the app choose."""
@@ -1154,9 +1200,8 @@ class Desk:
         with self.lock:
             self.busy += 1
             try:
-                got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")))
-                self.template()
-                self.news = None                     # that was the app, not you
+                got = tools.prepare(self.base, bool(ask.get("cues")), bool(ask.get("flows")), lanes=bool(ask.get("lanes")))
+                self.mine_now()
             finally:
                 self.busy -= 1
         return {**got, "template": self.template()}
@@ -1330,7 +1375,8 @@ class Desk:
             who, theirs, stale, undone = sync.compare(now, ask["text"], self.songs)
         except (sb.BuildError, Refused) as e:
             return {**found, "status": "unreadable", "why": str(e)}
-        return {**found, "seen": seen, "status": who, "text": theirs, "stale": stale, "undone": undone, "songs": now.summary()}
+        return {**found, "seen": seen, "status": who, "text": theirs, "stale": stale, "undone": undone, "songs": now.summary(),
+                "made": {"layout": now.data.get("layout") or "shared", "busses": now.data.get("busses", "")}}
 
     def adopt(self, ask):
         """The window took over Ableton's version."""
@@ -1450,8 +1496,13 @@ class Desk:
                 else:
                     path = Path(self.save_set(ask)["path"])
                     songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
-                log, template = {}, self.base / "template.als"
-                als, notes = sb.build(songs, name, sb.song_template(template) if ask.get("folder") else template, self.base / "Cues", out, log)
+                log, template, how = {}, self.base / "template.als", {}
+                if not ask.get("folder"):
+                    layout, kind = ask.get("layout", "shared"), ask.get("busses", "")
+                    if layout not in LOOKS["layout"] or kind not in LOOKS["busses"]:
+                        raise Refused("I don't know that kind of set.")
+                    how = {"layout": "" if layout == "shared" else layout, "busses": kind}
+                als, notes = sb.build(songs, name, sb.song_template(template) if ask.get("folder") else template, self.base / "Cues", out, log, **how)
                 if not ask.get("folder"):
                     sync.remember(als, name, ask["text"], songs, log)
                 self.finished(als)
@@ -1729,7 +1780,7 @@ class Handler(BaseHTTPRequestHandler):
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
                         "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
-                        "practice", "planning", "mixes"):
+                        "practice", "planning", "mixes", "templates"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1754,7 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
         HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py", HERE / "session_mixes.py",
-        HERE / "session_rings.py"]
+        HERE / "session_rings.py", HERE / "session_busses.py"]
 WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">

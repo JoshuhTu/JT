@@ -24,8 +24,8 @@ Standard or Suite.
 1. Unzip it and drag **Stage Session** to Applications.
 2. Open it. Apple doesn't know who made it yet, so your Mac says no the first time.
    Go to **System Settings › Privacy & Security**, scroll down and press **Open Anyway**.
-3. **Set it up** makes a `Stage Session` folder in Music, with a starter template,
-   spoken cues, and places for your songs and setlists. **Change…** puts it somewhere
+3. **Set it up** makes a `Stage Session` folder in Music, with a complete starter
+   template, and places for your songs and setlists. **Change…** puts it somewhere
    else. If you have a folder with `template.als` and `Songs` in it already, choose
    **I already have a folder…**. If you've used Session Builder, it suggests that one.
 4. Open a song folder, or press **Make a practice song** to try everything first.
@@ -69,6 +69,8 @@ and ⌘1 to ⌘3 belong to the browser.
 | Tools for it | Template, cues, loops, imports, syncing, timecode, the practice song | the other `session_….py` files |
 | Planning Center | Reads your service plans, and nothing else | `session_planning.py` |
 | Practice mixes | Saves what the page mixes, one file for every player | `session_mixes.py` |
+| Where groups play into | Rewires a template or a set: straight out, return tracks or audio tracks | `session_busses.py` |
+| A group for each song | Copies the template's tracks into a group per song | `session_folders.py` |
 | What rings on | The little room a cut section fades into | `session_rings.py` |
 | The server | Answers the page: lists your songs, plays files, saves, builds | `session_app.py` |
 | The page | Everything you see and click | `app/index.html` |
@@ -93,11 +95,21 @@ this page says how, with the app's buttons next to it. You need Python 3.8 or ne
 
 ## 1. Make your template (once)
 
-In the app, the **Template** tab does this for you. **Use the starter template** gives
-you one with groups for a full band, a click, cues and BPM clicks. **Use another set…**
-takes a copy of a set of yours: it says what's missing and adds it, and can take out
-clips and locators that songs left in it. **Where your stems go** shows which group each
-kind of stem ends up in, and you can change that.
+In the app, the **Template** tab does this for you. **Set up a new template…** makes one
+with what you tick:
+
+- **BPM clicks**, in Arrangement View and as scenes in Session View.
+- **Cues and counts** to start by hand. They come from your guide pack when you have one
+  in your folder, like MultiTracks' Click and Guide Samples, or else from the voice in
+  Settings.
+- **Drones, textures, loops and percussion**: groups with empty tracks to drop your own
+  on, and a row for every key in Session View.
+- **Groups for your songs' stems**, from drums to choir.
+- **Busses**: see below.
+
+**Use another set…** takes a copy of a set of yours: it says what's missing and adds it,
+and can take out clips and locators that songs left in it. **Where your stems go** shows
+which group each kind of stem ends up in, and you can change that.
 
 To make one by hand:
 
@@ -389,6 +401,30 @@ Everything you build from then on uses the new version. Sets you built before ke
 the version they were made with, also when you sync them or make a Session View set.
 The versions are in the `Templates` folder, so leave that where it is.
 
+**Your templates** lists the ones you made, by name, and any other `.als` you put in the
+folder yourself. **Use** switches to one, and what you changed in the one before stays
+with that one. **Save a copy as** goes on with a copy under another name. They're in
+the `My Templates` folder. Close `template.als` in Ableton before you switch, or it
+saves the old one over the new one.
+
+## Busses
+
+A bus is one place where several groups come together, with one fader and one set of
+effects. The **Template** tab has three ways:
+
+- **Straight out**: every group plays to Main by itself.
+- **Return tracks**: groups play only into a return track, such as `DRUMS`, `GUITARS`,
+  `KEYS`, `VOX` and `DRONES`. Live has room for 12 returns.
+- **Audio tracks**: groups play into audio tracks inside a group called `BUSSES`, so
+  your returns stay free for reverb and delay.
+
+Under it you choose which bus each group goes to. Your click and guide keep a bus of
+their own. When you change the way, a bus takes its effects, fader and output along,
+and the template from before goes into `Backup`.
+
+A setlist can have other busses than your template: choose them next to **In Ableton**
+on the **Setlist** tab before you build.
+
 ## Live cues and BPM clicks in the template
 
 **Add cues and BPM clicks** on the app's **Template** tab adds these to
@@ -661,6 +697,31 @@ original keys, or into one key. Minor songs then go to its relative minor, such 
 for G. **Play** uses the new keys and tempos too, and when you change one while it plays, it
 carries on from there. That's quick maths, so Live sounds cleaner than the app, most of all far from the
 recording. All of this only changes the setlist, and mute and solo only change what you hear in the app.
+
+### Shared tracks, or a group for each song
+
+**In Ableton** on the **Setlist** tab says how the next set is laid out:
+
+- **Songs share tracks**: every song plays on your template's tracks, one after the
+  other. One fader for the drums works for every song.
+- **A group for each song**: every song has a folded group with its own name and color,
+  and inside it copies of just the tracks it uses, with your template's effects and
+  faders. The click, the guide, the sections, and the groups you play live from are
+  still there once, on top. With busses, a song's drums go to the drums bus, so you
+  still have one fader for them.
+
+Both play the same. In a set with a group for each song you can rename a group, color
+it or add tracks to it, and syncing keeps that. A new song gets a group, the groups
+follow the order of the songs, and a song you take out takes its group along unless
+something of yours is in it. Effects on your template's own groups aren't in such a
+set, so put them on a bus. A set you built keeps the way it was built, so to change
+that press **Build a new set**.
+
+In Terminal that's `--layout songs`, with `--busses returns` or `audio` for the busses:
+
+```bash
+python3 session_builder.py build "Setlists/Sunday.txt" --layout songs --busses audio
+```
 
 ### From Planning Center
 

@@ -349,6 +349,13 @@ def on_lane(live, track):
     return group is not None and any(live.name(group).strip().lower() in names.split() for names in CALLED.values())
 
 
+def sort_of(live, track):
+    """The kind of stem that a track for loops could be taken for: 'perc 1' for percussion."""
+    group = next((live.name(g).strip().lower() for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), "")
+    lane = next((lane for lane, names in CALLED.items() if group in names.split()), "")
+    return {"perc": "percussion", "loops": "percussion", "drones": "fx", "textures": "fx"}.get(lane, "")
+
+
 def markers_of(clip):
     return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iterfind("WarpMarkers/WarpMarker"))
 
@@ -527,7 +534,7 @@ def recordings(live, song, known, order, starts, shelf, base, taken, say):
             continue
         track = live.homes.get(use.label)
         if track is None:
-            if use.group and use.group.lower() != sb.NO_GROUP and live.named_group(use.group) is None:
+            if use.group and use.group.lower() != sb.NO_GROUP and not live.knows_group(use.group):
                 say(f"your template has no group called {use.group}, so I picked a place for {use.name} myself.")
             track = live.track(use.name if sb.kind(use.name) == "stem" else "Your audio", "", [*taken, *here, live.tempo], use.group)
             live.homes = {**live.homes, use.label: track}

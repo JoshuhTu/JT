@@ -161,7 +161,7 @@ def remember(als, name, text, songs, log):
     """Write the record of a set that sb.build() just made."""
     data = {"version": 1, "setlist": name, "text": text, "seen": text, "before": "", "digest": digest(als),
             "folders": log["folders"], "sources": log["sources"], "timecode output": log.get("timecode output", ""),
-            "songs": [describe(*entry, song, laid) for entry, song, laid in zip(parse(text), songs, log["songs"])]}
+            "layout": log.get("layout", ""), "busses": log.get("busses", ""), "songs": [describe(*entry, song, laid) for entry, song, laid in zip(parse(text), songs, log["songs"])]}
     store(als, data)
 
 
@@ -298,6 +298,9 @@ class Ableton:
     def __init__(self, als, data, template):
         self.als, self.data = als, data
         self.live = sb.LiveSet(als, template)
+        if data.get("layout"):
+            import session_folders
+            self.live.folders = session_folders.Folders(self.live, self.live.lender)
         self.pieces = list(pieces_in(self.live))
         self.marks = sorted(((float(value(el, "Time", "0")), value(el, "Name"), el)
                              for el in self.live.live.iterfind("Locators/Locators/Locator")), key=lambda m: m[0])
@@ -804,6 +807,9 @@ class Sync:
                                       and (not exact or apart(s.changes) == apart(changes))), None)
                     left = [s for s in left if s is not origin[j]]
         self.gone = left
+        if self.live.folders:
+            for now in self.now.songs:
+                self.live.folders.recognise(now.base["title"] if now.base else now.name, [p.track for p in now.pieces if not p.lane])
         notes = []
         songs = sb.give_timecodes(songs, notes)
         plans = [Plan(*entry, song, now) for entry, song, now in zip(entries, songs, origin)]
@@ -1233,6 +1239,9 @@ class Sync:
         for track in self.live.added:                # tracks that turned out not to be needed
             if not any(track is t for t in self.live.wanted) and not len(self.live.box(track)):
                 self.live.tracks.remove(track)
+        if self.live.folders:
+            title = lambda p: p.song.title if p.song else (p.now.base or {}).get("title", p.now.name)
+            self.notes += self.live.folders.settle([title(p) for p in self.plans], [now.base["title"] for now in self.gone])
 
     # ---- markers and automation
 
@@ -1358,7 +1367,7 @@ class Sync:
             data = {"version": 1, "setlist": name, "text": self.text, "seen": self.text,
                     "before": self.data["text"] if to == self.als else "", "digest": digest(spare),
                     "folders": self.shelf.folders, "sources": self.shelf.sources, "songs": songs,
-                    "timecode output": self.aimed}
+                    "timecode output": self.aimed, "layout": self.data.get("layout", ""), "busses": self.data.get("busses", "")}
             check = Ableton(spare, copy.deepcopy(data), template)
             if not same(check.text(), self.text):
                 raise sb.BuildError("Something didn't line up when I checked the synced set, so I left your Ableton set as it "

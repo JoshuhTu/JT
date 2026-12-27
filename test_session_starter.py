@@ -18,8 +18,10 @@ from unittest import mock
 
 import session_app as app
 import session_builder as sb
+import session_busses
 import session_practice as made_up
 import session_template as tools
+from session_sync import value
 
 STARTER = Path(__file__).resolve().parent / "app" / "starter"
 NAMES = {"Click +CLICK", "Guide +GUIDE", "TEMPO", "SECTIONS", "DRUMS", "Drums", "Aux Drums", "Perc", "Loop", "BASS", "Bass", "Synth Bass", "ACOUSTIC", "AG 1", "AG 2",
@@ -120,7 +122,7 @@ class SetUp(unittest.TestCase):
 
     def test_a_folder_for_somebody_new(self):
         tools.set_up(self.base)
-        self.assertEqual({p.name for p in self.base.iterdir()} - {"Cues"}, {"Songs", "Setlists", "Samples", "template.als"})      # and no Backup of nothing
+        self.assertEqual({p.name for p in self.base.iterdir()} - {"Cues"}, {"Songs", "Setlists", "Samples", "My Templates", "template.als"})      # and no Backup of nothing
         self.assertIn("4/4 BPMs", " ".join(self.names()))
         for ref in tools.opened(self.base / "template.als").iter("FileRef"):
             full = ref.find("Path").get("Value")
@@ -250,6 +252,163 @@ class SetUp(unittest.TestCase):
         self.addCleanup(app.lives.cache_clear)
         with mock.patch.object(app, "MAC", True), mock.patch.object(app, "APPS", [self.dir / "Applications", self.dir / "Nowhere"]):
             self.assertEqual(app.lives(), [((11, 3), "Ableton Live 11 Intro"), ((12, 4), "Ableton Live 12 Suite")])
+
+
+class Whole(unittest.TestCase):
+    """A new template with everything in it, and the list you switch between."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp()).resolve() / "Stage Session"
+        self.addCleanup(shutil.rmtree, self.base.parent)
+        self.addCleanup(sb.sounds.update, dict(sb.sounds))
+        self.base.mkdir()
+        for name in ("Intro", "Verse", "Verse 1", "Verse 2", "Chorus", "Bridge", "Ending", "Tag", *"1234"):
+            self.wav(self.base / "Click and Guide" / "English Guides" / "Song Sections" / f"English - {name}.wav")
+        out = contextlib.redirect_stdout(io.StringIO())
+        out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
+
+    @staticmethod
+    def wav(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as w:
+            w.setparams((1, 2, 8000, 0, "NONE", ""))
+            w.writeframes(b"\x00\x20\x00\xe0" * 1500)
+
+    def job(self, file="template.als"):
+        return tools.Template(self.base / file)
+
+    def groups(self, file="template.als"):
+        job = self.job(file)
+        return [job.name(g) for g in job.tracks.findall("GroupTrack")]
+
+    def list(self):
+        return {x["name"]: x["now"] for x in tools.mine(self.base)}
+
+    def test_everything(self):
+        got = tools.start(self.base)
+        self.assertEqual((got["guide"], got["lanes"], got["name"], got["backup"]), ("English", ["drones", "textures", "loops", "perc"], "Starter", ""))
+        self.assertGreater(got["cues"], 10)
+        self.assertLessEqual({"4/4 FLOWS", "6/8 FLOWS", "drones", "textures", "loops", "perc", "DRUMS", "CHOIR"}, set(self.groups()))
+        root = tools.opened(self.base / "template.als")
+        scenes = [value(s, "Name") for s in root.iterfind("LiveSet/Scenes/Scene")]
+        self.assertEqual(got["scenes"], len([s for s in scenes if "BPM" in s]))
+        self.assertGreater(got["scenes"], 10)
+        self.assertEqual(sum(s.endswith(" PAD") for s in scenes), 12)       # a row for every key
+        self.assertEqual({len(t.findall("DeviceChain/MainSequencer/ClipSlotList/ClipSlot")) for t in root.iterfind("LiveSet/Tracks/*") if t.tag in ("AudioTrack", "MidiTrack")},
+                         {len(scenes)})              # Live counts on every track having a slot for every scene
+        for ref in root.iter("FileRef"):
+            path = value(ref, "Path")
+            self.assertTrue(not path or Path(path).is_file(), path)
+        report = app.Desk(self.base).template()
+        self.assertEqual((report["missing"], report["busses"]["kind"], [c for c in report["checks"] if c[0] == "Optional"]), ([], "group", []))
+
+    def test_twice_adds_nothing(self):
+        tools.start(self.base)
+        was = tools.opened(self.base / "template.als")
+        got = tools.prepare(self.base, lanes=True)
+        now = tools.opened(self.base / "template.als")
+        self.assertEqual((got["lanes"], got["flows"], got["scenes"]), ([], 0, 0))
+        count = lambda root: (len(root.findall("LiveSet/Tracks/*")), len(root.findall("LiveSet/Scenes/Scene")), sum(1 for _ in root.iter("AudioClip")))
+        self.assertEqual(count(now), count(was))
+
+    def test_stems_go_where_they_went(self):
+        """The groups for what you play live have names like stems do, and stems never land in them."""
+        shutil.copyfile(STARTER / "template.als", self.base / "plain.als")
+        tools.start(self.base)
+        homes = []
+        for file in ("plain.als", "template.als"):
+            live = sb.LiveSet(self.base / file)
+            ids = {g.get("Id"): live.name(g) for g in live.tracks.findall("GroupTrack")}
+            homes.append({stem: ids.get(live.parent(live.track(stem)), "") for stem in ("Perc", "Percussion", "Loop", "Loops", "Drone", "Pad", "Texture", "Shaker", "Drums", "Synth Loop", "Strings")})
+        self.assertEqual(*homes)
+
+    def test_only_what_you_want(self):
+        want = {"clicks": False, "cues": False, "lanes": ["loops"], "groups": ["DRUMS", "KEYS"], "busses": "audio"}
+        got = tools.start(self.base, want, "Small: band/night")
+        self.assertEqual((got["cues"], got["flows"], got["scenes"], got["lanes"], got["name"], got["guide"]), (0, 0, 0, ["loops"], "Small band night", ""))
+        self.assertEqual(sorted(self.groups()), sorted(["DRUMS", "KEYS", "loops", sb.BUSSES]))
+        self.assertEqual(session_busses.Busses(self.job()).kind(), "audio")
+        self.assertEqual(tools.choices(tools.noted(self.base)["want"]), {**tools.choices(), **want})      # what the page starts with next time
+        got = tools.start(self.base, {**want, "lanes": [], "groups": [], "busses": "returns"})
+        self.assertEqual((self.groups(), got["name"]), ([], "Starter"))
+        self.assertEqual(self.list(), {"Starter": True, "Small band night": False})
+
+    def test_nonsense_you_want(self):
+        for odd in (None, 3, [], {"lanes": "all", "groups": {"DRUMS": 1}, "busses": "bus", "clicks": "x"}, {"lanes": None}):
+            self.assertEqual(tools.choices(odd), tools.choices())
+        self.assertEqual(tools.choices({"lanes": ["perc", "kazoo", 3], "groups": ["CHOIR", "BASS"]})["lanes"], ["perc"])
+
+    def test_switching_loses_nothing(self):
+        own = theirs(self.base / "template(old).als", ("SYNTH",))
+        was = own.read_bytes()
+        tools.start(self.base, {"cues": False, "clicks": False}, "Sunday")
+        sunday = (self.base / "template.als").read_bytes()
+        self.assertEqual(tools.switch(self.base, "template(old).als"), "template(old)")
+        self.assertNotIn("SYNTH", self.groups())
+        self.assertEqual(own.read_bytes(), was)      # a file of yours is only copied
+        self.assertEqual((self.base / "My Templates/Sunday.als").read_bytes(), sunday)
+        tools.set_busses(self.base, "returns")       # what you change stays with the one you changed
+        mine = (self.base / "template.als").read_bytes()
+        name = tools.noted(self.base)["name"]
+        self.assertEqual(tools.switch(self.base, "My Templates/Sunday.als"), "Sunday")
+        self.assertEqual((self.base / "template.als").read_bytes(), sunday)
+        self.assertEqual((self.base / f"My Templates/{name}.als").read_bytes(), mine)
+        tools.set_busses(self.base, "audio")
+        tools.switch(self.base, f"My Templates/{name}.als")
+        self.assertEqual((self.base / "template.als").read_bytes(), mine)
+        old = [p for p in (self.base / "Backup").glob("Sunday *.als") if p.read_bytes() == sunday]
+        self.assertEqual(len(old), 1)                # and how Sunday was before that is in Backup
+
+    def test_the_first_time_with_your_own(self):
+        """Somebody who had a template before there was a list."""
+        theirs(self.base / "template.als", ("SYNTH",))
+        was = (self.base / "template.als").read_bytes()
+        self.assertEqual(self.list(), {"": True})
+        got = tools.start(self.base, {"cues": False, "clicks": False})
+        self.assertEqual(self.list(), {"Starter": True, "My template": False})
+        self.assertEqual(((self.base / "My Templates/My template.als").read_bytes(), (self.base / got["backup"]).read_bytes()), (was, was))
+
+    def test_naming(self):
+        tools.start(self.base, {"cues": False, "clicks": False})
+        self.assertEqual(tools.save_as(self.base, " Acoustic / night "), "Acoustic night")
+        self.assertEqual(tools.save_as(self.base, "acoustic night"), "acoustic night 2")
+        self.assertEqual(self.list(), {"acoustic night 2": True, "Acoustic night": False, "Starter": False})
+        with self.assertRaisesRegex(sb.BuildError, "a name first"):
+            tools.save_as(self.base, " / ")
+        tools.take_off(self.base, "My Templates/Starter.als")
+        self.assertEqual(set(self.list()), {"acoustic night 2", "Acoustic night"})
+        self.assertEqual(len(list((self.base / "Backup").glob("Starter *.als"))), 1)
+        for wrong in ("My Templates/Starter.als", "../x.als", "template.als", "My Templates/../template.als"):
+            for do in (tools.switch, tools.take_off):
+                with self.assertRaises(sb.BuildError):
+                    do(self.base, wrong)
+
+    def test_what_is_not_on_the_list(self):
+        tools.start(self.base, {"cues": False, "clicks": False})
+        tools.bussed(self.base / "template.als", "returns")      # a version for one set
+        shutil.copyfile(self.base / "template.als", self.base / "template(song).als")
+        shutil.copyfile(self.base / "template.als", self.base / "Templates" / "Choir night.als")
+        self.assertEqual(self.list(), {"Starter": True, "Choir night": False})
+        with self.assertRaisesRegex(sb.BuildError, "in Finder"):
+            tools.take_off(self.base, "Templates/Choir night.als")
+
+    def test_in_the_app(self):
+        desk = app.Desk(self.base)
+        got = desk.swap({"starter": True, "name": "Sunday", "want": {"cues": False, "clicks": False, "lanes": []}})
+        self.assertEqual(got["template"]["mine"][0]["name"], "Sunday")
+        self.assertEqual(got["template"]["missing"], ["drones", "textures", "loops", "perc"])
+        self.assertEqual(got["template"]["want"]["lanes"], [])
+        got = desk.templates({"do": "busses", "kind": "returns", "of": {"BASS": "KEYS"}})
+        self.assertEqual((got["template"]["busses"]["kind"], got["template"]["busses"]["of"]["BASS"]), ("returns", "KEYS"))
+        self.assertTrue((self.base / got["backup"]).is_file())
+        self.assertEqual(desk.templates({"do": "save", "name": "Choir"})["template"]["mine"][0]["name"], "Choir")
+        got = desk.templates({"do": "use", "file": "My Templates/Sunday.als"})
+        self.assertEqual([(x["name"], x["now"]) for x in got["template"]["mine"]], [("Sunday", True), ("Choir", False)])
+        self.assertEqual(len(desk.templates({"do": "remove", "file": "My Templates/Choir.als"})["template"]["mine"]), 1)
+        for wrong in ({}, {"do": "busses", "kind": "bus"}, {"do": "dance"}):
+            with self.assertRaises(app.Refused):
+                desk.templates(wrong)
 
 
 if __name__ == "__main__":
