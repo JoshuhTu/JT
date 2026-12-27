@@ -41,10 +41,15 @@ const step = (name) => { console.log('ok  ' + name); alive(); };
 let doing = 'starting', watch;
 const alive = (what = 'the next step') => {
   doing = what; clearTimeout(watch);
-  watch = setTimeout(() => {
+  watch = setTimeout(async () => {
     console.log('FAIL stuck at: ' + doing);
-    if (MAC) for (const [cmd, ...args] of [['osascript', '-e', 'tell application "System Events" to get {name, name of every window} of every process whose visible is true'], ['pgrep', '-lf', 'Stage Session.app/Contents/MacOS|session_app.py|osascript'], ['sh', '-c', 'sample "Stage Session" 1 -mayDie 2>/dev/null | grep -E "^ +[+!:| ]*[0-9]+ " | head -45']]) {
-      try { console.log('  ', String(execFileSync(cmd, args, { stdio: 'pipe', timeout: 15000, killSignal: 'SIGKILL' })).trim()); } catch (e) { console.log('  ', cmd, String(e.message).slice(0, 200)); }
+    const run = (cmd, ...args) => { try { return String(execFileSync(cmd, args, { stdio: 'pipe', timeout: 60000, killSignal: 'SIGKILL' })).trim(); } catch (e) { return String(e.stderr || e.message).trim().slice(-300); } };
+    if (MAC && it) {
+      const id = it.process().pid, file = path.join(work, 'sample.txt');
+      console.log(run('osascript', '-e', 'tell application "System Events" to get name of every process whose visible is true'), '\n' + run('ps', '-axo', 'pid,ppid,stat,etime,command').split('\n').filter((x) => /Stage Session|osascript/.test(x)).map((x) => x.slice(0, 220)).join('\n'));
+      run('sample', String(id), '1', '-file', file);
+      try { console.log(fs.readFileSync(file, 'utf8').split('Call graph:')[1].split('\n').slice(0, 60).map((x) => x.slice(0, 200)).join('\n')); } catch { console.log('no sample'); }
+      console.log('it asked:', await Promise.race([it.asked(), wait(5000)]).catch((e) => e.message));
     }
     process.exit(1);
   }, 150000);

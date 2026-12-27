@@ -28,6 +28,7 @@ let win = null, panel = null, tray = null, hello = null, quitting = false, hidde
 let server = null;               // { child, folder, url, token }
 let now = { last: '', unsaved: false };
 let falls = [];                  // when session_app.py stopped by itself
+let slow = 0;                    // a timer: how long quitting may take
 
 // ------------------------------------------------------------ session_app.py
 
@@ -333,7 +334,11 @@ else {
     } else show();
   });
   app.on('activate', () => show());
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => {
+    quitting = true;
+    // The page says whether something isn't saved. If it was just loading it may never answer, so don't wait for it for ever.
+    clearTimeout(slow); slow = setTimeout(() => { if (quitting && win && !now.unsaved) { win.destroy(); app.quit(); } }, 4000);
+  });
   app.on('window-all-closed', () => { if (!MAC) app.quit(); });
   app.on('will-quit', stop);
   app.whenReady().then(begin).catch(broken);
