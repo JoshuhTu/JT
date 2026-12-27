@@ -651,6 +651,30 @@ class Server(unittest.TestCase):
         self.assertEqual([ask("state", name=n, text=mine)["path"] for n in ("Sun", "Late")], [str(als), str(new)])
         self.assertIn("no scenes", ask("session")["error"])
 
+    def test_a_song_stays_in_step_with_ableton(self):
+        (self.dir / "template.als").write_bytes(gzip.compress(TEMPLATE.encode()))
+        folder = self.dir / "Songs/One"
+        (folder / "song.txt").write_text("bpm: 120\ncues: none\nSections:\nVerse 1\n")
+        ask = lambda what, **x: json.loads(self.ask(f"/api/{what}", {"folder": str(folder), **x})[1])
+        self.assertEqual(ask("state"), {})
+        als = Path(ask("build")["path"])
+        got = ask("state")
+        self.assertEqual((got["status"], got["path"], got["free"]), ("same", str(als), "One 2"))
+        app.save_song(folder, {"loop": "none"})
+        self.assertEqual(ask("state")["status"], "mine")
+        self.assertIn("just now", ask("sync", seen="old")["error"])
+        self.assertEqual(ask("sync", seen=got["seen"])["path"], str(als))
+        root = gzip.decompress(als.read_bytes()).decode()        # Live: the song ends another way now
+        als.write_bytes(gzip.compress(root.replace("STOP", "SONG END").encode()))
+        got = ask("state")
+        self.assertEqual((got["status"], got["changed"]), ("theirs", ["no stop at the end"]))
+        self.assertIn("Look at them first", ask("sync", seen=got["seen"])["error"])
+        self.assertIn("just now", ask("take_song", seen="old")["error"])
+        self.assertEqual(ask("take_song", seen=got["seen"]), {})
+        self.assertIn("after: continue", (folder / "song.txt").read_text())
+        self.assertEqual(ask("state")["status"], "same")
+        self.assertFalse((self.dir / "Setlists").exists())
+
     def test_newest_set_of_a_song(self):
         desk, song = app.Desk(self.dir), self.dir / "Songs/One"
         self.assertIsNone(desk.newest(song))

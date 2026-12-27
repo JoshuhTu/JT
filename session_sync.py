@@ -145,7 +145,7 @@ def describe(name, changes, song, laid):
         at += sections[-1]["beats"]
     clips = [sb.Clip(**{**vars(c), "at": c.at - begin, "markers": [list(m) for m in c.markers], "track": None, "audio": None, "like": None}) for c in laid["clips"]]
     return {"name": name, "changes": changes, "title": song.title, "bpm": song.bpm, "tempo": sb.rearrange(song)[0].tempos[0][1],
-            "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "routes": {k: list(v) for k, v in song.routes.items()}, "stamp": stamp(song.folder),
+            "key": song.recorded_key, "transpose": song.transpose, "left out": song.left_out, "routes": {k: list(v) for k, v in song.routes.items()}, "stamp": stamp(song.folder), "file": (song.folder / "song.txt").read_text(encoding="utf-8-sig"),
             "count": count, "sections": sections, "end": at, "song end": song_end, "loop": song.loop, "recorded": recorded,
             "lead": sb.lead_in(song, song.original_bpm / song.bpm)[1],
             "next": laid["next"] - begin, "overlap": laid["overlap"], "joined": laid["joined"],
@@ -638,6 +638,37 @@ def compare(set_now, text, songs_dir):
     return ("both" if undone or (mine and live) else "theirs" if live else "mine"), theirs, stale, undone
 
 
+# A song by itself has no line of its own in a setlist. What the window has of it is its song.txt, so its line is only its name.
+
+def edited(data, folder):
+    """Whether a song's own text or stems changed since the app last put them in its set."""
+    try:
+        return stamp(folder) != data["songs"][0]["stamp"]
+    except (OSError, sb.BuildError):                 # its song.txt is gone
+        return True
+
+
+def line_of(data, folder):
+    """The line of a song by itself. What you took over from Ableton is in its song.txt already, and saying it again changes nothing."""
+    return data["songs"][0]["name"] if edited(data, folder) else data["seen"]
+
+
+def compare_song(set_now, folder, songs_dir):
+    """What compare() says, for a song by itself."""
+    who, theirs, stale, undone = compare(set_now, line_of(set_now.data, folder), songs_dir)
+    return "both" if who == "theirs" and edited(set_now.data, folder) else who, theirs, stale, undone
+
+
+def adopt_song(als, folder, theirs, fresh):
+    """Its song.txt has what you changed in Ableton now. `fresh` means that's all that changed in there."""
+    data = load(als)
+    if data:
+        data.update(seen=theirs, live=theirs, before="")
+        if fresh:
+            data["songs"][0]["stamp"] = stamp(folder)
+        store(als, data)
+
+
 def adopt(als, text, theirs):
     """The window now shows this version of the set. It may write the same thing with other words."""
     data = load(als)
@@ -752,7 +783,7 @@ class Sync:
         self.tmp = tempfile.TemporaryDirectory()
         base = songs_dir
         self.shelf = sb.Shelf(als.parent, base, self.data, trial=self.tmp.name if trial else None)
-        self.spare = sb.Shelf(als.parent, base, self.data, trial=self.tmp.name)
+        self.spare = sb.Shelf(als.parent, base, self.data, trial=self.tmp.name, past=True)
         try:
             self.work()
         except BaseException:
@@ -825,7 +856,7 @@ class Sync:
                          and joined == now.base["joined"]
                          and (not overlap or (after is not None and nearby(now, 1) is after))
                          and (not joined or (before is not None and nearby(now, -1) is before)))
-            plan.whole = bool(now.frozen) and plan.fits
+            plan.whole = bool(now.frozen) and plan.fits and not (self.data.get("kind") == "song" and stamp(plan.song.folder) != now.base["stamp"])
             if now.frozen and not plan.whole:
                 self.losses.append(f"{plan.song.title}: {now.frozen}. This sync puts its normal sections back.")
         # Songs that only exist in Ableton stay behind the song they follow now.
@@ -869,7 +900,8 @@ class Sync:
         if now:
             plan.base, plan.base_sections, plan.base_marks = now.base["clips"], now.base["section clips"], now.base["locators"]
             if now.edited and not now.frozen:        # compare with what the app would have made of that
-                song = sb.read_setlist(Path("your setlist"), self.songs_dir, line(now.name, now.changes))[0]
+                was = {now.name: now.base["file"]} if now.base.get("file") else {}         # you may have changed the song too
+                song = sb.read_setlist(Path("your setlist"), self.songs_dir, line(now.name, now.changes), was)[0]
                 overlap = now.base["overlap"] if now.changes.get("after") == now.base["changes"].get("after") else 0.0
                 song = dataclasses.replace(song, starts=now.base.get("starts", ""), more=[], counts=now.base.get("counts", ""))
                 was = self.sketch(song, overlap, now.base["joined"], self.spare, [])
@@ -917,6 +949,8 @@ class Sync:
         now = plan.now
         timed = {c.rel for c in now.base["clips"] if self.remade(c)}
         says = {c.rel for c in now.base["clips"] if c.label == "Cues" and not c.stem}
+        ticks = lambda c: c.label in ("Click", "Tempo") and not c.stem           # its file is another one at every tempo
+        ticked = {(c.rel, c.name) for c in now.base["clips"] if ticks(c)}
         old = lambda at: any(a - EPS <= at < b - EPS for a, b in now.old_cues)
         plan.recued.update(k for k, c in enumerate(plan.base) if c.label == "Cues" and not c.stem and old(c.at + now.begin))
         for p in now.pieces:
@@ -930,7 +964,8 @@ class Sync:
                 best = next((("section", k) for k, (_, t, _, _) in enumerate(plan.base_sections) if abs(t - at) < EPS), None)
             elif not p.lane and (p.rel or p.looped):   # a loop of the template's has no copy of its file here
                 scores = [((c.name == p.name, min(until, c.until) - max(at, c.at)), k)
-                          for k, c in enumerate(plan.base) if c.rel == p.rel and min(until, c.until) - max(at, c.at) > EPS
+                          for k, c in enumerate(plan.base) if (c.rel == p.rel or ticks(c) and c.name == p.name and (p.rel, p.name) in ticked)
+                          and min(until, c.until) - max(at, c.at) > EPS
                           and (c.rel or c.name == p.name)]
                 best = max(scores, key=lambda x: x[0])[1] if scores else None
             if best is None:
@@ -1109,6 +1144,9 @@ class Sync:
             elif any(edge - EPS <= s < new.until - EPS for s in starts):
                 self.fresh(plan, new, edge, new.until)
         for p, frm, to, fade_in, fade_out, d, c, _, _ in items:
+            if p.rel != c.rel:                       # a click at the tempo from before you changed it in Ableton
+                self.fresh(plan, new, frm, to)
+                continue
             fade_in = fade_in if fade_in is not None else new.fade_in if near(frm, new.at) else 0.0
             fade_out = fade_out if fade_out is not None else new.fade_out if near(to, new.until) else 0.0
             if rerouted and p.track is not new.track:
@@ -1371,6 +1409,9 @@ class Sync:
             if not same(check.text(), self.text):
                 raise sb.BuildError("Something didn't line up when I checked the synced set, so I left your Ableton set as it "
                                     f"was. Setlist: {self.text.strip()!r}. Result: {check.text().strip()!r}.")
+            if data.get("kind") == "song" and to == self.als:         # how it reads if Live saves the version from before over this one
+                old = Ableton(to, copy.deepcopy(data), template).text()
+                data["before"] = "" if same(old, self.text) else old
             sb.replace_set(spare, to)
             store(to, data)
         except BaseException:

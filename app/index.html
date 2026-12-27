@@ -324,7 +324,10 @@ b.next{margin-left:16px}
 </div><datalist id="mapnames"><sc-for list="{{ map.names }}" as="n" hint-placeholder-count="3"><option value="{{ n.v }}"></option></sc-for>
 </datalist><div class="row tight" role="group" aria-label="Add a section"><span style="font-weight: 600; margin-right: 4px">Add</span><sc-for list="{{ map.adds }}" as="n" hint-placeholder-count="6"><button class="btn" onClick="{{ n.go }}">{{ n.label }}</button></sc-for>
 </div></div></main>
-</sc-if><sc-if value="{{ songOpen }}" hint-placeholder-val="{{ true }}"><main class="main"><div class="sheet paint {{ songHue }}"><div class="band"><h2 class="disp big">{{ songTitle }}</h2><sc-if value="{{ lp.on }}" hint-placeholder-val="{{ false }}"><span class="soft num">{{ lp.about }}</span><div class="row tight end lp"><select class="sel " aria-label="Song" value="{{ lp.songAt }}" onChange="{{ lp.goSong }}"><sc-for list="{{ lp.songs }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.title }}</option></sc-for>
+</sc-if><sc-if value="{{ songOpen }}" hint-placeholder-val="{{ true }}"><main class="main"><sc-if value="{{ link.on }}" hint-placeholder-val="{{ false }}"><section class="note row {{ link.tone }}" aria-label="Ableton set"><div class="any" role="status" style="flex: 1 1 300px; min-width: 0"><strong style="font-weight: 600">{{ link.title }}</strong> {{ link.note }}<sc-for list="{{ link.losses }}" as="x" hint-placeholder-count="0"><span style="display: block; padding-top: 2px">{{ x.text }}</span></sc-for>
+</div><div class="row tight"><sc-for list="{{ link.buttons }}" as="b" hint-placeholder-count="2"><button class="btn" onClick="{{ b.go }}" disabled="{{ b.off }}">{{ b.label }}</button></sc-for>
+</div></section>
+</sc-if><div class="sheet paint {{ songHue }}"><div class="band"><h2 class="disp big">{{ songTitle }}</h2><sc-if value="{{ lp.on }}" hint-placeholder-val="{{ false }}"><span class="soft num">{{ lp.about }}</span><div class="row tight end lp"><select class="sel " aria-label="Song" value="{{ lp.songAt }}" onChange="{{ lp.goSong }}"><sc-for list="{{ lp.songs }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.title }}</option></sc-for>
 </select><button class="btn" onClick="{{ lp.undo }}" disabled="{{ lp.noUndo }}">Undo</button><sc-if value="{{ lp.toSes.show }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ lp.toSes.go }}" title="{{ lp.toSes.tip }}">{{ lp.toSes.label }}</button></sc-if><sc-if value="{{ lp.toArr.show }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ lp.toArr.go }}" title="{{ lp.toArr.tip }}">{{ lp.toArr.label }}</button></sc-if></div></sc-if><div class="row tight end"><button class="btn" id="addcue" onClick="{{ addCue }}" title="Adds a cue at the playhead. Press C">Add cue</button><button class="btn" onClick="{{ addTrack }}">Add track</button><button class="btn" onClick="{{ editMap }}">Edit map</button><button class="btn" id="mixes" onClick="{{ mix.open }}" title="An audio file for every player, with their own part louder or taken out">Practice mixes…</button><button class="btn" onClick="{{ toggleText }}" aria-expanded="{{ showText }}">{{ textLabel }}</button></div></div><div class="pills"><label class="pill">Key<select class="sel" id="key" value="{{ key }}" onChange="{{ setKey }}"><sc-for list="{{ keys }}" as="k" hint-placeholder-count="5"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
 </select></label><span class="pill">BPM <b class="num">{{ bpmText }}</b></span><span class="pill">Time <b class="num">{{ sigText }}</b></span><div class="pill"><label class="fld">Click<select class="sel" id="click" value="{{ click.v }}" onChange="{{ setClick }}"><option value="make">{{ click.usual }}</option><option value="pack" disabled="{{ click.noPack }}">From the multitrack</option><option value="none">None</option><sc-for list="{{ click.groups }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
 </select></label><button class="mini" onClick="{{ click.hear }}" disabled="{{ click.mute }}" aria-label="Listen to the click" title="Listen"><svg aria-hidden="true" width="10" height="12" viewBox="0 0 10 12"><path d="M1 1l8 5-8 5z" fill="currentColor"></path></svg></button></div><label class="pill">Section cues<select class="sel" id="guide" value="{{ guide.v }}" onChange="{{ setGuide }}"><option value="make">{{ guide.usual }}</option><option value="count">Settings voice, count every section</option><option value="names">Settings voice, no counts</option><option value="pack" disabled="{{ guide.noPack }}">From the multitrack</option><option value="none">None</option></select></label><label class="pill">At the end<select class="sel" id="after" value="{{ after }}" onChange="{{ setAfter }}"><option value="STOP">Stop</option><option value="SONG END">Continue</option></select></label><label class="pill" title="Adds a section after the song with only the click, which AbleSet loops until you move on"><input id="loop" type="checkbox" checked="{{ loop }}" disabled="{{ noLoop }}" onChange="{{ setLoop }}"><span>Loop the click after</span></label><sc-if value="{{ ltc.on }}" hint-placeholder-val="{{ true }}"><label class="pill" title="When this song’s timecode starts. In a setlist each song gets its own hour, unless you type one here. Type none to leave this song without it.">Timecode<input class="inp num" id="songcode" autocomplete="off" spellcheck="false" placeholder="01:00:00:00" value="{{ ltc.typed }}" onChange="{{ ltc.type }}" onBlur="{{ ltc.save }}" onKeyDown="{{ ltc.keys }}"></label></sc-if><sc-if value="{{ picksView }}" hint-placeholder-val="{{ false }}"><div class="fld">Import audio from<div class="seg" role="group" aria-label="Import audio from" style="--n: {{ 2 }}; --i: {{ sourceAt }}"><sc-for list="{{ sources }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ k.off }}" title="{{ k.tip }}">{{ k.label }}</button></sc-for>
@@ -446,7 +449,7 @@ b.next{margin-left:16px}
 <sc-if value="{{ tpl.there }}" hint-placeholder-val="{{ true }}"><div class="line soft">Everything you build from now on starts from this version. Sets you’ve already built keep the version they were made with.</div></sc-if><sc-if value="{{ tpl.there }}" hint-placeholder-val="{{ true }}"><div class="line"><span class="any" style="flex: 1 1 320px">{{ tpl.oneSays }}</span><sc-if value="{{ tpl.one }}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{ tpl.openOne }}">Open {{ tpl.oneName }}</button><button class="btn" onClick="{{ tpl.findOne }}">Show in Finder</button></sc-if></div></sc-if></section>
 <div class="tplgrid"><sc-if value="{{ tpl.any }}" hint-placeholder-val="{{ true }}"><section class="card" aria-label="Tracks in your template"><div class="row" style="justify-content: space-between; margin-bottom: 10px"><h2 class="disp">Tracks</h2><button class="btn" onClick="{{ tpl.foldAll }}">{{ tpl.foldLabel }}</button></div>
 <div class="trk head soft" aria-hidden="true"><i></i><span>Name</span><span>Type</span><span>Goes to</span><span>Volume</span></div><sc-for list="{{ tpl.rows }}" as="t" hint-placeholder-count="14"><div class="trk" data-off="{{ t.off }}" style="padding-left: {{ t.pad }}"><i style="background: {{ t.bg }}"></i><sc-if value="{{ t.group }}" hint-placeholder-val="{{ false }}"><button class="fold" onClick="{{ t.flip }}" aria-expanded="{{ t.open }}"><svg aria-hidden="true" width="9" height="9" viewBox="0 0 10 10" style="transform: rotate({{ t.turn }})"><path d="M2 0l7 5-7 5z" fill="currentColor"></path></svg><b class="cut">{{ t.name }}</b><span class="soft num">{{ t.count }}</span></button></sc-if><sc-if value="{{ t.plain }}" hint-placeholder-val="{{ true }}"><span class="cut">{{ t.name }}</span></sc-if><span class="soft">{{ t.kind }}</span><span class="soft cut" title="{{ t.out }}">{{ t.out }}</span><span class="soft num">{{ t.level }}</span></div></sc-for></section></sc-if>
-<div class="stackd"><sc-if value="{{ mine.on }}" hint-placeholder-val="{{ true }}"><section class="card"><h2 class="disp">Your templates</h2><p>Switch any time. What you changed in the one you use now is kept. Close template.als in Ableton first.</p><sc-for list="{{ mine.rows }}" as="k" hint-placeholder-count="3"><div class="line mine"><span class="grow any"><b>{{ k.name }}</b> <span class="soft">{{ k.about }}</span></span><sc-if value="{{ k.now }}" hint-placeholder-val="{{ false }}"><strong style="color: var(--good)">In use</strong></sc-if><sc-if value="{{ k.other }}" hint-placeholder-val="{{ true }}"><span class="row tight"><button class="btn" onClick="{{ k.use }}" disabled="{{ tpl.busy }}" aria-label="{{ k.useAria }}">Use</button><sc-if value="{{ k.off }}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{ k.off }}" disabled="{{ tpl.busy }}" aria-label="{{ k.offAria }}">Remove</button></sc-if></span></sc-if></div></sc-for>
+<div class="stackd"><sc-if value="{{ kept.on }}" hint-placeholder-val="{{ true }}"><section class="card"><h2 class="disp">Your templates</h2><p>Switch any time. What you changed in the one you use now is kept. Close template.als in Ableton first.</p><sc-for list="{{ kept.rows }}" as="k" hint-placeholder-count="3"><div class="line mine"><span class="grow any"><b>{{ k.name }}</b> <span class="soft">{{ k.about }}</span></span><sc-if value="{{ k.now }}" hint-placeholder-val="{{ false }}"><strong style="color: var(--good)">In use</strong></sc-if><sc-if value="{{ k.other }}" hint-placeholder-val="{{ true }}"><span class="row tight"><button class="btn" onClick="{{ k.use }}" disabled="{{ tpl.busy }}" aria-label="{{ k.useAria }}">Use</button><sc-if value="{{ k.off }}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{ k.off }}" disabled="{{ tpl.busy }}" aria-label="{{ k.offAria }}">Remove</button></sc-if></span></sc-if></div></sc-for>
 <form class="line" onSubmit="{{ mine.save }}"><input class="inp grow" value="{{ mine.name }}" onChange="{{ mine.setName }}" placeholder="{{ mine.hint }}" aria-label="{{ mine.hint }}" maxlength="60" spellcheck="false" autocomplete="off" disabled="{{ tpl.busy }}"><button class="btn" disabled="{{ mine.none }}">{{ mine.label }}</button></form></section></sc-if>
 <sc-if value="{{ bus.on }}" hint-placeholder-val="{{ true }}"><section class="card"><h2 class="disp">Busses</h2><p>How your groups get to your outputs. Your click and guide keep the ones they have.</p><div class="seg" role="group" aria-label="Busses" style="--n: {{ 3 }}; --i: {{ bus.at }}" data-none="{{ bus.mixed }}"><sc-for list="{{ bus.kinds }}" as="k" hint-placeholder-count="3"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ tpl.busy }}">{{ k.label }}</button></sc-for></div><p class="soft">{{ bus.says }}</p><sc-for list="{{ bus.rows }}" as="k" hint-placeholder-count="6"><label class="line home" style="--c: {{ k.color }}"><i></i><span>{{ k.name }}</span><select class="sel" value="{{ k.v }}" onChange="{{ k.set }}" disabled="{{ tpl.busy }}"><sc-for list="{{ k.options }}" as="q" hint-placeholder-count="5"><option value="{{ q.v }}">{{ q.v }}</option></sc-for></select></label></sc-for><div class="line"><button class="btn" onClick="{{ route.open }}">Rename, add and more in Settings</button></div></section></sc-if>
 <sc-if value="{{ tpl.homes.on }}" hint-placeholder-val="{{ true }}"><section class="card"><h2 class="disp">Where your stems go</h2><p>The app matches each kind of stem to a group in your template by its name. Change what it gets wrong. One song can still be different: click a track in it.</p><sc-for list="{{ tpl.homes.rows }}" as="k" hint-placeholder-count="12"><label class="line home" style="--c: {{ k.color }}"><i></i><span>{{ k.label }}</span><select class="sel" value="{{ k.v }}" onChange="{{ k.set }}" disabled="{{ tpl.busy }}"><sc-for list="{{ k.options }}" as="q" hint-placeholder-count="10"><option value="{{ q.v }}">{{ q.label }}</option></sc-for></select></label></sc-for></section></sc-if>
@@ -2126,7 +2129,7 @@ class Component extends DCLogic {
   get from() { return this.starts[this.state.view === 'set' ? 'set' : 'song']; }
   set from(beat) { this.starts[this.state.view === 'set' ? 'set' : 'song'] = beat; }
   showHelp(on) { if (on) this.opener = document.activeElement; this.setState({ help: on }, () => { const el = on ? document.getElementById('helpx') : this.opener; if (el && el.isConnected && el.focus) el.focus(); }); }
-  goTab(id) { clearTimeout(this.timer); this.halt(); this.hushLoop(); this.hushTrial(); this.setState({ view: id, help: false, pop: null, naming: null, ...(this.swapping ? {} : { swapSays: '', tplSays: '' }), loopPick: '', shop: null, keep: null, step: -1, sent: false, failed: '' }, () => this.check()); }
+  goTab(id) { clearTimeout(this.timer); this.halt(); this.hushLoop(); this.hushTrial(); this.setState({ view: id, losses: null, news: '', help: false, pop: null, naming: null, ...(this.swapping ? {} : { swapSays: '', tplSays: '' }), loopPick: '', shop: null, keep: null, step: -1, sent: false, failed: '' }, () => this.check()); }
   // Undo keeps what it took back, until you change something else. `side` is 'past' for the song and 'setPast' for the setlist.
   undone(side, rest, was) { const kept = this.redos[side]; this.redos[side] = { at: rest, list: [...(kept && kept.at === this.state[side] ? kept.list : []), was] }; }
   putBack() {
@@ -2419,7 +2422,7 @@ class Component extends DCLogic {
           { name: 'For what you play live', about: 'Each one is a group with empty tracks, and Session View gets a row for every key.', rows: some('lanes', every.lanes.map((x) => [x, LANE_NAMES[x] || x])) },
           { name: 'For your songs’ stems', about: 'Stems with no group of their own go to the closest one you have, or on a track by themselves.', rows: some('groups', every.groups.map((x) => [x, x])) }],
         kinds: kinds(p.busses, (id) => put({ busses: id })), busAt: at(p.busses), busSays: about(p.busses), then: list.length && list[0].now ? 'The template you have now stays on your list. If it’s open in Ableton, close it there first.' : 'You can change everything in Ableton later.', label: busy ? 'Setting it up' : 'Make it my template', go: () => this.setUp(), cancel: () => this.setState({ setup: null }) },
-      mine: { on: list.length > 0, rows: list.map((x) => ({ name: x.name || 'template.als', now: x.now, other: !x.now, about: x.now ? (x.name ? '' : 'No name yet') : (/^My Templates/.test(x.file) ? 'Changed ' : 'In your folder, ') + day(x.when), use: () => this.templates({ do: 'use', file: x.file }, (got) => got.name + ' is your template now.'), useAria: 'Use ' + x.name,
+      kept: { on: list.length > 0, rows: list.map((x) => ({ name: x.name || 'template.als', now: x.now, other: !x.now, about: x.now ? (x.name ? '' : 'No name yet') : (/^My Templates/.test(x.file) ? 'Changed ' : 'In your folder, ') + day(x.when), use: () => this.templates({ do: 'use', file: x.file }, (got) => got.name + ' is your template now.'), useAria: 'Use ' + x.name,
         off: x.now || !/^My Templates/.test(x.file) ? null : () => { if (window.confirm('Take ' + x.name + ' off the list? It goes in the Backup folder.')) this.templates({ do: 'remove', file: x.file }, () => x.name + ' is in the Backup folder.'); }, offAria: 'Remove ' + x.name })),
         name: st.tplName || '', setName: (e) => this.setState({ tplName: e.target.value }), hint: named ? 'Save a copy as' : 'Give this one a name', label: named ? 'Save copy' : 'Save name', none: busy || !(st.tplName || '').trim(), save: (e) => { e.preventDefault(); if ((st.tplName || '').trim()) this.templates({ do: 'save', name: st.tplName }, (got) => (named ? 'You’re on ' + got.name + ' now. ' + list[0].name + ' is still on your list.' : 'It’s called ' + got.name + '.'), { tplName: '' }); } },
       bus: { on: !t.error && rows.length > 0, kinds: kinds(b.kind, (id) => id !== b.kind && this.templates({ do: 'busses', kind: id }, () => ({ group: 'Your groups play straight to Main now.', returns: 'Your groups go through return tracks now.', audio: 'Your groups go through audio tracks now.' })[id] + ' The template from before is in Backup.')), at: at(b.kind), mixed: !b.kind, says: about(b.kind),
@@ -2620,10 +2623,36 @@ class Component extends DCLogic {
     } catch (e) { this.setState({ failed: e.message }); }
     this.setState({ opening: '' });
   }
-  // ---- the Ableton set this setlist was built into
+  // ---- the Ableton set this setlist or this song was built into
+  linkHere() { const { view, link, songLink, song } = this.state; return view === 'set' ? link : view === 'song' && songLink && songLink.of === song.id ? songLink : null; }
+  putLink(link) { this.setState((st) => st.view === 'set' ? { link } : { songLink: { ...link, of: st.song.id } }); }
+  // The same for the song on screen. It asks before it takes anything over, because every setlist with this song follows it.
+  async checkSong() {
+    const { song, map, blank, loading } = this.state;
+    if (map || blank || loading || !song.dir || song.sample || song.from === 'guess') return;
+    this.checking = true;
+    try {
+      const link = { ...await api('state', { folder: song.dir }), of: song.id };
+      if (song.id === this.state.song.id && !this.making && JSON.stringify(link) !== JSON.stringify(this.state.songLink)) this.setState({ songLink: link });
+    } catch (e) { this.setState({ failed: e.message }); } finally { this.checking = false; }
+  }
+  // Writes what you changed in Ableton into song.txt, next to your other changes here.
+  async takeSong() {
+    const { song } = this.state, link = this.linkHere(); if (this.making || !link) return;
+    this.making = true; this.halt(); this.setState({ step: -1, sent: false, failed: '', losses: null });
+    try {
+      await this.saveFor([song]); await api('take_song', { folder: song.dir, seen: link.seen });
+      const full = await loadSong(this.state.songs.find((x) => x.id === song.id)), first = start(full), list = [];
+      this.base.set(song.id, snap(first)); this.kept.delete(song.id); PLAYED.delete(song.id); GUESTS.delete(song.id);
+      for (const x of this.state.list) list.push(x.song.id === song.id ? await dressed(x, full) : x);
+      this.setState((st) => ({ list, songLink: null, news: 'Your changes from Ableton are in.', ...(st.song.id === song.id ? { song: full, ...first } : {}) })); this.draw(full);
+    } catch (e) { this.setState({ failed: e.message }); }
+    this.making = false; this.check();
+  }
   // Looks at the set as Live last saved it. Changes made there show up here by themselves, unless there are changes here too.
   async check() {
     const st = this.state, name = this.saved.name;
+    if (APP && st.view === 'song' && !this.making && !this.checking) { await this.checkSong(); return; }
     if (!APP || st.view !== 'set' || !name || !st.list.length || this.making || this.checking || st.list.some((x) => x.song.sample)) return;
     this.checking = true;
     try {
@@ -2648,19 +2677,22 @@ class Component extends DCLogic {
   // Puts this version into the same Ableton set, or into a new one beside it.
   async sync(how = {}) {
     if (this.making) return;
-    const st = this.state;
+    const st = this.state, link = this.linkHere(), alone = st.view === 'song';
     if (!APP) { this.setState({ link: { ...st.link, status: 'same' }, news: 'Synced.' }); return; }
-    if (!st.link || !st.link.seen) return;
+    if (!link || !link.seen) return;
     if (!how.new && !how.mine && !how.sure && !how.yes) {
-      this.askRewrite({ title: 'Rewrite ' + st.link.name + '?', lines: ['Your changes go into the set you have. Your own work in Ableton stays in it, and the version from before goes in that project’s Backup folder.', 'If it’s open in Ableton, save it there first.'], yes: () => this.sync({ yes: true }), both: () => this.saveNew(), bothLabel: 'Save as new…' });
+      this.askRewrite({ title: 'Rewrite ' + link.name + '?', lines: ['Your changes go into the set you have. Your own work in Ableton stays in it, and the version from before goes in that project’s Backup folder.', 'If it’s open in Ableton, save it there first.'], yes: () => this.sync({ yes: true }), both: () => this.saveNew(), bothLabel: alone ? 'Keep both, as ' + link.free : 'Save as new…' });
       return;
     }
     this.making = true; this.halt(); this.setState({ step: 0, sent: false, failed: '', losses: null, news: '', job: 'sync' });
     try {
-      await this.saveFor(st.list.map((x) => x.song));
-      const text = this.setText(), got = await api('sync', { name: this.saved.name, text, seen: st.link.seen, new: how.new, mine: how.mine, sure: how.sure });
+      await this.saveFor(alone ? [st.song] : st.list.map((x) => x.song));
+      const text = alone ? '' : this.setText(), got = await api('sync', { ...(alone ? { folder: st.song.dir } : { name: this.saved.name, text }), seen: link.seen, new: how.new, mine: how.mine, sure: how.sure });
       if (got.losses) this.setState({ step: -1, losses: { list: got.losses, how } });
-      else {
+      else if (alone) {
+        this.result = got; this.setState({ step: STEPS.length }); this.putLink({ ...link, status: 'same', undone: false, seen: '', name: got.name, path: got.path });
+        await this.openLive('It’s synced, but Ableton Live didn’t open it: ');
+      } else {
         const name = how.new || this.saved.name;
         this.saved = { ...this.saved, name, text }; this.lib.setlists = [...this.lib.setlists.filter((x) => x.name !== name), { name, text }].sort((a, b) => a.name.localeCompare(b.name));
         this.result = got; this.setState({ step: STEPS.length, setTitle: name, link: { ...st.link, status: 'same', undone: false, seen: '', name: got.name, path: got.path } });
@@ -2683,15 +2715,26 @@ class Component extends DCLogic {
     this.making = false;
   }
   async openLive(sorry) { try { await api('open', { path: this.result.path, how: 'live' }); this.setState({ sent: true }); } catch (e) { this.setState({ failed: sorry + e.message }); } }
-  saveNew() { const name = APP ? window.prompt('Name for the new version', this.state.setTitle.trim() !== this.saved.name ? this.state.setTitle.trim() : this.saved.name + ' 2') : null; if (name && name.trim()) this.sync({ new: name.trim(), mine: true }); }
+  saveNew() { if (this.state.view === 'song') { this.sync({ new: true, mine: true }); return; } const name = APP ? window.prompt('Name for the new version', this.state.setTitle.trim() !== this.saved.name ? this.state.setTitle.trim() : this.saved.name + ' 2') : null; if (name && name.trim()) this.sync({ new: name.trim(), mine: true }); }
   linkVals(running) {
-    const st = this.state, link = st.link, off = running, songsDirty = APP && st.list.some((x) => this.dirty(x.song.id));
+    const st = this.state, link = this.linkHere(), off = running, alone = st.view === 'song', songsDirty = APP && (alone ? this.dirty(st.song.id) : st.list.some((x) => this.dirty(x.song.id)));
     if (!link || !link.status) return { on: false, buttons: [], losses: [] };
     const btn = (label, go) => ({ label, go, off }), again = btn('Save as new…', () => this.saveNew()), ses = btn(this.makeLabel(), () => this.session());
     if (st.losses) return { on: true, tone: 'warn', title: 'Syncing would drop some of your work in Ableton.', note: '', losses: st.losses.list.map((text) => ({ text })), buttons: [btn('Sync anyway', () => this.sync({ ...st.losses.how, sure: true })), btn('Cancel', () => this.setState({ losses: null }))] };
+    if (link.status === 'unreadable') return { on: true, tone: 'warn', losses: [], title: 'I can’t sync with ' + link.name + '.als.', note: link.why, buttons: alone ? [btn('Build it again', () => this.make())] : [] };
+    if (alone) {
+      const mine = link.status === 'mine' || songsDirty, rebuild = btn('Build it again', () => this.make()), there = 'In Ableton: ' + (link.changed || []).join(', ') + '.';
+      if (link.status === 'both' || link.status === 'theirs') {
+        const both = link.status === 'both' || songsDirty, take = btn('Bring it in', () => this.takeSong()), keep = btn('Keep this one', () => this.sync({ mine: true }));
+        return { on: true, tone: 'warn', losses: [], title: link.undone ? 'Ableton saved an older version over your last sync.' : both ? 'This song changed here and in Ableton.' : 'You changed this song in Ableton.',
+          note: there + (both ? ' Bring that in, and your other changes here stay. Or keep this one, and that part of Ableton’s goes to the project’s Backup folder.' : ' Bring it in, and the song has it everywhere. Setlists follow, unless they have their own.'), buttons: link.undone ? [keep, take] : [take, keep] };
+      }
+      const whole = (link.songs || []).some((x) => x.frozen);
+      return { on: true, tone: mine ? 'news' : 'calm', losses: [], title: mine ? 'Changes to sync.' : 'Up to date with ' + link.name + '.als.',
+        note: [mine ? st.news : '', mine ? (link.cues && !songsDirty ? 'Press Sync, so the spoken cues follow the new order too.' : 'Save your set in Ableton first, then press Sync.') : st.news, whole && 'You moved things in Ableton in a way I can’t write down, so that’s only there.'].filter(Boolean).join(' '), buttons: [...(mine ? [btn('Keep both, as ' + link.free, () => this.saveNew())] : []), rebuild] };
+    }
     if (link.status === 'both') return { on: true, tone: 'warn', losses: [], title: link.undone ? 'Ableton saved an older version over your last sync.' : 'This setlist changed here and in Ableton.', note: 'Which one do you want to keep? If you keep this one, Ableton’s goes to the project’s Backup folder.',
       buttons: [btn('Keep this one', () => this.sync({ mine: true })), btn('Use Ableton’s', async () => { try { await this.take(link); } catch (e) { this.setState({ failed: e.message }); } }), again] };
-    if (link.status === 'unreadable') return { on: true, tone: 'warn', losses: [], title: 'I can’t sync with ' + link.name + '.als.', note: link.why, buttons: [] };
     const mine = link.status === 'mine' || songsDirty, extra = (link.songs || []).filter((x) => x.guest).map((x) => x.name), whole = (link.songs || []).filter((x) => x.frozen).map((x) => x.name);
     const more = [extra.length && 'Only in Ableton, and stays there: ' + extra.join(', ') + '.', whole.length && 'Moves as one piece, because its sections were changed in Ableton: ' + whole.join(', ') + '.'].filter(Boolean).join(' ');
     return { on: true, tone: mine ? 'news' : 'calm', losses: [], title: mine ? 'Changes to sync.' : 'Up to date with ' + link.name + '.als.', note: [mine ? 'Save your set in Ableton first, then press Sync.' : st.news, more].filter(Boolean).join(' '), buttons: [...(mine && !APP ? [btn('Sync', () => this.sync())] : []), again, ...(mine ? [] : [ses])] };
@@ -3365,13 +3408,13 @@ class Component extends DCLogic {
     this.halt(0); this.player.forget();
     if (!st.loading) this.kept.set(st.song.id, { song: st.song, arr: st.arr, past: st.past, pick: st.pick, key: st.key, click: st.click, guide: st.guide, after: st.after, out: st.out, routes: st.routes, cues: st.cues, more: st.more, loops: st.loops, loop: st.loop, code: st.code, track: null });
     clearTimeout(this.timer);
-    const turn = this.turn = (this.turn || 0) + 1, was = this.kept.get(song.id), clear = { step: -1, sent: false, failed: '', drag: null, loading: false, mute: {}, solo: {}, bad: [], adding: null, shop: null, keep: null };
-    if (was && (was.song.sample || was.song.files === song.files)) { this.setState({ ...was, ...clear }); return; }
+    const turn = this.turn = (this.turn || 0) + 1, was = this.kept.get(song.id), clear = { step: -1, sent: false, failed: '', losses: null, news: '', drag: null, loading: false, mute: {}, solo: {}, bad: [], adding: null, shop: null, keep: null };
+    if (was && (was.song.sample || was.song.files === song.files)) { this.setState({ ...was, ...clear }, () => this.check()); return; }
     this.setState({ loading: true });
     try {
       const full = song.sample ? song : await loadSong(song, () => { if (turn === this.turn) this.setState({ folder: 'Joining the Session View clips of ' + song.title + '…' }); });
       if (/^Joining/.test(this.state.folder)) this.setState({ folder: this.state.songs.length + (this.state.songs.length === 1 ? ' song' : ' songs') });
-      if (turn === this.turn) { const first = start(full); this.base.set(song.id, snap(first)); this.setState({ song: full, ...first, ...clear }); this.draw(full); this.learn(first.cues.filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(full, c.s)).map((q) => q[1]))); }
+      if (turn === this.turn) { const first = start(full); this.base.set(song.id, snap(first)); this.setState({ song: full, ...first, ...clear }, () => this.check()); this.draw(full); this.learn(first.cues.filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(full, c.s)).map((q) => q[1]))); }
     } catch (e) {
       if (turn === this.turn) this.setState({ loading: false, folder: song.title + ': ' + (e.name === 'Error' ? e.message : 'I couldn’t read this folder. If it’s online-only in Dropbox, make it available offline first.') });
     }
@@ -4369,21 +4412,21 @@ class Component extends DCLogic {
         act: () => { if (running) return; if (done && result) { api('open', { path: result.path, how: st.sent ? 'finder' : 'live' }).then(() => this.setState({ sent: true }), (e) => this.setState({ failed: e.message })); this.setState({ failed: '' }); return; } guess ? this.editText() : this.make(); } });
       if (st.map && st.view === 'song' && !st.failed) Object.assign(build, { title: st.map.folder ? 'Editing a map' : 'Making a song', note: st.map.folder ? 'Save it to use the new sections' : 'It’s saved in your Songs folder, and you can add stems to it later' });
       build.dirty = dirty;
-      const link = st.link;
-      if (setView && link && link.status && link.status !== 'unreadable' && this.saved.name && !guess) {
-        const renamed = st.setTitle.trim() !== this.saved.name, mine = link.status === 'mine' || st.list.some((x) => this.dirty(x.song.id)), fails = (e) => this.setState({ failed: e.message });
-        if (!running && !done) Object.assign(build, { label: renamed ? 'Save as new' : mine ? 'Sync' : 'Open in Ableton', running: link.status === 'both' || !!st.losses,
+      const link = this.linkHere(), alone = st.view === 'song' && !st.map;
+      if ((setView && this.saved.name || alone) && link && link.status && link.status !== 'unreadable' && !guess) {
+        const renamed = setView && st.setTitle.trim() !== this.saved.name, pickOne = link.status === 'both' || alone && link.status === 'theirs', mine = !pickOne && (link.status === 'mine' || (alone ? this.dirty(song.id) : st.list.some((x) => this.dirty(x.song.id)))), fails = (e) => this.setState({ failed: e.message });
+        if (!running && !done) Object.assign(build, { label: renamed ? 'Save as new' : mine || pickOne ? 'Sync' : 'Open in Ableton', running: pickOne || !!st.losses,
           act: () => renamed ? this.sync({ new: st.setTitle.trim(), mine: true }) : mine ? this.sync() : api('open', { path: link.path, how: 'live' }).catch(fails) });
-        if (!st.failed && !running && !done) build.title = mine ? 'Changes to sync' : link.status === 'both' ? 'Choose which version to keep' : 'Up to date';
+        if (!st.failed && !running && !done) build.title = mine ? 'Changes to sync' : pickOne ? 'Choose which version to keep' : 'Up to date';
       }
       if (running && st.job !== 'build' && !st.failed) Object.assign(build, { title: st.job === 'sync' ? 'Syncing with Ableton' : (st.look === 'both' ? 'Making the set with both views' : 'Making the Session View set'), note: st.job === 'sync' ? 'Only new songs need their audio copied' : 'Turning each section into a scene', label: st.job === 'sync' ? 'Syncing' : 'Building' });
-      if (done && result && !st.failed && setView && st.job === 'sync') Object.assign(build, { title: 'Synced', note: 'If Ableton asks to save the set it has open, choose Don’t Save, so it loads this version. ' + build.note.replace(/^Saved in /, 'It’s in ') });
+      if (done && result && !st.failed && (setView || alone) && st.job === 'sync') Object.assign(build, { title: 'Synced', note: 'If Ableton asks to save the set it has open, choose Don’t Save, so it loads this version. ' + build.note.replace(/^Saved in /, 'It’s in ') });
     }
     const hollow = this.hollow(), bare = !!st.blank && !st.map && (st.view === 'song' || setView || hollow);
     if (hollow) Object.assign(build, { title: st.failed ? 'That didn’t work' : 'Nothing to build yet', note: st.failed || '', dirty: false });
     if (bare) Object.assign(build, { title: st.failed && st.blank !== 'lost' ? 'That didn’t work' : '', note: st.blank === 'lost' ? '' : st.failed });
     if (st.opening && !st.failed && !running) Object.assign(build, { title: 'Opening ' + st.opening, note: 'Reading each of its songs' });
-    build.again = setView ? 'Done' : 'Build again';
+    build.again = setView || (this.linkHere() || {}).status ? 'Done' : 'Build again';
     build.bar = running && !APP;
     const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
     const hasSound = (song, arr) => (song.sound || []).length > 0 || arr.some((x) => ((lentOf(song, x.s) || {}).g || {}).sound), mute = set.songs.filter((g) => !hasSound(g.song, g.order)).map((g) => g.song.title);

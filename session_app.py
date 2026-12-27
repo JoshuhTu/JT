@@ -104,15 +104,15 @@ def draft(folder, view=None):
     return text, "# Name and number of bars." in text
 
 
-def save_song(folder, settings, order=None):
-    """Change only these settings and, if `order` is given, the Arrangement. [] removes it."""
+def save_song(folder, settings, order=None, also=()):
+    """Change only these settings and, if `order` is given, the Arrangement. [] removes it. `also` has more settings that may change."""
     path = folder / "song.txt"
     lines = (path.read_text(encoding="utf-8-sig") if path.exists() else draft(folder)[0]).splitlines()
     code = [re.sub(r"(^|\s)#(\s.*|$)", "", x).strip().lower() for x in lines]
     first = next((i for i, x in enumerate(code) if x in PARTS), len(lines))
     top, rest = lines[:first], lines[first:]
     for name, value in settings.items():
-        if name not in SAVED:
+        if name not in SAVED and name not in also:
             raise Refused(f"I can't change '{name}'.")
         value = plain(str(value), name, 50000 if name == "loops" else 5000)
         if name == "timecode":
@@ -140,6 +140,53 @@ def save_song(folder, settings, order=None):
         rest = kept + (["", "Arrangement:"] + names if names else [])
     write(path, "\n".join(top + rest) + "\n")
     return path
+
+
+def at_tempo(text, ratio):
+    """A song.txt with every tempo in its sections and tempo changes this much faster."""
+    out, part = [], ""
+    for x in text.splitlines():
+        code = re.sub(r"(^|\s)#(\s.*|$)", "", x)
+        part = code.strip().lower() if code.strip().lower() in PARTS else part
+        if part in ("sections:", "tempo changes:"):
+            x = re.sub(r"(?<=\s@)[\d.]+", lambda m: f"{round(float(m[0]) * ratio, 3):g}", code) + x[len(code):]
+        out.append(x)
+    return "\n".join(out) + "\n"
+
+
+def take_over(folder, name, changes, songs):
+    """Write what you changed in a song's Ableton set into its song.txt. `name` is what a setlist calls the song."""
+    path, changes = folder / "song.txt", dict(changes)
+    was = path.read_text(encoding="utf-8-sig")
+    if "arrangement" in changes:                     # it says what plays from the first bar on
+        changes["start at"] = ""
+    for one, other in (("play in", "transpose"), ("transpose", "play in")):
+        if changes.get(one):
+            changes[other] = ""
+    old, want = sb.read_song(folder, songs=songs), sb.read_setlist(Path("your song"), songs, sync.line(name, changes))[0]
+    order = [x.strip() for x in changes.pop("arrangement").split(";") if x.strip()] if "arrangement" in changes else None
+    if "bpm" in changes:                             # the stems stay what they are, and everything in the song follows
+        changes["original bpm"] = f"{want.original_bpm:g}"
+    gist = lambda s: (s.bpm, s.original_bpm, s.transpose, s.loop, s.after, s.left_out, s.count_in,
+                      [(s.known[t.i].name, s.known[t.i].beats, *t[1:]) for t in s.order], [at for at, _ in s.tempos])
+    try:
+        if "bpm" in changes:
+            write(path, at_tempo(was, want.bpm / old.bpm))
+        save_song(folder, changes, order, also=("bpm", "original bpm", "start at", "count-in"))
+        got = sb.read_song(folder, songs=songs)
+        if gist(got) != gist(want) or any(abs(a - b) > 0.01 for (_, a), (_, b) in zip(got.tempos, want.tempos)):
+            raise Refused("I couldn't write what you changed in Ableton into song.txt, so I left it as it was.")
+    except BaseException:
+        write(path, was)
+        raise
+
+
+def told(changes, before):
+    """What you changed in a song's Ableton set, in a few words each."""
+    says = {"arrangement": lambda v: "sections in another order", "bpm": "{} BPM".format, "play in": "the key of {}".format, "transpose": "{} semitones from the recording".format,
+            "leave out": lambda v: "without " + v.replace("; ", ", "), "after": lambda v: "a stop at the end" if v == "stop" else "no stop at the end",
+            "loop": lambda v: "no click loop after it" if v == "none" else f"a click loop of {v} after it", "count-in": "a count-in of {} bars".format}
+    return [say(changes[k]) for k, say in says.items() if changes.get(k) and before.get(k) != changes[k]]
 
 
 def map_in(text):
@@ -1443,16 +1490,20 @@ class Desk:
 
     # ---- a setlist and the Ableton set built from it
 
-    def linked(self, name):
-        """The newest Ableton set built from this setlist, or None."""
-        found = []
+    def called(self, folder):
+        """What a setlist calls the song in this folder."""
+        return folder.relative_to(self.songs).as_posix() if self.songs in folder.parents else str(folder)
+
+    def linked(self, name, folder=None):
+        """The newest Ableton set built from this setlist, or None. With `folder`, the one of that song by itself."""
+        found, song = [], folder and self.called(folder)
         with contextlib.suppress(Refused):
-            for place in {self.place("sets"), self.usual("sets")}:
+            for place in {self.place("songs", folder), folder / sb.EDITS} if folder else {self.place("sets"), self.usual("sets")}:
                 for path in place.glob("*/Session Builder/*.json"):
                     als = path.parent.parent / f"{path.stem}.als"
                     with contextlib.suppress(OSError, ValueError, AttributeError):
                         data = json.loads(path.read_text(encoding="utf-8")) if als.is_file() else {}
-                        if data.get("setlist") == name and data.get("kind") != "song":
+                        if data.get("kind") == "song" and data["songs"][0]["name"] == song if folder else data.get("setlist") == name and data.get("kind") != "song":
                             found.append((path.stat().st_mtime, als))
         return max(found)[1] if found else None
 
@@ -1469,8 +1520,9 @@ class Desk:
         """(the project that new builds of this go into, the set in it that the app built last), or None where there isn't one.
         `folder` is the song's, or None for a setlist."""
         safe, found = sb.safe_name(name), []
-        ours = lambda als: not (said := self.record(als)) or (said.get("kind") == "song") == bool(folder)      # one without a record can be either
-        if folder is None and (als := self.linked(name)) is not None:
+        ours = lambda als: not (said := self.record(als)) or (said.get("kind") == "song" and said["songs"][0]["name"] == self.called(folder) if folder
+                                                              else said.get("kind") != "song")                 # one without a record can be either
+        if (als := self.linked(name, folder)) is not None and (als.parent.parent == out or not folder):
             return (als.parent, als) if als.parent.parent == out else (None, None)
         for project in out.glob("*") if out.is_dir() else ():
             if re.fullmatch(re.escape(safe) + r"( \d+)? Project", project.name) and project.is_dir():
@@ -1509,19 +1561,43 @@ class Desk:
             return hashlib.sha256(repr(now).encode()).hexdigest()[:16], self.last[1]
 
     def state(self, ask):
-        """How the setlist in the window compares with its Ableton set."""
-        als = self.linked(plain(ask["name"], "name", 80))
-        if als is None:
+        """How the setlist in the window compares with its Ableton set, or the song by itself with the one of its own."""
+        folder = self.folder(ask["folder"]) if ask.get("folder") else None
+        als = self.linked(folder.name if folder else plain(ask["name"], "name", 80), folder)
+        if als is None or folder and sync.parse(self.called(folder)) != [(self.called(folder), {})]:
             return {}
         self.built.add(als)
         found = {"path": str(als), "name": als.stem, "saved": als.stat().st_mtime}
         try:
             seen, now = self.look(als)
+            if folder:
+                mine = [s for s in now.songs if not s.guest]
+                if not mine:
+                    raise Refused("I can't find the song in that set any more. Build it again.")
+                who, theirs, stale, undone = sync.compare_song(now, folder, self.songs)
+                before = sync.parse(now.data.get("live", now.data["seen"]))[0][1]
+                return {**found, "seen": seen, "status": who, "stale": stale, "undone": undone, "songs": now.summary(),
+                        "cues": who == "mine" and not sync.edited(now.data, folder) and any(s.old_cues for s in mine),
+                        "changed": told(mine[0].changes, before), "free": sb.free_set(als.parent, sb.safe_name(folder.name))}
             who, theirs, stale, undone = sync.compare(now, ask["text"], self.songs)
         except (sb.BuildError, Refused) as e:
             return {**found, "status": "unreadable", "why": str(e)}
         return {**found, "seen": seen, "status": who, "text": theirs, "stale": stale, "undone": undone, "songs": now.summary(),
                 "made": {"layout": now.data.get("layout") or "shared", "busses": now.data.get("busses", "")}}
+
+    def take_song(self, ask):
+        """What you changed in a song's own Ableton set goes into its song.txt."""
+        folder = self.folder(ask["folder"])
+        with self.lock:
+            als = self.linked(folder.name, folder)
+            if als is None or self.look(als)[0] != ask["seen"]:
+                raise Refused("Ableton saved that set again just now. Give it a moment.")
+            now = self.last[1]
+            theirs, fresh = now.text(), not sync.edited(now.data, folder)
+            name, changes = sync.parse(theirs)[0]
+            take_over(folder, name, changes, self.songs)
+            sync.adopt_song(als, folder, theirs, fresh)
+        return {}
 
     def adopt(self, ask):
         """The window took over Ableton's version."""
@@ -1537,28 +1613,33 @@ class Desk:
 
     def sync(self, ask):
         """Put the window's version into the Ableton set, or with `new` into another set beside it."""
-        name, new = plain(ask["name"], "name", 80), ask.get("new")
+        folder, new = self.folder(ask["folder"]) if ask.get("folder") else None, ask.get("new")
+        name = folder.name if folder else plain(ask["name"], "name", 80)
         with self.lock:
             self.busy += 1
             try:
-                als = self.linked(name)
+                als = self.linked(name, folder)
                 if als is None:
-                    raise Refused("I can't find the Ableton set for this setlist any more. Build it again.")
+                    raise Refused(f"I can't find the Ableton set for this {'song' if folder else 'setlist'} any more. Build it again.")
                 seen, now = self.look(als)
-                who = sync.compare(now, ask["text"], self.songs)[0]
+                text = sync.line_of(now.data, folder) if folder else ask["text"]
+                who = (sync.compare_song(now, folder, self.songs) if folder else sync.compare(now, text, self.songs))[0]
                 if seen != ask["seen"] or not ask.get("mine") and who in ("both", "theirs"):
                     raise Refused("Ableton saved changes to that set just now. Look at them first, then sync.")
                 to = None
-                if new is not None:
+                if folder and new:
+                    to = als.parent / f"{sb.free_set(als.parent, sb.safe_name(name))}.als"
+                elif new is not None:
                     new = self.free_name(new)
                     to = als.parent / f"{new}.als"
                     if to.exists():
                         raise Refused(f"There's already an Ableton set called '{new}' in that project. Pick another name.")
-                got = sync.sync(als, ask["text"], new or name, self.songs, sb.template_of(als, self.base / "template.als"), self.base / "Cues",
+                got = sync.sync(als, text, name if folder else new or name, self.songs, sb.template_of(als, self.base / "template.als"), self.base / "Cues",
                                 to=to, sure=bool(ask.get("sure")))
                 if "losses" in got:
                     return got
-                self.save_set({"name": new or name, "text": ask["text"], "was": None if new else name})
+                if not folder:
+                    self.save_set({"name": new or name, "text": text, "was": None if new else name})
                 self.finished(to or als)
             finally:
                 self.busy -= 1
@@ -1661,7 +1742,7 @@ class Desk:
                     how = {"layout": "" if layout == "shared" else layout, "busses": kind}
                 als, notes = sb.build(songs, name, sb.song_template(template) if folder else template, self.base / "Cues", out, log,
                                       into=into, over=over, base=self.songs, **how)
-                sync.remember(als, name, folder.name if folder else ask["text"], songs, log, kind="song" if folder else "")
+                sync.remember(als, name, self.called(folder) if folder else ask["text"], songs, log, kind="song" if folder else "")
                 self.finished(als)
             finally:
                 self.busy -= 1
@@ -1939,7 +2020,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
+                        "state", "adopt", "take_song", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
                         "practice", "planning", "mixes", "templates"):
             return self.reply(404, {"error": "I don't know that one."})
         try:

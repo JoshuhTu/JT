@@ -384,6 +384,25 @@ a setlist moves as one piece, and a song you only added in Ableton stays there.
 
 Setlists built before this existed need building once more.
 
+### A song by itself
+
+A song you built on its own page stays linked to its set too. **Sync** puts your
+changes from the app into that set, and your work in Ableton stays in it.
+
+The other way it asks first, because every setlist uses the same song. When you save
+a change in Ableton, the song's page says what it was, such as "132 BPM" or "sections in
+another order":
+
+- **Bring it in** writes it into the song (`song.txt`). Your setlists follow the next
+  time you sync them, unless a setlist has its own key, tempo or order for that song.
+- **Keep this one** leaves the song as it is in the app, and puts the set back in step
+  with it.
+
+After you bring in another order, press **Sync** once more when it asks, so the spoken
+cues follow it. **Build it again** starts over from the song, and **Keep both** leaves the
+set you have alone and makes another one beside it. Songs built before this existed need
+building once more.
+
 ## One project folder
 
 Every song and every setlist has one Ableton project folder. When you build again,

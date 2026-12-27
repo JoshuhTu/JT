@@ -689,14 +689,15 @@ def song_called(name, folder, songs=None):
     return next((p for p in places if p.is_dir()), None)
 
 
-def read_song(folder, overrides=None, songs=None, alone=False):
-    """`songs` is where to look for other songs that it has sections from. `alone` leaves out what you did with the song itself, for when it lends one."""
+def read_song(folder, overrides=None, songs=None, alone=False, text=None):
+    """`songs` is where to look for other songs that it has sections from. `alone` leaves out what you did with the song itself, for when it lends one.
+    `text` is read instead of its song.txt."""
     path = folder / "song.txt"
-    if not path.is_file():
+    if text is None and not path.is_file():
         raise BuildError(f"No song.txt in '{folder}'. Create one with:\n"
                          f'  python3 session_builder.py new "{folder}"')
     settings, raw, changes, order, part = {}, [], [], [], ""
-    for n, line in clean_lines(path):
+    for n, line in clean_lines(path, text):
         if line.lower() in ("sections:", "tempo changes:", "arrangement:"):
             part = line.lower()
         elif part == "arrangement:":
@@ -718,6 +719,8 @@ def read_song(folder, overrides=None, songs=None, alone=False):
             if not colon or name not in SETTINGS:
                 raise BuildError(f"{path}, line {n}: I don't know the setting '{line}'.")
             settings[name] = value.strip()
+    if (overrides or {}).get("play in"):             # a key you pick goes before what the song says about it
+        settings.pop("transpose", None)
     settings.update(overrides or {})
     if alone:
         order = []
@@ -827,8 +830,9 @@ def read_song(folder, overrides=None, songs=None, alone=False):
                 timecode=timecode_tools().parse(get("timecode"), path) if get("timecode") else "")
 
 
-def read_setlist(path, songs_dir, text=None):
-    songs = []
+def read_setlist(path, songs_dir, text=None, files=None):
+    """`files` has the song.txt to use for songs that shouldn't use the one in their folder: {song: text}."""
+    songs, files = [], files or {}
     for n, line in clean_lines(path, text):
         name, *changes = [part.strip() for part in line.split("|")]
         overrides = {}
@@ -843,13 +847,13 @@ def read_setlist(path, songs_dir, text=None):
             raise BuildError(f"{path}, line {n}: there's no song folder '{songs_dir / name}'.")
         # A new bpm in a setlist must stretch the stems, not relabel them.
         if "bpm" in overrides and "original bpm" not in overrides:
-            base = read_song(songs_dir / name, songs=songs_dir)
+            base = read_song(songs_dir / name, songs=songs_dir, text=files.get(name))
             overrides["original bpm"] = str(base.original_bpm)
-            song = read_song(songs_dir / name, overrides, songs_dir)
+            song = read_song(songs_dir / name, overrides, songs_dir, text=files.get(name))
             ratio = song.bpm / base.bpm
             song.tempos = [(at, bpm * ratio) for at, bpm in base.tempos]
         else:
-            song = read_song(songs_dir / name, overrides, songs_dir)
+            song = read_song(songs_dir / name, overrides, songs_dir, text=files.get(name))
         songs.append(song)
     if not songs:
         raise BuildError(f"{path} has no songs in it. Write one song folder name per line.")
@@ -2468,11 +2472,12 @@ def cuts(pieces, role, lead, first, last, start, begin):
 class Shelf:
     """A set's own copies of its audio, in Samples/Imported/<song>. It never replaces a file.
 
-    `trial` works out the same names without adding anything to the project.
+    `trial` works out the same names without adding anything to the project. With `past`, a file is the copy
+    that's in the project, also when you changed the file since.
     """
 
-    def __init__(self, project, base, state=None, trial=None):
-        self.project, self.base, self.trial = project, base, trial
+    def __init__(self, project, base, state=None, trial=None, past=False):
+        self.project, self.base, self.trial, self.past = project, base, trial, past
         self.folders = dict((state or {}).get("folders", {}))    # {song folder: its folder here}
         self.sources = dict((state or {}).get("sources", {}))    # {original file: [copy, size, modified]}
         self.made, self.claimed = [], set()
@@ -2503,7 +2508,7 @@ class Shelf:
         """(audio, its name in the project) for a copy of this file, under the first free name."""
         key, stat = self.key(path), path.stat()
         rel, size, modified = self.sources.get(key, ("", 0, 0))
-        if rel.startswith(self.here + "/") and (size, modified) == (stat.st_size, int(stat.st_mtime)) \
+        if rel.startswith(self.here + "/") and (self.past or (size, modified) == (stat.st_size, int(stat.st_mtime))) \
                 and (rel in self.claimed or (self.project / rel).exists()):
             there = self.project / rel
             return audio_info(there if there.exists() else path), rel
