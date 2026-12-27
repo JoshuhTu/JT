@@ -135,6 +135,7 @@ input.big{flex:1 1 260px;min-width:0;height:1.25em;padding:0 6px;margin-left:-6p
 .clip svg{position:absolute;inset:4px 0;width:100%;height:calc(100% - 8px)}.clip svg.fade{inset:0;height:100%}.clip .w{fill:var(--wave)}.clip .f{fill:var(--panel);fill-opacity:.72}.clip .l{fill:none;stroke:var(--ink);stroke-width:1.5}
 .clip>span{position:absolute;top:2px;left:4px;padding:0 5px;border-radius:4px;background:var(--clip);font-size:12.5px;font-weight:550;white-space:nowrap}
 .app[data-look=colour] .clip>span{color:var(--on)}
+.clip.ring{pointer-events:none;border-radius:0;background:linear-gradient(to right,color-mix(in srgb,var(--wave) 60%,transparent),transparent)}
 .clip.bare{background:none;box-shadow:inset 0 0 0 1.5px var(--clip)}.clip.bare>span{top:50%;transform:translateY(-50%);background:none;font-weight:400;color:var(--soft)}
 /* Cues: the sections' own along the top, yours under them. */
 .lane.cues{height:52px}.lane.cues.one{height:27px}.cues .time,.cues.own{overflow:hidden;cursor:copy}.cues>.time,.cuebar{border-radius:var(--q);background:var(--sunk)}.cues .time:hover .ask,.cuebar:hover .ask{color:var(--ink)}
@@ -405,6 +406,8 @@ b.next{margin-left:16px}
 <section class="card"><h2 class="disp">Timecode for lights and video</h2><p>Every song gets LTC from its count-in, on a TIMECODE track with a bus of its own. The first song starts at 01:00:00:00, the second at 02:00:00:00, and so on.</p><div class="line"><span class="k" id="ratelabel">Frame rate</span><div class="seg" role="group" aria-labelledby="ratelabel" style="--n: {{ 5 }}; --i: {{ ltc.rateAt }}"><sc-for list="{{ ltc.rates }}" as="k" hint-placeholder-count="5"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ ltc.busy }}">{{ k.label }}</button></sc-for>
 </div><span class="soft" style="flex: 1 1 240px">Use the rate your lighting or video software is set to.</span></div><sc-if value="{{ ltc.on }}" hint-placeholder-val="{{ true }}"><div class="line"><label class="k" for="ltcout">Output</label><select class="sel" id="ltcout" value="{{ ltc.output }}" onChange="{{ ltc.setOutput }}" disabled="{{ ltc.busy }}"><sc-for list="{{ ltc.outputs }}" as="k" hint-placeholder-count="9"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
 </select><span class="soft" style="flex: 1 1 240px">{{ ltc.outSays }}</span></div><div class="line"><span class="k">MIDI timecode</span><span class="soft" style="flex: 1 1 240px">Ableton Live can’t send MTC by itself. If your gear needs it, put an LTC to MTC converter on the TIMECODE track in Ableton.</span></div></sc-if></section>
+<section class="card"><h2 class="disp">Where a section is cut</h2><p>When you move or cut a section, what was playing can ring on over the next one, like in a room. A fade you set yourself always comes first.</p><div class="line"><span class="k" id="ringlabel">The band</span><div class="seg" role="group" aria-labelledby="ringlabel" style="--n: {{ 2 }}; --i: {{ rung.at }}"><sc-for list="{{ rung.list }}" as="k" hint-placeholder-count="2"><button onClick="{{ k.go }}" aria-pressed="{{ k.on }}" disabled="{{ rung.busy }}">{{ k.label }}</button></sc-for>
+</div><span class="soft" style="flex: 1 1 240px" role="status">{{ rung.says }}</span></div></section>
 <sc-if value="{{ snd.on }}" hint-placeholder-val="{{ false }}"><section class="card"><h2 class="disp">Click and cues</h2><p>These go into everything you build from now on. Sync a setlist you already built to put them in there too.</p><div class="line"><label class="k" for="clicksound">Click sound</label><select class="sel" id="clicksound" value="{{ snd.click }}" onChange="{{ snd.setClick }}" disabled="{{ snd.busy }}"><sc-for list="{{ snd.clicks }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="6"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
 </select><button class="btn" onClick="{{ snd.hearClick }}">Listen</button><button class="btn" onClick="{{ snd.first }}" disabled="{{ snd.busy }}">{{ snd.firstLabel }}</button><button class="btn" onClick="{{ snd.other }}" disabled="{{ snd.busy }}">{{ snd.otherLabel }}</button></div><div class="line"><label class="k" for="voice">Cue voice</label><select class="sel" id="voice" value="{{ snd.voice }}" onChange="{{ snd.setVoice }}" disabled="{{ snd.busy }}"><sc-for list="{{ snd.voices }}" as="g" hint-placeholder-count="2"><optgroup label="{{ g.label }}"><sc-for list="{{ g.items }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for></optgroup></sc-for>
 </select><button class="btn" onClick="{{ snd.hearVoice }}">Listen</button><button class="btn" onClick="{{ snd.add }}" disabled="{{ snd.busy }}">Add your recordings…</button><span class="soft" style="flex: 1 1 260px">Name each file after its cue, like Verse 1 or Selah. Files called 1, 2, 3 and 4 are used for the counts.</span></div><sc-if value="{{ snd.tip }}" hint-placeholder-val="{{ false }}"><div class="line soft" role="status">{{ snd.tip }}</div></sc-if><div class="line"><label class="k" for="cutsong">From a song</label><select class="sel" id="cutsong" value="{{ cut.song }}" onChange="{{ cut.setSong }}" disabled="{{ cut.busy }}"><option value="">Choose a song</option><sc-for list="{{ cut.songs }}" as="k" hint-placeholder-count="3"><option value="{{ k.v }}">{{ k.label }}</option></sc-for>
@@ -624,7 +627,9 @@ const routed = (song, map) => {
 // Sections that aren't in this song's own recording are empty, or come from another song. They're numbered from BARE on, in a list for each song that only grows,
 // so an undo step still finds its own: [name, how many bars were recorded, time signature], and for one from another song { spot, ref, g, s } too. That's what
 // it's called there, how the text finds that song, the song, and its number in it. Without a `g`, it isn't there.
-const BARE = 1000, BARES = new Map(), PLAYED = new Map(), isBare = (s) => s >= BARE, RING = 1, SEAM = 0.05;
+const BARE = 1000, BARES = new Map(), PLAYED = new Map(), isBare = (s) => s >= BARE, RING = 1, SEAM = 0.05, CUT = 0.1;
+// Whether a stem rings on where it's cut, like in what the builder makes. It's in Settings. Without that it fades out in its last beat.
+const KEPT = { rings: true };
 const secOf = (song, s) => isBare(s) ? BARES.get(song.id)[s - BARE] : song.sections[s];
 const bareNo = (song, name, sig, again = false) => {
   if (!BARES.has(song.id)) BARES.set(song.id, []);
@@ -827,7 +832,7 @@ const piecesOf = (song, plays, role = 'stem', long) => {
     // The recording's guide calls the section it was recorded with. That isn't the one that comes now.
     if (role === 'guide' && parts[0][2] !== null && (parts.length > 1 || (plays[n + 1] && plays[n + 1].parts[0][2] === null))) { q.beats -= bar; q.called = false; }
   });
-  out.forEach((q, k) => { const next = out[k + 1]; if (q.fo === null) q.fo = (next ? near(q.at + q.beats, next.at) && near(over(q), next.from) : near(over(q), end) && near(q.at + q.beats, total)) ? 0 : 1; });
+  out.forEach((q, k) => { const next = out[k + 1]; if (q.fo === null) q.fo = (next ? near(q.at + q.beats, next.at) && near(over(q), next.from) : near(over(q), end) && near(q.at + q.beats, total)) ? 0 : role === 'stem' && KEPT.rings ? (q.ring = true, Math.min(CUT, q.beats)) : 1; });
   // A guide calls each section in the bar before it, so it's cut a bar early.
   if (role === 'guide') out.forEach((q, k) => { if (k) { const early = q.early = Math.max(0, Math.min(q.bar, q.at, q.from)); q.from -= early; q.at -= early; q.beats += early; if (out[k - 1].called) out[k - 1].beats -= q.bar; } });
   return { list: out.filter((q) => q.beats > 1e-6), bare };
@@ -847,7 +852,7 @@ const gapsOf = (plays, id) => {
 // What's left of a stem's pieces around the gaps in it.
 const outside = (list, gaps) => gaps.reduce((all, [a, b]) => all.flatMap((q) => {
   const end = q.at + q.beats; if (end < a + 1e-6 || q.at > b - 1e-6) return [q];
-  return [...(q.at < a - 1e-6 ? [{ ...q, beats: a - q.at, fi: Math.min(q.fi, a - q.at), fo: SEAM }] : []), ...(end > b + 1e-6 ? [{ ...q, at: b, from: q.from + b - q.at, beats: end - b, fi: 0, fo: Math.min(q.fo, end - b) }] : [])];
+  return [...(q.at < a - 1e-6 ? [{ ...q, beats: a - q.at, fi: Math.min(q.fi, a - q.at), ...(KEPT.rings ? { fo: Math.min(CUT, a - q.at), ring: true } : { fo: SEAM }) }] : []), ...(end > b + 1e-6 ? [{ ...q, at: b, from: q.from + b - q.at, beats: end - b, fi: 0, fo: Math.min(q.fo, end - b) }] : [])];
 }), list);
 // Where a stem is louder or softer: [[from, to, dB]]. It rings on as loud as it was.
 const loudOf = (plays, id) => {
@@ -861,7 +866,7 @@ const loudOf = (plays, id) => {
 // A stem's pieces, as loud as you want them.
 const graded = (list, spans) => spans.reduce((all, [a, b, v]) => all.flatMap((q) => {
   const end = q.at + q.beats, edges = [q.at, ...[a, b].filter((x) => x > q.at + 1e-6 && x < end - 1e-6), end];
-  return edges.slice(1).map((y, k) => { const x = edges[k]; return { ...q, at: x, from: q.from + x - q.at, beats: y - x, db: x > a - 1e-6 && x < b - 1e-6 ? v : q.db, fi: k ? 0 : Math.min(q.fi, y - x), fo: y === end ? Math.min(q.fo, y - x) : 0 }; });
+  return edges.slice(1).map((y, k) => { const x = edges[k]; return { ...q, at: x, from: q.from + x - q.at, beats: y - x, db: x > a - 1e-6 && x < b - 1e-6 ? v : q.db, fi: k ? 0 : Math.min(q.fi, y - x), fo: y === end ? Math.min(q.fo, y - x) : 0, ring: q.ring && y === end }; });
 }), list);
 // The beats of [[from, to]] that are still there in a section this long.
 const cutTo = (cut, beats) => cut && cut.map(([a, b]) => [a, Math.min(b, beats)]).filter(([a, b]) => b > a + 0.001);
@@ -1219,7 +1224,7 @@ const cutsAfter = (song, arr, k) => {
   return next && (to || !end) ? !to || to[0] !== here[0] || to[1] !== here[1] + 1 : !end;
 };
 // What Auto says for a fade out: a section that rings out does that for as long as it rings.
-const autoOut = (song, arr, k) => arr[k].fill === 'ring out' ? 'as it rings' : cutsAfter(song, arr, k) ? said(1) : 'none';
+const autoOut = (song, arr, k) => arr[k].fill === 'ring out' ? 'as it rings' : cutsAfter(song, arr, k) ? KEPT.rings ? 'rings on' : said(1) : 'none';
 const GAP = 2;                                              // bars the builder leaves after a stop
 // Lays the whole set on one timeline, in beats, the way the builder does.
 const layOut = (list, arrOf) => {
@@ -1476,7 +1481,7 @@ const spans = (list, tempo, g, up, ticks) => {
   return list.filter((q) => q.beats > 1e-6).map((q) => {
     const end = q.at + q.beats, over = (b) => b > q.at + 1e-6 && b < end - 1e-6, cuts = [q.at, ...[...bends, ...turns.map((b) => q.at + b - q.from)].filter(over).sort((x, y) => x - y), end], k = Math.min(1, q.beats / (q.fi + q.fo || 1)), t1 = T(end); let t0 = T(q.at);
     let bend = cuts.map((b) => [T(b) - t0, F(q.from + b - q.at)]); const f0 = bend[0][1], same = !up && bend.every(([a, f]) => Math.abs(f - f0 - a) < 0.002);
-    const got = { t0, t1, f0: Math.max(0, f0), fi: Math.max(T(q.at + q.fi * k) - t0, f0 > 0 ? SMOOTH : 0), fo: Math.max(t1 - T(end - q.fo * k), SMOOTH), ...(q.db ? { g: 10 ** (q.db / 20) } : {}) };
+    const got = { t0, t1, f0: Math.max(0, f0), fi: Math.max(T(q.at + q.fi * k) - t0, f0 > 0 ? SMOOTH : 0), fo: Math.max(t1 - T(end - q.fo * k), SMOOTH), ...(q.db ? { g: 10 ** (q.db / 20) } : {}), ...(q.ring ? { ring: { f: F(q.from + q.beats), cut: t1 - T(end - CUT), up: up || 0 } } : {}) };
     if (same) { if (f0 < 0) got.t0 -= f0; return got; }
     if (ticks) { bend = []; for (let b = 0; b < q.beats - 1e-6; b += 0.25) { const e = b ? EARLY : 0; bend.push([T(q.at + b) - t0 - e, F(q.from + b) - e]); } bend.push([t1 - t0, F(q.from + q.beats) - EARLY]); }
     return { ...got, bend, up, ...(ticks ? { ticks } : {}) };
@@ -1555,20 +1560,20 @@ const grind = ({ d, x0, lo, long, p, hop, m, D, wide, reach, spots, was, tail })
   return { out: out.map((o) => o.slice(0, m * hop)), was, tail: out.map((o) => o.slice(m * hop)) };
 };
 // A few workers share the grinding. Where they can't be had, the page does it itself.
-const HANDS = { list: null, n: 0 };
+const HANDS = { list: null, n: 0 }, worked = (job) => (job.ring ? ringing : grind)(job);
 const ground = (job) => new Promise((done) => {
   if (!HANDS.list) {
     HANDS.list = [];
     try {
-      const url = URL.createObjectURL(new Blob(['const grind = ' + grind + ';\nonmessage = ({ data }) => { const r = grind(data.job); postMessage({ n: data.n, r }, [...r.out, ...r.tail].map((o) => o.buffer)); };'], { type: 'text/javascript' }));
+      const url = URL.createObjectURL(new Blob(['const grind = ' + grind + ', ringing = ' + ringing + ';\nonmessage = ({ data }) => { const r = (data.job.ring ? ringing : grind)(data.job); postMessage({ n: data.n, r }, [...r.out, ...(r.tail || [])].map((o) => o.buffer)); };'], { type: 'text/javascript' }));
       for (let i = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i; i--) {
         const w = { it: new Worker(url), jobs: new Map() }; HANDS.list.push(w);
         w.it.onmessage = ({ data }) => { const q = w.jobs.get(data.n); w.jobs.delete(data.n); if (q) q.done(data.r); };
-        w.it.onerror = () => { HANDS.list = HANDS.list.filter((x) => x !== w); w.it.terminate(); w.jobs.forEach((q) => q.done(grind(q.job))); w.jobs.clear(); };
+        w.it.onerror = () => { HANDS.list = HANDS.list.filter((x) => x !== w); w.it.terminate(); w.jobs.forEach((q) => q.done(worked(q.job))); w.jobs.clear(); };
       }
     } catch (e) { /* the page does it */ }
   }
-  const w = HANDS.list.reduce((a, x) => a && a.jobs.size <= x.jobs.size ? a : x, null); if (!w) { breathe().then(() => done(grind(job))); return; }
+  const w = HANDS.list.reduce((a, x) => a && a.jobs.size <= x.jobs.size ? a : x, null); if (!w) { breathe().then(() => done(worked(job))); return; }
   const n = ++HANDS.n; w.jobs.set(n, { job, done }); w.it.postMessage({ n, job });
 });
 // Samples of a stem at the player's rate, with nothing before it and after it: `count` of them, or null when there are none.
@@ -1592,6 +1597,42 @@ const bent = async (ctx, file, x, s, on, count) => {
   const lo = Math.floor((Math.min(...seen) - edge) / D) * D, long = Math.max(...seen) + edge + hop - lo, x0 = Math.floor(lo * p) - 2, need = Math.ceil(long * p) + 6, d = await pcmRound(ctx, file, x, x0, need) || (on.tail || [0]).map(() => new Float32Array(need));
   const { out, was, tail } = await ground({ d, x0, lo, long, p, hop, m, D, wide, reach, spots, was: on.was, tail: on.tail });
   on.at = mids[mids.length - 1]; on.was = was; on.tail = tail; return give(out, m * hop);
+};
+// What rings on after a cut. It's session_rings.py in another language: the last moment before the cut, played into a small room, or the recording itself where it was
+// dying away. It runs in a worker too. `chans` starts BEFORE seconds ahead of the cut.
+const LONG = 3, BEFORE = 1.5;
+const ringing = ({ chans, rate, before, after, fade, gain }) => {
+  const LEVEL = 0.4, DECAY = 2.4, DULL = 0.06, GAIN = 0.35, half = rate / 2, size = Math.floor(rate / 50), all = before + after, sides = [new Float32Array(fade + after), new Float32Array(fade + after)];
+  const mono = new Float32Array(all); for (let i = 0; i < all; i++) mono[i] = gain * (chans[0][i] + (chans[1] || chans[0])[i]) / 2;
+  let top = 0; for (let i = before >> 1; i < before; i++) top = Math.max(top, Math.abs(mono[i])); if (top < 1e-3) return { out: [] };
+  const loud = (a) => { let v = 0; for (let i = a; i < a + size; i++) v += mono[i] ** 2; return Math.sqrt(v / size); };
+  let was = 0, n = 0; for (let k = 1; k < 6; k++) was = Math.max(was, loud(before - k * size));
+  while (before + (n + 1) * size <= all && loud(before + n * size) <= Math.max(5e-4, was * 10 ** ((2 - 5 * n / 50) / 20))) n++;
+  if (n >= 30) {
+    n *= size; const out = Math.min(n, n < after ? Math.floor(rate / 5) : rate);
+    sides.forEach((o, c) => { const d = chans[c] || chans[0]; for (let i = 0; i < fade + n; i++) o[i] = gain * d[before - fade + i] * Math.min(1, i / fade, (fade + n - i) / out); });
+    return { out: sides };
+  }
+  const rise = rate * 0.05, fall = rate * 0.06, x = new Float32Array(all >> 1); for (let i = 0; i < before; i++) mono[i] *= Math.min(1, i / rise, (before - i) / fall); mono.fill(0, before);
+  for (let i = 0; i < x.length; i++) x[i] = (mono[2 * i] + mono[2 * i + 1]) / 2;
+  for (let k = 0; k < 2; k++) { const one = Math.min(1, 6.2832 * 200 / half); let y = x[0]; x[0] = 0; for (let i = 1; i < x.length; i++) { y += one * (x[i] - y); x[i] -= y; } }
+  const wet = [new Float32Array(x.length), new Float32Array(x.length)], line = new Float32Array(x.length);
+  [0.0297, 0.0371, 0.0411, 0.0437, 0.0476, 0.0533, 0.0591, 0.0619].forEach((sec, k) => {
+    const D = Math.round(sec * half), g = 10 ** (-3 * sec / DECAY), a = g * (1 - DULL), b = g * DULL, sign = k % 2 ? -1 : 1;
+    for (let i = 0; i < x.length; i++) { const v = line[i] = x[i] + (i >= D ? a * line[i - D] : 0) + (i > D ? b * line[i - D - 1] : 0); wet[0][i] += GAIN * v; wet[1][i] += GAIN * sign * v; }
+  });
+  [[0.0051, 0.0017], [0.0057, 0.0013]].forEach((list, c) => list.forEach((sec) => { const D = Math.round(sec * half), d = wet[c], o = new Float32Array(d.length); for (let i = 0; i < d.length; i++) o[i] = (i >= D ? d[i - D] + 0.6 * o[i - D] : 0) - 0.6 * d[i]; wet[c] = o; }));
+  const skip = (before - fade) >> 1;
+  sides.forEach((o, c) => { const d = wet[c]; for (let i = 0; i < o.length; i++) { const k = skip + (i >> 1), v = i % 2 ? (d[k] + (d[k + 1] || 0)) / 2 : d[k]; o[i] = LEVEL * v * Math.min(1, i / fade, (o.length - i) / rate); } });
+  return { out: sides };
+};
+// The ring after a clip, ready to play. In another key it reads that stem faster or slower, which only moves where it starts.
+const rung = async (ctx, file, x, q) => {
+  const rate = ctx.sampleRate, p = 2 ** (q.up / 12), before = Math.round(BEFORE * rate / 2) * 2, after = LONG * rate, fade = Math.max(2, Math.round(q.cut * rate / 2) * 2), x0 = Math.round(q.f * rate - before * p) - 1;
+  const d = await pcmRound(ctx, file, x, x0, Math.ceil((before + after) * p) + 4); if (!d) return null;
+  const chans = d.map((one) => { if (p === 1) return one.slice(1, 1 + before + after); const o = new Float32Array(before + after); for (let i = 0; i < o.length; i++) { const at = 1 + i * p, k = Math.floor(at); o[i] = one[k] + (at - k) * (one[k + 1] - one[k]); } return o; });
+  const { out } = await ground({ ring: true, chans, rate, before, after, fade, gain: q.g }); if (!out.length) return null;
+  const b = ctx.createBuffer(2, out[0].length, rate); out.forEach((o, c) => b.copyToChannel(o, c)); return b;
 };
 const UNPACKED = /\.(wav|aiff?)$/i, AHEAD = 4, WHOLE_LIMIT = 1.2e9;                       // seconds kept ready; bytes of MP3s and the like held at once
 class Player {
@@ -1656,6 +1697,13 @@ class Player {
       t.until = to; t.done = t.n >= t.clicks.length;
       return { clicks: list };
     }
+    if (t.rings) {                                         // each is made shortly before it's needed
+      while (t.n < t.rings.length && t.rings[t.n].to <= t.until) t.n++;
+      const q = t.rings[t.n]; if (!q) { t.done = true; t.info = null; return null; }
+      if (q.t0 > t.until + 2) { t.until = Math.max(t.until + 2, Math.min(q.t0, this.position())); return null; }
+      t.n++; t.until = Math.max(t.until, q.t0); t.done = t.n >= t.rings.length;
+      try { const x = t.info || (t.info = await pcmInfo(t.file) || await this.decode(t.file)), ring = await rung(this.ctx, t.file, x, q); if (t.done) t.info = null; return ring && { ring, q }; } catch (e) { t.done = true; return null; }      // the stem says so itself
+    }
     try {
       while (t.n < t.spans.length && t.spans[t.n].t1 <= t.until + 0.0005) { t.n++; t.frame = undefined; }
       const s = t.spans[t.n];
@@ -1708,6 +1756,7 @@ class Player {
       }
       return;
     }
+    if (x.ring) { start(x.ring, run.origin + x.q.t0, 0, x.q.to - x.q.t0, t.gain); return; }
     const { s } = x, rate = ctx.sampleRate, base = Math.round((run.origin + s.t0) * ctx.sampleRate) / ctx.sampleRate;
     if (t.shaped !== s) {                                   // one fader per clip carries its fades
       t.shaped = s; t.fader = ctx.createGain(); t.fader.connect(t.gain);
@@ -1806,14 +1855,14 @@ const playPlan = (song, arr, click, { key, hand, then, joined } = {}) => {
     const key = [up, gapsOf(plays, id).join('|'), loudOf(plays, id).join('|')].join('/'); if (same.has(key)) return same.get(key);
     const first = COUNT * BB, list = graded(outside(piecesOf(song, plays).list, gapsOf(plays, id)), loudOf(plays, id)).filter((q) => arr[1].s === 1 || q.at > first - 1e-6), z = list[list.length - 1];
     if (joined && arr[1].s === 1 && list.length && list[0].at < 1e-6) { list[0].from += first; list[0].at += first; list[0].beats -= first; }   // the last song still has the stem tracks
-    if (cross && z && near(z.at + z.beats, total) && end.x.fo === 'auto') z.fo = Math.min(total - hand, z.beats);
+    if (cross && z && near(z.at + z.beats, total) && end.x.fo === 'auto') Object.assign(z, { fo: Math.min(total - hand, z.beats), ring: false });
     const got = spans(list, tempo, song, up); same.set(key, got); return got;
   };
   const clips = { click: cut(spans(still(lent.list), tempo, song, 0, true)), guide: cut(spans(still(piecesOf(song, plain, 'guide').list), tempo, song, 0)) };
   const moved = (x) => up && !stays(x.was || x.name, x.name, x.into) ? up : 0;
   const files = (song.sound || []).filter((x) => x.role === 'click' ? click === 'pack' : x.role !== 'guide' || !song.guide || song.guide === 'pack'), tracks = files.map((x) => ({ ...x, spans: clips[x.role] || stem(x.id, moved(x)) }));
   for (const { g, ref, plays: theirs } of lentPlays(song, plays)) {     // sections from other songs, in the key and tempo of this one
-    const all = piecesOf(g, theirs, 'stem', total).list, up = movedBy(home, g), z = all[all.length - 1], ends = theirs[theirs.length - 1]; if (cross && z && ends.at === end.at && ends.x.fo === 'auto' && near(z.at + z.beats, total)) z.fo = Math.min(total - hand, z.beats);
+    const all = piecesOf(g, theirs, 'stem', total).list, up = movedBy(home, g), z = all[all.length - 1], ends = theirs[theirs.length - 1]; if (cross && z && ends.at === end.at && ends.x.fo === 'auto' && near(z.at + z.beats, total)) Object.assign(z, { fo: Math.min(total - hand, z.beats), ring: false });
     for (const { id, name, group, was, on } of rowsOf(song, g)) {
       const { file } = (g.sound || []).find((q) => q.id === id && q.role === 'stem') || {}; if (!file) continue;
       tracks.push({ id: ref + '/' + id, name: on.name, label: name + ' from ' + g.title, group: on.group, role: 'stem', file, spans: spans(graded(outside(all, gapsOf(theirs, id)), loudOf(theirs, id)), tempo, g, stays(was, name, group) ? 0 : up) });
@@ -1843,7 +1892,10 @@ const playPlan = (song, arr, click, { key, hand, then, joined } = {}) => {
     if (sound && !file) { lost.push(z.name); continue; }
     if (sound) tracks.push({ name: 'loop ' + z.id, label: z.name, group: 'loops: ' + z.lane, role: 'loop', vol: sound.vol, file: file.path ? file : undefined, loop: { parts: where.flatMap(([a, b, cut]) => (cut || [[0, b - a]]).map(([x, y]) => [T(a + x), T(a + y)])), sound: { ...sound, said: z.bpm }, bpm, make: z.item.demo && ((ctx) => standIn(ctx, z.item, bpm, to.key)), lay: (beats) => loopRuns(where, beats, isStill(z.lane), bpm, to.bar, T) } });
   }
-  return { tracks, lost, end: T(total), rate: song.rate || 48000 };
+  // Where a stem is cut, it rings on beside itself: as a track of the same name, so muting it goes for both.
+  let last = T(total); const rung = tracks.filter((t) => t.role === 'stem' && t.spans).map(({ spans, ...t }) => ({ ...t, rings: spans.filter((x) => x.ring).map((x) => ({ ...x.ring, g: x.g || 1, t0: x.t1 - x.ring.cut, to: x.t1 + LONG })) })).filter((t) => t.rings.length);
+  for (const t of rung) t.rings.forEach((q, i) => { q.to = Math.min(q.to, t.rings[i + 1] ? t.rings[i + 1].t0 : Infinity); last = Math.max(last, cross ? 0 : q.to); });
+  return { tracks: [...tracks, ...rung], lost, end: last, rate: song.rate || 48000 };
 };
 // The song with another count-in length.
 const counted = (song, count) => {
@@ -1875,10 +1927,10 @@ const setClock = (set, arrOf, clickOf, keyOf) => {
         const next = songs[i + 1], cross = next && q.hand < q.long; use(q.song);
         const p = playPlan(q.song, q.arr, clickOf(q.g.song), { key: keyOf(q.g.song), hand: cross ? q.hand : undefined, then: cross ? next.own[0][1] : 0, joined: q.g.joined });
         lost.push(...p.lost);
-        for (const t of p.tracks) tracks.push({ ...t, label: (t.label || t.name) + ' in ' + q.song.title, ...(t.loop ? { loop: { ...t.loop, parts: t.loop.parts.map(([a, b]) => [a + q.sec, b + q.sec]), lay: (beats) => t.loop.lay(beats).map((x) => later(q, x)) } } : t.clicks ? { clicks: t.clicks.map(([a, b]) => [a + q.sec, b]) } : { spans: t.spans.map((x) => later(q, x)) }) });
+        for (const t of p.tracks) tracks.push({ ...t, label: (t.label || t.name) + ' in ' + q.song.title, ...(t.loop ? { loop: { ...t.loop, parts: t.loop.parts.map(([a, b]) => [a + q.sec, b + q.sec]), lay: (beats) => t.loop.lay(beats).map((x) => later(q, x)) } } : t.clicks ? { clicks: t.clicks.map(([a, b]) => [a + q.sec, b]) } : t.rings ? { rings: t.rings.map((x) => ({ ...x, t0: x.t0 + q.sec, to: x.to + q.sec })) } : { spans: t.spans.map((x) => later(q, x)) }) });
       });
       const z = songs[songs.length - 1], real = songs.find((q) => (q.song.sound || []).length);
-      return { tracks, lost, end: z.sec + secondsAt(z.own, z.long), rate: (real || z).song.rate || 48000 };
+      return { tracks, lost, end: tracks.reduce((a, t) => t.rings ? Math.max(a, t.rings[t.rings.length - 1].to) : a, z.sec + secondsAt(z.own, z.long)), rate: (real || z).song.rate || 48000 };
     }
   };
 };
@@ -2323,7 +2375,7 @@ class Component extends DCLogic {
   async tune(change = {}) {
     if (this.tuning) return; this.tuning = true; this.setState({ sounding: true });
     try {
-      const got = await api('sounds', change); this.player.tones = new Map([['', got.tones]]); this.player.ticks = null; this.player.said = new Map(); this.learn((this.state.cues || []).filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(this.state.song, c.s)).map((q) => q[1])));
+      const got = await api('sounds', change); KEPT.rings = got.rings !== false; this.player.tones = new Map([['', got.tones]]); this.player.ticks = null; this.player.said = new Map(); this.learn((this.state.cues || []).filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(this.state.song, c.s)).map((q) => q[1])));
       this.setState((st) => ({ sounds: got, staleCues: st.staleCues || (got.changed && !!this.lib.template.cues), soundSays: '' })); if (this.state.view === 'set') this.check();
     } catch (e) { this.setState({ soundSays: e.message }); }
     this.tuning = false; this.setState({ sounding: false });
@@ -3391,6 +3443,12 @@ class Component extends DCLogic {
       outSays: out ? 'New sets send timecode there and nowhere else. If you move its bus in Ableton, syncing leaves it where you put it.' : 'Until you pick one, nothing gets the timecode. It never goes to your main speakers.',
       typed, type: (e) => this.setState({ typedCode: { at: 'song', text: e.target.value } }), save: () => this.takeCode((code) => { if (code !== this.state.code) this.setState({ code, step: -1, sent: false, failed: '' }); }), keys: (e) => this.codeKeys(e) };
   }
+  // Whether what's playing rings on where a section is cut.
+  ringVals(st) {
+    const on = ((APP ? st.sounds : st.demoCode) || {}).rings !== false, set = (rings) => { if (rings === on) return; if (APP) this.tune({ rings }); else { KEPT.rings = rings; this.setCode({ rings }); } };
+    return { at: on ? 0 : 1, busy: st.sounding, list: [['Rings on', true], ['Fades out', false]].map(([label, v]) => ({ label, on: on === v, go: () => set(v) })),
+      says: on ? 'Every group gets a track called Ring out next to its stems. Sets you already built get theirs when you sync them.' : 'It fades out over the last beat before the cut.' };
+  }
   codeKeys(e) { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') this.setState({ typedCode: null }); }
   // Shows or hides the tracks under the setlist.
   toggleTracks() {
@@ -4042,6 +4100,7 @@ class Component extends DCLogic {
     const tempoPath = tempo.map(([t, v], i) => (i ? 'H' + t + 'V' : 'M0 ') + y(v)).join('') + 'H' + all;
     const pc = (bars) => (bars / total * 100) + '%';
     // Two units of drawing per bar, so a beat is half a unit.
+    const wash = (list) => list.filter((q) => q.ring).map((q) => { const at = q.at + q.bars, long = beatAt(tempo, secondsAt(tempo, at * BB) + LONG) / BB - at; return { cls: 'ring', say: '', left: pc(at), width: pc(Math.min(long, total - at)), box: '0 0 1 16', shade: 'M0 0', line: 'M0 0', wave: 'M0 0' }; }).filter((q) => parseFloat(q.width) > 0);
     const draw = (list) => list.map((q) => {
       const x0 = q.from * 2, x1 = x0 + q.bars * 2, k = Math.min(1, q.bars * BB / (q.fi + q.fo || 1)), i1 = x0 + q.fi * k * 2 / BB, o0 = x1 - q.fo * k * 2 / BB;
       return { cls: '', say: '', ...(q.db ? { loud: 'matrix(1 0 0 ' + (10 ** (q.db / 20)).toFixed(3) + ' 0 ' + (8 - 8 * 10 ** (q.db / 20)).toFixed(3) + ')' } : {}), left: pc(q.at), width: pc(q.bars), box: x0 + ' 0 ' + q.bars * 2 + ' 16',
@@ -4054,11 +4113,12 @@ class Component extends DCLogic {
     const guests = lentPlays(song, playsOf(song, arr)).map(({ g, plays }) => { const list = piecesOf(g, plays, 'stem', all).list; return { g, plays, list, on: rowsOf(band, g), size: Math.ceil(Math.max(...list.map((q) => q.from + q.beats), 0) / BB) * 2 }; });
     const lentClips = (row) => guests.flatMap(({ g, plays, list, on, size }) => on.filter((k) => k.row === row).flatMap((k) => {
       const shape = APP && g.sound ? this.waveOf(['lent', g.id, k.id, BB, size].join('|'), () => peakPath(0, size, g, this.loud(g, (x) => x.id === k.id), (x) => x * BB / 2)) : WAVES[k.name + '|' + size] || (WAVES[k.name + '|' + size] = wave(k.name, size));
-      return draw(graded(outside(list, gapsOf(plays, k.id)), loudOf(plays, k.id)).map((q) => ({ ...q, at: q.at / BB, bars: q.beats / BB, from: q.from / BB }))).map((c) => ({ ...c, wave: shape, cls: 'lent' }));
+      const own = graded(outside(list, gapsOf(plays, k.id)), loudOf(plays, k.id)).map((q) => ({ ...q, at: q.at / BB, bars: q.beats / BB, from: q.from / BB }));
+      return [...draw(own).map((c) => ({ ...c, wave: shape, cls: 'lent' })), ...wash(own)];
     })), stemClips = (id) => [...(isOther(id) ? [] : ownClips(id)), ...(guests.length ? lentClips(id) : [])];
     const spread = sections.slice(1).map((z, n) => [z.s, (z.from - 1) * BB, (z.from - 1 + z.bars) * BB, (z.from - 1) / total, z.bars / total, n + 1]), here = { i: null, song: band, arr, spread, at: spread[st.pick - 1] };
     const plain = arr.map((x) => ({ ...x, fi: 'auto', fo: 'auto' })), noFade = (list) => list.map((q) => ({ ...q, fi: 0, fo: 0 })), lent = st.click === 'pack' ? piecesOf(song, playsOf(song, plain), 'click') : null;
-    const all_stems = draw(stems), alike = new Map([['', all_stems]]), ownClips = (id) => { const key = arr.some((x) => (x.out && x.out[id]) || (x.lv && x.lv[id])) ? id : ''; if (!alike.has(key)) alike.set(key, draw(stemsOf(id))); return alike.get(key); };
+    const ringing = (list) => [...draw(list), ...wash(list)], all_stems = ringing(stems), alike = new Map([['', all_stems]]), ownClips = (id) => { const key = arr.some((x) => (x.out && x.out[id]) || (x.lv && x.lv[id])) ? id : ''; if (!alike.has(key)) alike.set(key, ringing(stemsOf(id))); return alike.get(key); };
     const clipsFor = { click: lent && lent.list.length ? [...draw(noFade(pieces(plain, 'click'))), ...lent.bare.map(([at, beats]) => ({ ...draw([{ at: at / BB, bars: beats / BB, from: 0, fi: 0, fo: 0 }])[0], cls: 'made', box: '-9 0 1 16' }))] : draw([{ at: 0, from: 0, bars: total, fi: 0, fo: 0 }]), guide: draw(noFade(pieces(plain, 'guide'))) };
     const pulls = (key, name, ids, focus) => this.pullsOf(key, name, [{ ...here, ids }], st.track === key, st.track === key && here.at && { ...here, ids }, (e) => {
       if (this.dragged) return; const r = e.currentTarget.getBoundingClientRect(), f = (e.clientX - r.left) / r.width, z = spread.filter((q) => f >= q[3]).pop() || spread[0]; this.setState({ track: key, pick: z[5] }, () => this.aim());
@@ -4202,7 +4262,7 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       sel: { left: pc(p.from - 1), width: pc(p.bars), kind: p.kind, name: p.name, marker: st.pick ? 'Drag it to move it. AbleSet shows it as > ' + p.name : 'The count-off is always first', about: [st.pick ? 'Bar ' + tidy(p.from - COUNT) : 'Before bar 1', this.lengthSays(song, me, st.pick), lentOf(song, me.s) && lentOf(song, me.s).g && 'from ' + this.lender(song, me.s), song.bpm && (lo === hi ? tidy(lo) : tidy(lo) + ' to ' + tidy(hi)) + ' BPM'].filter(Boolean).join(' · ') },
       addSong: (e) => { this.addToSet(e.target.value); e.target.value = ''; }, addable: st.songs.map((x) => ({ v: x.id, label: x.title })),
       setNote: APP ? 'This is what Save writes to your Setlists folder.' : 'Save this as a .txt file in the Setlists folder, then build that file. If you changed a song\'s section order, paste its Text for song.txt too.',
-      setText, link: this.linkVals(running), ltc: this.codeVals(st), codeMarks, cardsOn: st.list.length > 1 || (!!this.saved.name && !st.list[0].song.sample), songCount: st.songs.length, ...this.setVals(set, now, put, pcs, codes), ...this.songVals(sections),
+      setText, link: this.linkVals(running), ltc: this.codeVals(st), rung: this.ringVals(st), codeMarks, cardsOn: st.list.length > 1 || (!!this.saved.name && !st.list[0].song.sample), songCount: st.songs.length, ...this.setVals(set, now, put, pcs, codes), ...this.songVals(sections),
       checks: (APP ? tpl.error ? [['Fix', tpl.error]] : tpl.checks : [['Ready', 'STEM track with an audio clip, copied for any new stem'], ['Ready', 'SECTIONS track, filled with a clip for each section'], ['Ready', 'TEMPO track, silent, leads the tempo with a copy of the click'], ['Rename', 'Click Track to Click Track +CLICK, so AbleSet knows it is the click'], ['Rename', 'Guide to Guide +GUIDE, so AbleSet mutes it when you jump or loop']]).map(([state, text]) => ({ state, text, ink: state === 'Ready' ? 'var(--good)' : state === 'Optional' ? 'var(--soft)' : 'var(--bad)' }))
     };
   }

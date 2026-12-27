@@ -904,9 +904,14 @@ class Sync:
                     votes.setdefault(c.label, []).append(p.track)
         return {label: max(tracks, key=lambda t: sum(t is x for x in tracks)) for label, tracks in votes.items()}
 
+    @staticmethod
+    def remade(clip):
+        """Whether every sync makes it again, because it depends on everything around it."""
+        return clip.label == sb.TIMECODE or clip.label.startswith(sb.RING_OUT)
+
     def sort_pieces(self, plan):
         now = plan.now
-        timed = {c.rel for c in now.base["clips"] if c.label == sb.TIMECODE}
+        timed = {c.rel for c in now.base["clips"] if self.remade(c)}
         says = {c.rel for c in now.base["clips"] if c.label == "Cues" and not c.stem}
         old = lambda at: any(a - EPS <= at < b - EPS for a, b in now.old_cues)
         plan.recued.update(k for k, c in enumerate(plan.base) if c.label == "Cues" and not c.stem and old(c.at + now.begin))
@@ -1020,7 +1025,7 @@ class Sync:
             return
         used = set()
         for clip in plan.laid["clips"]:
-            if clip.label == sb.TIMECODE:
+            if self.remade(clip):
                 self.fresh(plan, clip)
             else:
                 self.merge(plan, clip, used)

@@ -450,6 +450,7 @@ class Piece:
     fade_out: float = None      # until pieces_of has worked it out
     called: bool = True         # a guide's last bar calls whatever comes next
     gain: float = 1.0           # how loud: 0.5 is half
+    rings: bool = False         # it was cut, so what still sounds there rings on over whatever comes next
 
 
 @dataclass
@@ -584,7 +585,7 @@ def pieces_of(song, plays, role="stem", long=None):
         if p.fade_out is None:
             on = near(p.at + p.beats, after.at) and near(p.source + p.beats, after.source) if after else \
                 near(p.source + p.beats, end) and near(p.at + p.beats, long)
-            p.fade_out = 0.0 if on else JUMP_OUT
+            p.fade_out, p.rings = (0.0, False) if on else (JUMP_OUT, role == "stem")
     return [p for p in out if p.beats > 1e-6 or role == "cues"], bare
 
 
@@ -624,7 +625,7 @@ def outside(pieces, gaps):
                 left.append(p)
                 continue
             if p.at < a - 1e-6:
-                left.append(replace(p, beats=a - p.at, fade_in=min(p.fade_in, a - p.at), fade_out=SEAM))
+                left.append(replace(p, beats=a - p.at, fade_in=min(p.fade_in, a - p.at), fade_out=SEAM, rings=True))
             if until > b + 1e-6:
                 left.append(replace(p, source=p.source + b - p.at, at=b, beats=until - b, fade_in=JUMP_IN, fade_out=min(p.fade_out, until - b)))
         pieces = left
@@ -660,7 +661,8 @@ def graded(pieces, spans):
             edges = [p.at, *(x for x in (a, b) if p.at + 1e-6 < x < until - 1e-6), until]
             for x, y in zip(edges, edges[1:]):
                 left.append(replace(p, source=p.source + x - p.at, at=x, beats=y - x, gain=gain if a - 1e-6 < x < b - 1e-6 else p.gain,
-                                    fade_in=min(p.fade_in, y - x) if x == p.at else 0.0, fade_out=min(p.fade_out, y - x) if y == until else 0.0))
+                                    fade_in=min(p.fade_in, y - x) if x == p.at else 0.0, fade_out=min(p.fade_out, y - x) if y == until else 0.0,
+                                    rings=p.rings and y == until))
         pieces = left
     return pieces
 
@@ -987,6 +989,14 @@ def timecode_tools():
     return session_timecode
 
 
+def ring_tools():
+    try:
+        import session_rings
+    except ImportError as e:
+        raise BuildError("Smooth endings need session_rings.py next to session_builder.py.") from e
+    return session_rings
+
+
 def loop_tools():
     try:
         import session_loops
@@ -1136,9 +1146,10 @@ def audio_info(path):
 # The click, voice and timecode you picked in the app's Settings, kept in the 'Sounds' folder.
 # `click` can also be one from a pack of sounds, and `pack` is the voice from one. See find_packs.
 # `timecode` is its frame rate, "" for none, and `output` the one it plays from, 0 until you pick one.
+# `rings` lets a section that was cut ring on over the next one, or else it fades out in its last beat.
 # `turn` goes up with every change, so a sync knows to put the new sounds in.
 CLICKS = {"beep": "Beep", "wood": "Wood block", "stick": "Sticks", "cowbell": "Cowbell", "soft": "Soft", "own": "Your own sounds"}
-PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0}
+PLAIN = {"click": "beep", "voice": "", "pack": "", "turn": 0, "timecode": "", "output": 0, "rings": True}
 TIMECODES = ("24", "25", "29.97", "30")
 sounds = {**PLAIN, "folder": None}
 
@@ -2254,6 +2265,7 @@ class LiveSet:
 
 
 TIMECODE = "TIMECODE"
+RING_OUT = "Ring out"
 MAIN = "template.als"
 
 
@@ -2323,6 +2335,15 @@ def lead_in(song, scale):
         beats = amount * bar_beats(first.sig)
         return beats * spb, beats
     return amount, amount / spb
+
+
+def ring_out(pieces, audio):
+    """(a stem's pieces, the ones that ring on after they're cut). Those play right up to there. They fade out in the last beat if they can't."""
+    tools = ring_tools() if sounds["rings"] and any(p.rings for p in pieces) else None
+    if tools is None or tools.sound(audio.path) is None:
+        return pieces, []
+    pieces = [replace(p, fade_out=min(tools.CUT, p.beats)) if p.rings else p for p in pieces]
+    return pieces, [p for p in pieces if p.rings]
 
 
 def cuts(pieces, role, lead, first, last, start, begin):
@@ -2486,7 +2507,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         if handover <= start:
             raise BuildError(f"{song.title}: it's shorter than the next song's count-in, so they can't cross over.")
         if pieces and plays[-1].turn.fade_out is None and near(pieces[-1].at + pieces[-1].beats, length):
-            pieces[-1].fade_out = overlap
+            pieces[-1].fade_out, pieces[-1].rings = overlap, False
 
     about = ", ".join(filter(None, [song.key, f"{song.bpm:g} BPM"]))   # shown in AbleSet's setlist
     locators, tempos, sigs = [(begin, f"{song.title} {{{about}}}")], [], [(begin, first.sig)]
@@ -2561,6 +2582,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     total = markers[-1][1]
     clip_start = max(0.0, lead_beats - (start - begin))
     lengths, taken, added, leader, click_track, unclicked = [], [], len(live.added), None, None, []
+    rings = []                                       # [(beat, track, pitch, audio, second, how loud)] where a stem was cut
     # Exact names choose first, so 'Drums 1' can't take the track 'Drums' needs.
     exact = [words(live.name(t)) for t in live.originals + live.added]
     called = lambda stem: song.routes.get(stem, (stem, ""))
@@ -2580,6 +2602,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         opening = lead_beats if joined and role == "stem" else clip_start
         mine, bare = (graded(outside(pieces, quiet.get(stem, [])), loud.get(stem, [])), []) if role == "stem" else pieces_of(recorded, plays, role)
         ringing = max([lead_beats + p.source + p.beats for p in mine], default=0.0)      # past the last section
+        mine, rung = ring_out(mine, audio) if role == "stem" else (mine, [])
         spans = cuts(mine, role, lead_beats, opening, min(reach, max(total, ringing)), start, begin)
         if role != "stem":
             spans = [(at, a, min(b, a + handover - at), *x) for at, a, b, *x in spans if at < handover]
@@ -2595,6 +2618,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         name, flag = {"click": ("Click", "+CLICK"), "cues": ("Cues", "+GUIDE")}.get(role, (label, ""))
         track = live.track(name, flag, taken, group)
         taken.append(track)
+        rings += [(start + p.at + p.beats, track, pitch, audio, seconds_at(markers, lead_beats + p.source + p.beats), p.gain) for p in rung]
         clips = [(audio, rel, at, a, b, markers) for at, a, b, *_ in spans]
         for clip, (*_, fades, gain) in zip(clips, spans):
             live.add_clip(track, f"{song.title} - {label}", *clip, pitch, leads and live.tempo is None,
@@ -2606,7 +2630,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
             unclicked += [(track, *x) for x in bare]
     lent = 0
     for guest, theirs in lent_plays(recorded, plays):
-        got = add_guest(live, song, guest, theirs, shelf, start, overlap if theirs[-1].at == plays[-1].at else 0.0, say)
+        got = add_guest(live, song, guest, theirs, shelf, start, overlap if theirs[-1].at == plays[-1].at else 0.0, say, rings)
         taken += [t for t in got if not any(t is other for other in taken)]
         lent += len(got)
     shelf.open(song)
@@ -2707,6 +2731,8 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
         say("these loops have no place in the song any more: " + "; ".join(song.lost_loops) + ".")
     if song.loops:
         loop_tools().lay(live, song, recorded.known, plays, starts, shelf, Path(cues_dir).parent, taken, say)
+    if rings:
+        ring_tools().lay(live, song.title, rings, shelf, tempos, end if overlap else limit)      # like the stems, up to the end of a crossover
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
         for clip in leader:
@@ -2729,7 +2755,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     return limit, locators, tempos, [x for x in sigs if x[0] < handover]
 
 
-def add_guest(live, song, guest, plays, shelf, start, overlap, say):
+def add_guest(live, song, guest, plays, shelf, start, overlap, say, rings):
     """Put in the sections that `song` has from another one, in the key and the tempo of `song`. Returns the tracks they're on."""
     what, tools = ", ".join(dict.fromkeys(p.section.spot for p in plays)) + f" from {guest.title}", loop_tools()
     if not any(kind(stem) == "stem" for stem, _ in guest.stems):
@@ -2745,7 +2771,7 @@ def add_guest(live, song, guest, plays, shelf, start, overlap, say):
     pieces = pieces_of(guest, plays, long=sum(p.section.beats for p in plays_of(song)))[0]
     quiet, loud = silences(guest, plays), louder(guest, plays)
     if overlap and pieces and plays[-1].turn.fade_out is None and near(pieces[-1].at + pieces[-1].beats, plays[-1].at + plays[-1].section.beats):
-        pieces[-1].fade_out = overlap
+        pieces[-1].fade_out, pieces[-1].rings = overlap, False
     lead_sec, lead = lead_in(guest, guest.original_bpm / guest.bpm)
     markers = tempo_markers(guest.tempos, sum(s.beats for s in guest.sections), guest.original_bpm / guest.bpm, lead_sec, lead)
     total = markers[-1][1]
@@ -2761,6 +2787,7 @@ def add_guest(live, song, guest, plays, shelf, start, overlap, say):
         mine = graded(outside(pieces, quiet.get(stem, [])), loud.get(stem, []))
         ringing = max([lead + p.source + p.beats for p in mine], default=0.0)
         audio = audio_info(path)
+        mine, rung = ring_out(mine, audio)
         spans = cuts(mine, "stem", lead, lead, min(content_beat(markers, audio.seconds), max(total, ringing)), start, start)
         if not spans:
             continue
@@ -2770,6 +2797,8 @@ def add_guest(live, song, guest, plays, shelf, start, overlap, say):
         if track is None or any(track is t for t in taken):
             track = live.track(label, "", taken, group)
         taken.append(track)
+        rings += [(start + p.at + p.beats, track, 0 if fixed_pitch(stem, label, group) else shift, audio, seconds_at(markers, lead + p.source + p.beats), p.gain)
+                  for p in rung]
         for at, a, b, fades, gain in spans:
             live.add_clip(track, f"{guest.title} - {label}", audio, rel, at, a, b, markers, 0 if fixed_pitch(stem, label, group) else shift,
                           fades=fades, label=own, stem=stem, gain=gain, lent=plays[0].section.song)

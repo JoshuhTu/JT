@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import session_builder as sb
+from session_rings import CUT
 
 
 def track(id, name, clip=""):
@@ -339,7 +340,7 @@ class BuildTests(Case):
         jump = sb.JUMP_IN
         # B C ran together on the recording, and so did A A, so each pair is one clip.
         self.assertEqual(self.clips(root, "Drums"), [
-            (4, 20, 20, 2, 1), (20, 28, 12, jump, 4), (28, 44, 4, jump, 1)])
+            (4, 20, 20, 2, CUT), (20, 28, 12, jump, 4), (28, 44, 4, jump, CUT)])
         self.assertEqual(self.clips(root, "Click +CLICK"), [
             (0, 4, 0, 0, 0), (4, 20, 20, 0, 0), (20, 28, 12, 0, 0), (28, 44, 4, 0, 0)])
         # The guide is cut a bar early, so it calls the section that really comes next.
@@ -376,25 +377,25 @@ class BuildTests(Case):
             self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [c[:3] for c in got], name)
         self.assertEqual([c[:3] for c in self.clips(root, "Cues +GUIDE")], [(0, 8, 0), (16, 28, 24)])
         root = self.lengths("Short", "A play 1 bar; B play 3 bars; C")
-        self.assertEqual(self.clips(root, "Drums"), [(0, 8, 0, 0, 1), (8, 20, 12, jump, 1), (20, 28, 28, jump, 0)])
+        self.assertEqual(self.clips(root, "Drums"), [(0, 8, 0, 0, CUT), (8, 20, 12, jump, CUT), (20, 28, 28, jump, 0)])
         self.assertEqual([n for _, n in self.locators(root)][1:], ["> A", "> B", "> C", "STOP"])
 
     def test_what_fills_the_extra_bars(self):
         jump = sb.JUMP_IN
         root = self.lengths("Ring", "A; B play 6 bars ring out; C play 4 bars ring out")
         # B rings on for a bar. After C the recording just goes on.
-        self.assertEqual(self.clips(root, "Drums"), [(0, 32, 0, 0, 4), (36, 52, 28, jump, 1)])
+        self.assertEqual(self.clips(root, "Drums"), [(0, 32, 0, 0, 4), (36, 52, 28, jump, CUT)])
         self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [(0, 28, 0), (28, 44, 20), (44, 52, 28)])
         root = self.lengths("Long", "A; B play 6 bars ring out fade out 2 bars; C")
         self.assertEqual(self.clips(root, "Drums")[0], (0, 36, 0, 0, 8))
         root = self.lengths("Bare", "A; B play 6 bars then empty; C")
-        self.assertEqual(self.clips(root, "Drums"), [(0, 28, 0, 0, 1), (36, 44, 28, jump, 0)])
+        self.assertEqual(self.clips(root, "Drums"), [(0, 28, 0, 0, CUT), (36, 44, 28, jump, 0)])
 
     def test_empty_sections(self):
         root = self.lengths("Break", "A; Break empty 2 bars; B; Break empty 2 bars; C; End empty 1 bar", "click: pack\ncues: pack\nmy cues: Go @ Break bar 2")
         self.assertEqual([x for x in self.locators(root)][1:],
                          [(4, "> A"), (12, "> Break"), (20, "> B"), (36, "> Break"), (44, "> C"), (52, "> End"), (56, "STOP")])
-        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, 1), (20, 36, 12, sb.JUMP_IN, 1), (44, 56, 28, sb.JUMP_IN, 1)])     # the last one rings into End
+        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, CUT), (20, 36, 12, sb.JUMP_IN, CUT), (44, 56, 28, sb.JUMP_IN, CUT)])     # the last one rings into End
         clicks = self.clips(root, "Click +CLICK")
         self.assertEqual((clicks[0][0], clicks[-1][1], all(a[1] == b[0] for a, b in zip(clicks, clicks[1:]))), (0, 56, True))
         # the guide can't call these, so the voice does. It doesn't call what isn't there either.
@@ -433,20 +434,20 @@ class BuildTests(Case):
                 read(text)
 
     def test_stems_that_stay_out_of_a_section(self):
-        jump, seam, both = sb.JUMP_IN, sb.SEAM, ("Drums.wav", "Bass (Live).wav", "Click.wav", "Guide.wav")
+        jump, both = sb.JUMP_IN, ("Drums.wav", "Bass (Live).wav", "Click.wav", "Guide.wav")
         # A is 4-12, B 12-28 and C 28-36
         root = self.lengths("Out", "A; B without Drums; C without Bass (live) bar 2", stems=both)
-        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, seam), (28, 36, 28, jump, 0)])
-        self.assertEqual(self.clips(root, "Bass (Live)"), [(0, 32, 0, 0, seam)])
+        self.assertEqual(self.clips(root, "Drums"), [(0, 12, 0, 0, CUT), (28, 36, 28, jump, 0)])
+        self.assertEqual(self.clips(root, "Bass (Live)"), [(0, 32, 0, 0, CUT)])
         self.assertEqual([c[:3] for c in self.clips(root, "Click +CLICK")], [(0, 36, 0)])
         # Each time a section plays has its own, the bars count as it plays, and what's out of two in a row is one gap.
         root = self.lengths("Turns", "B without drums.wav bars 1-2, Bass bars 1.2-1.3, Bass bar 4; A without bass; B play 6 bars without Drums bars 4-6 fade out 1 bar", stems=("Drums.wav", "Bass.wav"), more="")
-        self.assertEqual(self.clips(root, "Drums"), [(12, 20, 20, jump, 1), (20, 40, 4, jump, seam)])
-        self.assertEqual(self.clips(root, "Bass"), [(4, 5, 12, jump, seam), (7, 16, 15, jump, seam), (28, 44, 12, jump, seam), (44, 52, 20, jump, 4)])
+        self.assertEqual(self.clips(root, "Drums"), [(12, 20, 20, jump, CUT), (20, 40, 4, jump, CUT)])
+        self.assertEqual(self.clips(root, "Bass"), [(4, 5, 12, jump, CUT), (7, 16, 15, jump, CUT), (28, 44, 12, jump, sb.SEAM), (44, 52, 20, jump, 4)])
         # A song's end rings on into an empty section, but not from a stem that's out by then.
         root = self.lengths("Rings", "B; C without Bass bar 2; Gap empty 2 bars; A", stems=("Drums.wav", "Bass.wav"), more="")
-        self.assertEqual(self.clips(root, "Drums"), [(4, 36, 12, jump, 1), (36, 44, 4, jump, 1)])
-        self.assertEqual(self.clips(root, "Bass"), [(4, 24, 12, jump, seam), (36, 44, 4, jump, 1)])
+        self.assertEqual(self.clips(root, "Drums"), [(4, 36, 12, jump, CUT), (36, 44, 4, jump, CUT)])
+        self.assertEqual(self.clips(root, "Bass"), [(4, 24, 12, jump, CUT), (36, 44, 4, jump, CUT)])
         # One that never plays isn't in the set, and one that isn't there is only mentioned.
         root = self.lengths("Never", "A without Drums, Organ; C without Drums", stems=both)
         self.assertEqual((self.clips(root, "Drums"), len(self.clips(root, "Bass (Live)"))), ([], 2))
@@ -540,18 +541,18 @@ class BuildTests(Case):
         root = self.build(folder, "Mine")
         times = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value"))) for c in self.tracks(root)[t].iter("AudioClip")]
         fades = lambda: [float(c.find("Fades/FadeOutLength").get("Value")) for c in self.tracks(root)["Drums"].iter("AudioClip")]
-        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [1, 1, 1]))
+        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [CUT] * 3))
         # As the last thing in the song, its own ending isn't faded.
         path = folder / "song.txt"
         path.write_text(path.read_text().replace("Break empty 2\n", ""))
         root = self.build(folder, "Mine 2")
-        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [1, 1, 0]))
+        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [CUT, CUT, 0]))
         path.write_text("bpm: 100\nkey: C\nstem lead-in: 1 bar\nSections:\nVerse 2\nArrangement:\nIntro from Way Maker (Live)\nVerse\nEnd from Way Maker (Live)\nBreak empty 2\n")
         # Over a crossover it plays under the next song's count-in like its own ending would.
         (self.dir / "S.txt").write_text("Mine | arrangement: Verse; End from Way Maker (Live) | after: crossover\nMine\n")
         root = self.build(self.dir / "S.txt", "S")
         ends = [float(c.find("Fades/FadeOutLength").get("Value")) for c in self.tracks(root)["Drums"].iter("AudioClip")]
-        self.assertEqual((times("Drums")[:2], ends[:2]), ([(0, 12), (12, 20)], [1, 4]))
+        self.assertEqual((times("Drums")[:2], ends[:2]), ([(0, 12), (12, 20)], [CUT, 4]))
         # Cues of yours and loops can go in it.
         self.assertEqual(sb.read_song(folder, {"my cues": "Drums in @ End from Way Maker (Live) bar 2; Hey @ End"}).placed, [(2, 4.0, "Drums in")])
 

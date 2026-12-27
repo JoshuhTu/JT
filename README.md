@@ -69,6 +69,7 @@ and ⌘1 to ⌘3 belong to the browser.
 | Tools for it | Template, cues, loops, imports, syncing, timecode, the practice song | the other `session_….py` files |
 | Planning Center | Reads your service plans, and nothing else | `session_planning.py` |
 | Practice mixes | Saves what the page mixes, one file for every player | `session_mixes.py` |
+| What rings on | The little room a cut section fades into | `session_rings.py` |
 | The server | Answers the page: lists your songs, plays files, saves, builds | `session_app.py` |
 | The page | Everything you see and click | `app/index.html` |
 | The Mac app | The window, the menus, the menu bar icon and the first start | `mac/main.js`, `mac/welcome.html` |
@@ -479,9 +480,12 @@ Ending
 again, and leave a line out to skip it. The stems, click, guide, tempo changes,
 markers and SECTIONS clips all follow the new order.
 
-Where two sections weren't recorded one after the other, the stems fade out over
-the last beat and the next section starts clean. Add `fade out` or `fade in`, in
-beats or bars, to set your own, or `fade out 0 beats` for a hard cut. The click
+Where two sections weren't recorded one after the other, the stems play right up to
+the cut and ring on over the next section, like in a room. Every group gets a track
+called **Ring out** for that, at its end, so its fader and mute go for the ringing too.
+Add `fade out` or `fade in`, in beats or bars, to set your own instead, or
+`fade out 0 beats` for a hard cut. Settings can turn the ringing off for everything you
+build. Then the stems fade out over the last beat. The click
 and guide never fade. The guide track is cut one bar early, so it calls the
 section that really comes next. If your pack calls sections earlier than that,
 use `cues: make`.

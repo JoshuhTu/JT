@@ -1029,7 +1029,7 @@ class Desk:
                     changed = True
             if ask.get("cut"):
                 changed = self.keep_cut(ask["cut"]) or changed
-            timed = {k: ask[k] for k, known in (("timecode", ("", *sb.TIMECODES)), ("output", range(65)))
+            timed = {k: ask[k] for k, known in (("timecode", ("", *sb.TIMECODES)), ("output", range(65)), ("rings", (True, False)))
                      if k in ask and type(ask[k]) is type(sb.PLAIN[k]) and ask[k] in known and ask[k] != now[k]}
             now.update(timed)
             if changed or clicked or timed:
@@ -1047,7 +1047,7 @@ class Desk:
                     "packs": {"voices": listed("voices"), "clicks": listed("clicks")},
                     "voices": voices(), "cues": [[n, p.name if p else "", p in self.exact(n),
                                                   self.voice()[0] if not p and sb.pack_cue(n) else ""] for n, p in mine],
-                    "tones": self.tones({}), "changed": changed, "timecode": now["timecode"], "output": now["output"]}
+                    "tones": self.tones({}), "changed": changed, "timecode": now["timecode"], "output": now["output"], "rings": now["rings"]}
 
     def find_cues(self, ask):
         """The cues in a song's guide, and whether you have each one already. They're cut when you save them."""
@@ -1753,7 +1753,8 @@ class Handler(BaseHTTPRequestHandler):
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
-        HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py", HERE / "session_mixes.py"]
+        HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py", HERE / "session_mixes.py",
+        HERE / "session_rings.py"]
 WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">

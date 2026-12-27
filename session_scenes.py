@@ -9,6 +9,7 @@ import copy
 import re
 import struct
 import sys
+from pathlib import Path
 
 import session_builder as sb
 import session_sync as sync
@@ -163,6 +164,8 @@ class Session:
         for track in self.live.tracks:
             if value(track, "Freeze") == "true" and any(p.track is track for p in self.pieces):
                 raise sb.BuildError(f"The track '{self.live.name(track)}' is frozen. Unfreeze it in Ableton, save, then try again.")
+        # A scene doesn't know which one you played before it, so nothing rings on into it.
+        self.pieces = [p for p in self.pieces if not Path(p.rel or "").name.startswith(f"{sb.RING_OUT} ")]
         marks = sorted(((float(value(el, "Time", "0")), value(el, "Name"), el)
                         for el in self.live_set.iterfind("Locators/Locators/Locator")), key=lambda m: m[0])
         spans = sb.flow_spans(marks)                 # these loop in the arrangement, and have scenes in the template

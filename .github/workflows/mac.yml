@@ -63,7 +63,7 @@ jobs:
         run: |
           try() { r=0; perl -e 'alarm 420; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$1 > $1.txt 2>&1 || r=$?; echo "$1: $r" >> done.txt; }
           export -f try
-          printf '%s\n' loops sync app timecode cues builder starter scenes template import planning mixes | xargs -P 4 -I{} bash -c 'try {}'
+          printf '%s\n' loops sync app timecode cues builder starter scenes template import planning mixes rings | xargs -P 4 -I{} bash -c 'try {}'
           cat done.txt
           for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
-          test "$(grep -c ": 0$" done.txt)" = 12
+          test "$(grep -c ": 0$" done.txt)" = 13

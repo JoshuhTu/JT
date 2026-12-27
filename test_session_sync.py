@@ -7,6 +7,7 @@ new setlist from scratch gives.
 import copy
 import gzip
 import json
+import math
 import random
 import unittest
 import unittest.mock
@@ -15,6 +16,7 @@ import xml.etree.ElementTree as ET
 import session_builder as sb
 import session_sync as sync
 from test_session_builder import CLIP, TEMPLATE, Case, track
+from test_session_rings import play
 
 SONGS = {
     "Ant": ("loop: 4 bars\nbpm: 120\nkey: C\nSections:\nIntro 2\nVerse 4\nChorus 4\nOutro 2\n", ("Bass.wav", "Keys.wav", "Drums.wav")),
@@ -311,6 +313,18 @@ class Edited(Base):
         """What each track plays at every beat."""
         return {name: {beat: (round(c[2] + beat - c[0], 3), c[3]) for c in clips for beat in range(int(c[0]), int(c[1]))}
                 for name, clips in self.clips(als).items()}
+
+    def test_what_rings_on_follows_the_cuts(self):
+        """Its track is found again, and every sync makes its clips from scratch."""
+        play(self.dir / "Songs" / "Ant" / "Drums.wav", 40, lambda t: .4 * math.sin(1200 * t))
+        rings = lambda als: {k: v for k, v in self.clips(als).items() if k.startswith(sb.RING_OUT)}
+        moved = "Ant | arrangement: Chorus; Intro; Verse | after: stop\nBee | after: stop\n"
+        als = self.make("Ant | arrangement: Verse; Intro; Chorus | after: stop\nBee | after: stop\n")
+        self.assertEqual([len(v) for v in rings(als).values()], [3])     # after each section, since none is followed by what came next
+        self.sync(als, moved)
+        self.assertEqual(rings(als), rings(self.make(moved)))
+        self.sync(als, self.two)                     # nothing is cut, so nothing rings
+        self.assertEqual([c for v in rings(als).values() for c in v], [])
 
     def test_songs_moved_in_live(self):
         als = self.make(self.two)
