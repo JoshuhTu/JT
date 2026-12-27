@@ -165,7 +165,9 @@ class Server(unittest.TestCase):
             self.assertTrue(got["path"].startswith(inside + "/Drums/1 A.") and Path(got["path"]) in self.desk.built)
         self.assertEqual(step("begin", folder="/etc")[0], 400)
         self.assertEqual(step("stop", n=99)[0], 200)
-        self.assertFalse([f for f in json.loads(self.ask("/api/state", {})[1])["songs"] for f in f["files"] if "Practice" in f[0]])
+        there = str(self.desk.listing(self.dir / "Songs", True))
+        self.assertIn("Bass.wav", there)
+        self.assertNotIn("Practice", there)                      # they aren't new stems
 
     def test_keeps_audio_you_drop_on_it(self):
         def drop(name, data, **headers):
