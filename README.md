@@ -653,8 +653,9 @@ single tracks. Click a track, then **Remove** it from the selected song or from 
 song. **Key**, **BPM** and **Click** change the selected song.
 **Whole set in…** moves the whole setlist: up or down a half step, back to the
 original keys, or into one key. Minor songs then go to its relative minor, such as Em
-for G. You hear the new keys and tempos in Live. **Play** uses the recorded ones. All of this
-only changes the setlist, and mute and solo only change what you hear in the app.
+for G. **Play** uses the new keys and tempos too, and when you change one while it plays, it
+carries on from there. That's quick maths, so Live sounds cleaner than the app, most of all far from the
+recording. All of this only changes the setlist, and mute and solo only change what you hear in the app.
 
 ### From Planning Center
 

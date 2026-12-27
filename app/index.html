@@ -609,7 +609,7 @@ const routed = (song, map) => {
   const key = JSON.stringify(map), had = ROUTED.get(song); if (had && had[0] === key) return had[1];
   const at = (id, name, group) => { const [n, g] = map[id] || ['', '']; return !n && !g ? { name, group } : { name: n || name, group: groupFor(n || name, g) }; };
   const kids = song.tracks.flatMap(([group, , list]) => (list || []).map(([name, color, id, was]) => { const to = at(id || name, name, group); return { ...to, id: id || name, was: was || name, color: to.group === group ? color : undefined }; }));
-  const made = { ...song, tracks: [...song.tracks.filter((t) => !t[2]), ...grouped(kids)], sound: song.sound && song.sound.map((x) => x.role === 'stem' ? { ...x, ...at(x.id, x.name, x.group) } : x) };
+  const made = { ...song, tracks: [...song.tracks.filter((t) => !t[2]), ...grouped(kids)], sound: song.sound && song.sound.map((x) => x.role === 'stem' ? { ...x, ...at(x.id, x.name, x.group), was: x.name, into: (map[x.id] || [])[1] } : x) };
   ROUTED.set(song, [key, made]); return made;
 };
 // ---- the order a song plays in: [{ s, fi, fo }], and `bars` when you gave a section a length of its own, in its own bars. Then `fill` says what comes
@@ -1177,7 +1177,8 @@ const idsFor = (song, s, row) => { const z = lentOf(song, s); return z ? z.g ? r
 const lentSpans = (song, { g, plays }, total) => { const list = piecesOf(g, plays, 'stem', total).list; return { of: (id) => outside(list, gapsOf(plays, id)), beat: (t) => { const q = list.find((z) => t >= z.at - 1e-6 && t < z.at + z.beats); return q ? q.from + t - q.at : null; }, ampOf: (id) => ampOf(plays, id) }; };
 // How loud a stem is at a beat of these plays, from 0 up, or null when that's the same all the way.
 const ampOf = (plays, id) => { const gaps = gapsOf(plays, id), loud = loudOf(plays, id), on = (t) => ([a, b]) => t >= a - 1e-6 && t < b - 1e-6; return !gaps.length && !loud.length ? null : (t) => { if (gaps.some(on(t))) return 0; const z = loud.find(on(t)); return z ? 10 ** (z[2] / 20) : 1; }; };
-// How far to move its stems for this song's key, in semitones, and where a beat of it is in its files, in seconds.
+// How far another key is from the song's own, in semitones, how far to move another song's stems for this one's key, and where a beat of it is in its files, in seconds.
+const keyMove = (song, key) => (keysFor(song.key).find((k) => k[0] === key) || [0, 0])[1];
 const movedBy = (song, g) => { const a = majorOf(song.key), b = majorOf(g.key); return a === null || b === null ? 0 : nearest(a - b); };
 const fileTime = (g) => { const first = g.sections[0][1] * bbOf(g), from = secondsAt(g.tempo, first); return (b) => (g.lead || 0) + (b < first ? (b - first) * 60 / g.tempo[0][1] : secondsAt(g.tempo, b) - from) / (g.scale || 1); };
 // The song at another tempo. Its stems get stretched, so `scale` says how far it is from the recording.
@@ -1461,34 +1462,18 @@ const beatAt = (tempo, sec) => {
   }
 };
 const SMOOTH = 0.004;                                       // seconds: keeps a cut from ticking
-// Where each clip plays: `t0` to `t1` in the preview, from `f0` in the file. All in seconds.
-const spans = (list, tempo, scale, lead, soft) => {
-  const T = (b) => secondsAt(tempo, b) / scale, off = (a, b, from) => T(b) - T(a) - F(from + b - a) + F(from), F = (b) => { const first = COUNT * BB; return lead + (b < first ? (b - first) * 60 / TEMPO[0][1] : secondsAt(TEMPO, b) - secondsAt(TEMPO, first)) / scale; };
-  return list.filter((q) => q.bars > 0).flatMap((q) => {
-    const a = q.at * BB, b = a + q.bars * BB, from = q.from * BB, k = Math.min(1, q.bars * BB / (q.fi + q.fo || 1));
-    const one = (x, y, fi, fo) => {
-      let t0 = T(x), f0 = F(from + x - a); const t1 = T(y);
-      if (f0 < 0) { t0 -= f0; f0 = 0; }
-      return { t0, t1, f0, fi: Math.max(fi, soft && f0 > 0 ? SMOOTH : 0), fo: Math.max(fo, SMOOTH), ...(q.db ? { g: 10 ** (q.db / 20) } : {}) };
-    };
-    const ends = (x, to) => { const spare = x.t1 - x.t0 - (F(to) - x.f0); if (spare > 0) x.t0 += spare; else x.f0 -= spare; return x; };
-    // A guide cut starts a bar early, where the tempo may differ from the recording's. Its end belongs on the bar line.
-    if (q.early && q.beats > q.early + 1e-6 && Math.abs(off(a, a + q.early, from)) > 0.001) return [ends(one(a, a + q.early, 0, 0), from + q.early), one(a + q.early, b, 0, 0)];
-    // So does the end of a count-in that was recorded at another tempo.
-    if ((q.early || (q.from === 0 && q.at === 0 && q.bars <= COUNT)) && Math.abs(off(a, b, from)) > 0.001) return [ends(one(a, b, 0, 0), from + b - a)];
-    const x = one(a, b, T(a + q.fi * k) - T(a), T(b) - T(b - q.fo * k));
-    // The end of a crossover follows the next song's tempo. Don't run into music that comes after it.
-    if (q.last) { const over = x.t1 - x.t0 - (F(from + b - a) - x.f0); if (over > 0) { x.t1 -= over; x.fo = Math.max(SMOOTH, x.fo - over); } }
-    return [x];
-  }).filter((x) => x.t1 - x.t0 > 0.001);
-};
-// The same for stems of another song, in this one's time `T` and `up` semitones. `bend` says which second of the file plays when: [[seconds after t0, seconds in the file]].
-const bentSpans = (list, T, song, plays, g, up) => {
-  const F = fileTime(g), bends = [...tempoOf(song, plays).map(([b]) => b)], turns = g.tempo.map(([b]) => b);
+// Where each clip plays: `t0` to `t1` in the preview, from `f0` in the file, all in seconds. The song goes at `tempo`, and `g` is the song the clips were
+// recorded for. `bend` says which second of the file plays when: [[seconds after t0, seconds in the file]]. It's there when that's faster, slower or `up` semitones
+// from the recording. With `ticks` it's a click: every bit of it keeps its own speed, so it stays sharp.
+const spans = (list, tempo, g, up, ticks) => {
+  const T = (b) => secondsAt(tempo, b), F = fileTime(g), bends = tempo.map(([b]) => b), turns = g.tempo.map(([b]) => b), EARLY = 0.01;
   return list.filter((q) => q.beats > 1e-6).map((q) => {
-    const end = q.at + q.beats, cuts = [q.at, ...[...bends, ...turns.map((b) => q.at + b - q.from)].filter((b) => b > q.at + 1e-6 && b < end - 1e-6).sort((x, y) => x - y), end], t0 = T(q.at), t1 = T(end), k = Math.min(1, q.beats / (q.fi + q.fo || 1));
-    const bend = cuts.map((b) => [T(b) - t0, F(q.from + b - q.at)]), same = !up && bend.every(([a, f]) => Math.abs(f - bend[0][1] - a) < 0.0005 * (a || 1)) && bend[0][1] >= 0;
-    return { t0, t1, f0: Math.max(0, bend[0][1]), fi: Math.max(T(q.at + q.fi * k) - t0, SMOOTH), fo: Math.max(t1 - T(end - q.fo * k), SMOOTH), ...(q.db ? { g: 10 ** (q.db / 20) } : {}), ...(same ? {} : { bend, up }) };
+    const end = q.at + q.beats, over = (b) => b > q.at + 1e-6 && b < end - 1e-6, cuts = [q.at, ...[...bends, ...turns.map((b) => q.at + b - q.from)].filter(over).sort((x, y) => x - y), end], k = Math.min(1, q.beats / (q.fi + q.fo || 1)), t1 = T(end); let t0 = T(q.at);
+    let bend = cuts.map((b) => [T(b) - t0, F(q.from + b - q.at)]); const f0 = bend[0][1], same = !up && bend.every(([a, f]) => Math.abs(f - f0 - a) < 0.002);
+    const got = { t0, t1, f0: Math.max(0, f0), fi: Math.max(T(q.at + q.fi * k) - t0, f0 > 0 ? SMOOTH : 0), fo: Math.max(t1 - T(end - q.fo * k), SMOOTH), ...(q.db ? { g: 10 ** (q.db / 20) } : {}) };
+    if (same) { if (f0 < 0) got.t0 -= f0; return got; }
+    if (ticks) { bend = []; for (let b = 0; b < q.beats - 1e-6; b += 0.25) { const e = b ? EARLY : 0; bend.push([T(q.at + b) - t0 - e, F(q.from + b) - e]); } bend.push([t1 - t0, F(q.from + q.beats) - EARLY]); }
+    return { ...got, bend, up, ...(ticks ? { ticks } : {}) };
   }).filter((x) => x.t1 - x.t0 > 0.001);
 };
 const text4 = (v, at) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
@@ -1537,39 +1522,70 @@ const pcmAt = async (ctx, file, x, from, count) => {
   }
   return out;
 };
-// The next `count` samples of a stem in another key and tempo: short pieces of the file that overlap, like the ones in stretched(). `on` keeps where it is.
-const bent = async (ctx, file, x, s, on, count) => {
-  const rate = ctx.sampleRate, p = 2 ** (s.up / 12), hop = Math.round(rate * 0.045), D = 6, wide = Math.ceil(hop / D), reach = Math.round(rate * 0.014 / D), all = Math.floor(x.frames * rate / x.rate), m = Math.max(1, Math.ceil(count / hop)), list = s.bend;
-  const where = (n) => { const sec = n / rate; let i = 1; while (i < list.length - 1 && sec > list[i][0]) i++; const [a, f] = list[i - 1], [b, h] = list[i]; return Math.round((b > a ? f + (sec - a) * (h - f) / (b - a) : f) * rate / p); };
-  const mids = Array.from({ length: m + (on.tail ? 0 : 1) }, (_, k) => on.at + (k + (on.tail ? 1 : 0)) * hop), spots = mids.map(where), edge = hop + reach * D + 4 * D, seen = [...spots, ...(on.tail ? [on.was] : [])];
-  const lo = Math.floor((Math.min(...seen) - edge) / D) * D, long = Math.max(...seen) + edge + hop - lo, x0 = Math.floor(lo * p) - 2, need = Math.ceil(long * p) + 6, from = Math.max(0, x0), there = Math.min(all, x0 + need) - from;
-  const got = there <= 0 ? null : x.buffer || await pcmAt(ctx, file, x, from, there), chans = got ? Math.min(2, got.numberOfChannels) : on.tail ? on.tail.length : 1, src = [];
-  for (let c = 0; c < chans; c++) {
-    const y = new Float32Array(long), d = new Float32Array(need); src.push(y); if (!got) continue;
-    d.set(got.getChannelData(c).subarray(x.buffer ? from : 0, x.buffer ? from + there : there), from - x0);
-    for (let i = 0; i < long; i++) { const at = (lo + i) * p - x0, k = Math.floor(at), f = at - k, a = d[k - 1], b = d[k], e = d[k + 1], h = d[k + 2]; y[i] = b + 0.5 * f * (e - a + f * (2 * a - 5 * b + 4 * e - h + f * (3 * (b - e) + h - a))); }
-  }
-  const low = new Float32Array(Math.floor(long / D)), out = src.map(() => new Float32Array((m + 1) * hop)), last = low.length - wide; if (on.tail) out.forEach((o, c) => o.set(on.tail[c] || on.tail[0]));
+// A piece of a stem in another key and tempo: short bits of the file that overlap, like the ones in stretched(). It works on nothing but `job`, because it runs in
+// a worker: a program of its own beside the page, so the page keeps moving while it counts. `d` is the audio, `spots` where each bit comes from and `was` where the
+// last one came from. The rest is in bent().
+const grind = ({ d, x0, lo, long, p, hop, m, D, wide, reach, spots, was, tail }) => {
+  const src = d.map((one) => { const y = new Float32Array(long); for (let i = 0; i < long; i++) { const at = (lo + i) * p - x0, k = Math.floor(at), f = at - k, a = one[k - 1], b = one[k], e = one[k + 1], h = one[k + 2]; y[i] = b + 0.5 * f * (e - a + f * (2 * a - 5 * b + 4 * e - h + f * (3 * (b - e) + h - a))); } return y; });
+  const low = new Float32Array(Math.floor(long / D)), out = src.map(() => new Float32Array((m + 1) * hop)), last = low.length - wide; if (tail) out.forEach((o, c) => o.set(tail[c] || tail[0]));
   for (let i = 0; i < low.length; i++) { let v = 0; for (const y of src) for (let j = 0; j < D; j++) v += y[i * D + j]; low[i] = v; }
   const slope = Float32Array.from({ length: 2 * hop }, (_, i) => 0.5 - 0.5 * Math.cos(Math.PI * i / hop));
   spots.forEach((spot, k) => {
     let at = spot - lo;
-    if (on.was !== undefined) {
-      const was = on.was - lo, before = Math.max(0, Math.min(last, Math.floor(was / D))), here = Math.round(at / D); let best = -Infinity, moved = 0, held = 1e-9; for (let j = 0; j < wide; j++) held += low[before + j] ** 2;
+    if (was !== undefined) {
+      const w = was - lo, before = Math.max(0, Math.min(last, Math.floor(w / D))), here = Math.round(at / D); let best = -Infinity, moved = 0, held = 1e-9; for (let j = 0; j < wide; j++) held += low[before + j] ** 2;
       for (let q = -reach; q <= reach; q++) {
         const a = here + q - wide; if (a < 0 || a > last) continue; let sum = 0, loud = 1e-9; for (let j = 0; j < wide; j++) { const v = low[a + j]; sum += v * low[before + j]; loud += v * v; }
         const score = sum / Math.sqrt(loud * held) - 0.1 * Math.abs(q) / reach; if (score > best) { best = score; moved = q; }
       }
       at += moved * D; best = -Infinity; let fine = 0; const one = src[0];
-      for (let q = -D; q <= D; q++) { let sum = 0; for (let j = 0; j < hop; j += 4) sum += (one[at + q - hop + j] || 0) * (one[was + j] || 0); if (sum > best) { best = sum; fine = q; } }
+      for (let q = -D; q <= D; q++) { let sum = 0; for (let j = 0; j < hop; j += 4) sum += (one[at + q - hop + j] || 0) * (one[w + j] || 0); if (sum > best) { best = sum; fine = q; } }
       at += fine;
     }
-    const mid = (k + (on.tail ? 1 : 0)) * hop;
-    for (let c = 0; c < chans; c++) { const o = out[c], y = src[c], end = Math.min(hop, o.length - mid, long - at); for (let i = Math.max(-hop, -mid, -at); i < end; i++) o[mid + i] += slope[i + hop] * y[at + i]; }
-    on.was = at + lo;
+    const mid = (k + (tail ? 1 : 0)) * hop;
+    for (let c = 0; c < src.length; c++) { const o = out[c], y = src[c], end = Math.min(hop, o.length - mid, long - at); for (let i = Math.max(-hop, -mid, -at); i < end; i++) o[mid + i] += slope[i + hop] * y[at + i]; }
+    was = at + lo;
   });
-  on.at = mids[mids.length - 1]; on.tail = out.map((o) => o.slice(m * hop));
-  const buffer = ctx.createBuffer(chans, m * hop, rate); out.forEach((o, c) => buffer.copyToChannel(o.subarray(0, m * hop), c)); await breathe(); return buffer;
+  return { out: out.map((o) => o.slice(0, m * hop)), was, tail: out.map((o) => o.slice(m * hop)) };
+};
+// A few workers share the grinding. Where they can't be had, the page does it itself.
+const HANDS = { list: null, n: 0 };
+const ground = (job) => new Promise((done) => {
+  if (!HANDS.list) {
+    HANDS.list = [];
+    try {
+      const url = URL.createObjectURL(new Blob(['const grind = ' + grind + ';\nonmessage = ({ data }) => { const r = grind(data.job); postMessage({ n: data.n, r }, [...r.out, ...r.tail].map((o) => o.buffer)); };'], { type: 'text/javascript' }));
+      for (let i = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i; i--) {
+        const w = { it: new Worker(url), jobs: new Map() }; HANDS.list.push(w);
+        w.it.onmessage = ({ data }) => { const q = w.jobs.get(data.n); w.jobs.delete(data.n); if (q) q.done(data.r); };
+        w.it.onerror = () => { HANDS.list = HANDS.list.filter((x) => x !== w); w.it.terminate(); w.jobs.forEach((q) => q.done(grind(q.job))); w.jobs.clear(); };
+      }
+    } catch (e) { /* the page does it */ }
+  }
+  const w = HANDS.list.reduce((a, x) => a && a.jobs.size <= x.jobs.size ? a : x, null); if (!w) { breathe().then(() => done(grind(job))); return; }
+  const n = ++HANDS.n; w.jobs.set(n, { job, done }); w.it.postMessage({ n, job });
+});
+// Samples of a stem at the player's rate, with nothing before it and after it: `count` of them, or null when there are none.
+const pcmRound = async (ctx, file, x, x0, count) => {
+  const all = Math.floor(x.frames * ctx.sampleRate / x.rate), from = Math.max(0, x0), there = Math.min(all, x0 + count) - from; if (there <= 0) return null;
+  const got = x.buffer || await pcmAt(ctx, file, x, from, there);
+  return Array.from({ length: Math.min(2, got.numberOfChannels) }, (_, c) => { const d = new Float32Array(count); d.set(got.getChannelData(c).subarray(x.buffer ? from : 0, x.buffer ? from + there : there), from - x0); return d; });
+};
+// The next `count` samples of a stem in another key and tempo. `on` keeps where it is.
+const bent = async (ctx, file, x, s, on, count) => {
+  const rate = ctx.sampleRate, list = s.bend, give = (chans, n) => { const b = ctx.createBuffer(chans.length, n, rate); chans.forEach((o, c) => b.copyToChannel(o, c)); return b; };
+  if (s.ticks) {                                            // a click: each bit starts on time, and is left out where the next one is due
+    const from = on.at, to = from + count, bits = []; on.at = to;
+    for (let i = 0; i < list.length - 1; i++) { const [a, f] = list[i].map((v) => Math.round(v * rate)), [b, g] = list[i + 1].map((v) => Math.round(v * rate)), x0 = Math.max(a, from), x1 = Math.min(b, a + g - f, to); if (x1 > x0) bits.push([x0, x1, f + x0 - a, a, Math.min(b, a + g - f)]); }
+    const lo = Math.min(...bits.map((q) => q[2])), src = bits.length && await pcmRound(ctx, file, x, lo, Math.max(...bits.map((q) => q[2] + q[1] - q[0])) - lo), soft = Math.round(rate * 0.002);
+    return give((src || [new Float32Array(0)]).map((d) => { const o = new Float32Array(count); if (src) for (const [x0, x1, f, a, b] of bits) for (let i = x0; i < x1; i++) o[i - from] = d[f + i - x0 - lo] * Math.min(1, a ? (i - a) / soft : 1, (b - i) / soft); return o; }), count);
+  }
+  const p = 2 ** (s.up / 12), hop = Math.round(rate * 0.045), D = 6, wide = Math.ceil(hop / D), reach = Math.round(rate * 0.014 / D), m = Math.max(1, Math.ceil(count / hop));
+  const where = (n) => { const sec = n / rate; let i = 1; while (i < list.length - 1 && sec > list[i][0]) i++; const [a, f] = list[i - 1], [b, h] = list[i]; return Math.round((b > a ? f + (sec - a) * (h - f) / (b - a) : f) * rate / p); };
+  const mids = Array.from({ length: m + (on.tail ? 0 : 1) }, (_, k) => on.at + (k + (on.tail ? 1 : 0)) * hop), spots = mids.map(where), edge = hop + reach * D + 4 * D, seen = [...spots, ...(on.tail ? [on.was] : [])];
+  const lo = Math.floor((Math.min(...seen) - edge) / D) * D, long = Math.max(...seen) + edge + hop - lo, x0 = Math.floor(lo * p) - 2, need = Math.ceil(long * p) + 6, d = await pcmRound(ctx, file, x, x0, need) || (on.tail || [0]).map(() => new Float32Array(need));
+  const { out, was, tail } = await ground({ d, x0, lo, long, p, hop, m, D, wide, reach, spots, was: on.was, tail: on.tail });
+  on.at = mids[mids.length - 1]; on.was = was; on.tail = tail; return give(out, m * hop);
 };
 const UNPACKED = /\.(wav|aiff?)$/i, AHEAD = 4, WHOLE_LIMIT = 1.2e9;                       // seconds kept ready; bytes of MP3s and the like held at once
 class Player {
@@ -1737,26 +1753,27 @@ class Player {
   }
 }
 const playTempo = (arr) => tempoOf(SONG, playsOf(SONG, arr));
-// `hand` is the beat where the next song's count-in takes over, `then` its tempo. `joined` says the song before did that to this one.
-const playPlan = (song, arr, click, { hand, then, joined } = {}) => {
-  const plays = playsOf(song, arr), own = tempoOf(song, plays), scale = song.scale || 1, end = plays[plays.length - 1], total = end.at + end.beats, cross = hand < total;
-  const tempo = cross ? [...own.filter((q) => q[0] < hand), [hand, then * scale]] : own, T = (b) => secondsAt(tempo, b) / scale, over = cross ? T(hand) : Infinity;
-  const plain = playsOf(song, arr.map((x) => ({ ...x, fi: 'auto', fo: 'auto' }))), still = (list) => list.map((q) => ({ ...q, at: q.at / BB, bars: q.beats / BB, from: q.from / BB, fi: 0, fo: 0 })), lent = piecesOf(song, plain, 'click');
-  const make = (list, soft) => spans(list, tempo, scale, song.lead || 0, soft), cut = (list) => list.filter((x) => x.t0 < over - 0.001).map((x) => ({ ...x, t1: Math.min(x.t1, over) }));
-  const same = new Map(), stem = (id) => {                  // the same for every stem, but for the sections you took it out of
-    const key = gapsOf(plays, id).join('|') + '/' + loudOf(plays, id).join('|'); if (same.has(key)) return same.get(key);
-    const list = pieces(arr, 'stem', id).filter((q) => arr[1].s === 1 || q.at > COUNT - 1e-6), z = list[list.length - 1];
-    if (joined && arr[1].s === 1 && list.length && list[0].at < 1e-6) { list[0].from += COUNT; list[0].at += COUNT; list[0].bars -= COUNT; }   // the last song still has the stem tracks
-    if (cross && z && near((z.at + z.bars) * BB, total)) { z.last = true; if (end.x.fo === 'auto') z.fo = Math.min(total - hand, z.bars * BB); }
-    const got = make(list, true); same.set(key, got); return got;
+// It plays in `key`. `hand` is the beat where the next song's count-in takes over, `then` its tempo. `joined` says the song before did that to this one.
+const playPlan = (song, arr, click, { key, hand, then, joined } = {}) => {
+  const plays = playsOf(song, arr), own = tempoOf(song, plays), end = plays[plays.length - 1], total = end.at + end.beats, cross = hand < total, up = keyMove(song, key), home = up ? { ...song, key } : song;
+  const tempo = cross ? [...own.filter((q) => q[0] < hand), [hand, then]] : own, T = (b) => secondsAt(tempo, b), over = cross ? T(hand) : Infinity;
+  const plain = playsOf(song, arr.map((x) => ({ ...x, fi: 'auto', fo: 'auto' }))), still = (list) => list.map((q) => ({ ...q, fi: 0, fo: 0 })), lent = piecesOf(song, plain, 'click');
+  const cut = (list) => list.filter((x) => x.t0 < over - 0.001).map((x) => ({ ...x, t1: Math.min(x.t1, over) }));
+  const same = new Map(), stem = (id, up) => {              // the same for every stem, but for its key and the sections you took it out of
+    const key = [up, gapsOf(plays, id).join('|'), loudOf(plays, id).join('|')].join('/'); if (same.has(key)) return same.get(key);
+    const first = COUNT * BB, list = graded(outside(piecesOf(song, plays).list, gapsOf(plays, id)), loudOf(plays, id)).filter((q) => arr[1].s === 1 || q.at > first - 1e-6), z = list[list.length - 1];
+    if (joined && arr[1].s === 1 && list.length && list[0].at < 1e-6) { list[0].from += first; list[0].at += first; list[0].beats -= first; }   // the last song still has the stem tracks
+    if (cross && z && near(z.at + z.beats, total) && end.x.fo === 'auto') z.fo = Math.min(total - hand, z.beats);
+    const got = spans(list, tempo, song, up); same.set(key, got); return got;
   };
-  const clips = { click: cut(make(still(lent.list), false)), guide: cut(make(still(piecesOf(song, plain, 'guide').list), true)) };
-  const files = (song.sound || []).filter((x) => x.role === 'click' ? click === 'pack' : x.role !== 'guide' || !song.guide || song.guide === 'pack'), tracks = files.map((x) => ({ ...x, spans: clips[x.role] || stem(x.id) }));
+  const clips = { click: cut(spans(still(lent.list), tempo, song, 0, true)), guide: cut(spans(still(piecesOf(song, plain, 'guide').list), tempo, song, 0)) };
+  const moved = (x) => up && !stays(x.was || x.name, x.name, x.into) ? up : 0;
+  const files = (song.sound || []).filter((x) => x.role === 'click' ? click === 'pack' : x.role !== 'guide' || !song.guide || song.guide === 'pack'), tracks = files.map((x) => ({ ...x, spans: clips[x.role] || stem(x.id, moved(x)) }));
   for (const { g, ref, plays: theirs } of lentPlays(song, plays)) {     // sections from other songs, in the key and tempo of this one
-    const all = piecesOf(g, theirs, 'stem', total).list, up = movedBy(song, g), z = all[all.length - 1], ends = theirs[theirs.length - 1]; if (cross && z && ends.at === end.at && ends.x.fo === 'auto' && near(z.at + z.beats, total)) z.fo = Math.min(total - hand, z.beats);
+    const all = piecesOf(g, theirs, 'stem', total).list, up = movedBy(home, g), z = all[all.length - 1], ends = theirs[theirs.length - 1]; if (cross && z && ends.at === end.at && ends.x.fo === 'auto' && near(z.at + z.beats, total)) z.fo = Math.min(total - hand, z.beats);
     for (const { id, name, group, was, on } of rowsOf(song, g)) {
       const { file } = (g.sound || []).find((q) => q.id === id && q.role === 'stem') || {}; if (!file) continue;
-      tracks.push({ id: ref + '/' + id, name: on.name, label: name + ' from ' + g.title, group: on.group, role: 'stem', file, spans: bentSpans(graded(outside(all, gapsOf(theirs, id)), loudOf(theirs, id)), T, song, plays, g, stays(was, name, group) ? 0 : up) });
+      tracks.push({ id: ref + '/' + id, name: on.name, label: name + ' from ' + g.title, group: on.group, role: 'stem', file, spans: spans(graded(outside(all, gapsOf(theirs, id)), loudOf(theirs, id)), tempo, g, stays(was, name, group) ? 0 : up) });
     }
   }
   // Bars that nobody recorded get a click of their own, when the recording has none in that time and tempo.
@@ -1769,17 +1786,17 @@ const playPlan = (song, arr, click, { hand, then, joined } = {}) => {
   const lost = [], secs = startsOf(song, arr), calls = [...callsIn(song, secs, 0, total), ...(isMade(song.guide) ? countsIn(song, secs, 0, total) : [])].filter((q) => q[1].auto === 'make'), mine = spokenIn(song, [...calls, ...cuesIn(song, arr, song.cues || [])]).map(([b, say]) => [T(b), say]).filter((x) => x[0] < over - 0.001);
   if (mine.length) tracks.push({ name: MINE, group: '', role: 'mine', clicks: mine });
   for (const z of (song.under || []).filter((q) => q.once)) {     // your own audio: read from disk like a stem, unless it's made for another tempo
-    const bpm = song.bpm * scale || 120, pace = paceOf(song, z), long = onceBeats(song, z, z.seconds), spots = onceSpots(song, z, plays.map((p) => [p.x.s, p.at, p.at + p.beats]), long), beat = 60 / bpm; if (!spots.length) continue;
+    const bpm = song.bpm || 120, pace = paceOf(song, z), long = onceBeats(song, z, z.seconds), spots = onceSpots(song, z, plays.map((p) => [p.x.s, p.at, p.at + p.beats]), long), beat = 60 / bpm; if (!spots.length) continue;
     const one = { name: 'audio ' + z.id, label: z.name, group: 'your audio', role: 'audio', file: z.file }, fits = Math.abs(pace - bpm) < 0.05, stops = (q, sec) => Math.min(T(q.b), T(q.a) + (sec || Infinity));
     if (!z.file && !z.demo) { lost.push(z.name); continue; }
     if (z.file && fits) { tracks.push({ ...one, spans: spots.map((q) => ({ t0: T(q.a), t1: stops(q, z.seconds), f0: 0, fi: 0, fo: SMOOTH })) }); continue; }
     const lay = (beats) => spots.map((q) => ({ t0: T(q.a), t1: z.demo ? T(q.b) : stops(q, beats * beat), at: 0, fi: 0.002, fo: SMOOTH }));
     tracks.push({ ...one, vol: z.demo ? 0.5 : 1, loop: { parts: spots.map((q) => [T(q.a), T(q.b)]), bpm, lay, make: z.demo && ((ctx) => standIn(ctx, { name: z.name, lane: 'textures' }, bpm, 0)), sound: { path: z.file && z.file.path || z.id, warp: z.warp || 'complex', up: 0, all: true, said: z.bpm, cut: (sec) => [0, sec, sec * pace / 60] } } });
   }
-  for (const z of (song.under || []).filter((q) => !q.once)) {     // loops follow the preview: the key and tempo the song was recorded in
+  for (const z of (song.under || []).filter((q) => !q.once)) {     // loops go along with the song's key and tempo
     const where = []; for (const { x: { s }, at, beats } of plays) { const cut = s && s in z.at && cutTo(z.cut && z.cut[s], beats); if (s && s in z.at && (!cut || cut.length)) where.push([at, at + beats, cut]); }
     if (!where.length) continue;
-    const bpm = tempo.filter((q) => q[0] <= where[0][0] + 1e-6).pop()[1] * scale, to = { bpm, bar: BB, key: majorOf(song.key) }, sound = z.item.demo ? { vol: 0.8 } : loopSound(z.item, z, to), file = !sound ? null : z.item.demo ? {} : z.fileAt(sound.path);
+    const bpm = tempo.filter((q) => q[0] <= where[0][0] + 1e-6).pop()[1], to = { bpm, bar: BB, key: majorOf(home.key) }, sound = z.item.demo ? { vol: 0.8 } : loopSound(z.item, z, to), file = !sound ? null : z.item.demo ? {} : z.fileAt(sound.path);
     if (sound && !file) { lost.push(z.name); continue; }
     if (sound) tracks.push({ name: 'loop ' + z.id, label: z.name, group: 'loops: ' + z.lane, role: 'loop', vol: sound.vol, file: file.path ? file : undefined, loop: { parts: where.flatMap(([a, b, cut]) => (cut || [[0, b - a]]).map(([x, y]) => [T(a + x), T(a + y)])), sound: { ...sound, said: z.bpm }, bpm, make: z.item.demo && ((ctx) => standIn(ctx, z.item, bpm, to.key)), lay: (beats) => loopRuns(where, beats, isStill(z.lane), bpm, BB, T) } });
   }
@@ -1791,11 +1808,11 @@ const counted = (song, count) => {
   return { ...song, sections: [[first[0], count], ...rest], tempo: song.tempo.map(([t, v], i) => [i ? t + d : 0, v]) };
 };
 // The whole setlist on the clock. A run is every song up to the next stop, counted in seconds from its start.
-const setClock = (set, arrOf, clickOf) => {
+const setClock = (set, arrOf, clickOf, keyOf) => {
   const runs = [[]], last = set.songs.length - 1; let before = 0;
   const list = set.songs.map((g, i) => {
-    const song = counted(g.song, g.count), full = arrOf(g.song), arr = [full[0], ...full.slice(full.length - g.secs.length)], scale = song.scale || 1; use(song);
-    const own = playTempo(arr).map(([t, v]) => [t, v * scale]);
+    const song = counted(g.song, g.count), full = arrOf(g.song), arr = [full[0], ...full.slice(full.length - g.secs.length)]; use(song);
+    const own = playTempo(arr);
     return { g, song, arr, own, hand: g.hand - g.begin, long: g.end - g.begin, stop: i === last || g.x.after === 'stop' };
   });
   list.forEach((q, i) => {
@@ -1813,7 +1830,7 @@ const setClock = (set, arrOf, clickOf) => {
       const songs = runs[run], tracks = [], lost = [], later = (q, x) => ({ ...x, t0: x.t0 + q.sec, t1: x.t1 + q.sec });
       songs.forEach((q, i) => {
         const next = songs[i + 1], cross = next && q.hand < q.long; use(q.song);
-        const p = playPlan(q.song, q.arr, clickOf(q.g.song), { hand: cross ? q.hand : undefined, then: cross ? next.own[0][1] : 0, joined: q.g.joined });
+        const p = playPlan(q.song, q.arr, clickOf(q.g.song), { key: keyOf(q.g.song), hand: cross ? q.hand : undefined, then: cross ? next.own[0][1] : 0, joined: q.g.joined });
         lost.push(...p.lost);
         for (const t of p.tracks) tracks.push({ ...t, label: (t.label || t.name) + ' in ' + q.song.title, ...(t.loop ? { loop: { ...t.loop, parts: t.loop.parts.map(([a, b]) => [a + q.sec, b + q.sec]), lay: (beats) => t.loop.lay(beats).map((x) => later(q, x)) } } : t.clicks ? { clicks: t.clicks.map(([a, b]) => [a + q.sec, b]) } : { spans: t.spans.map((x) => later(q, x)) }) });
       });
@@ -3047,12 +3064,12 @@ class Component extends DCLogic {
   line() {
     const st = this.state;
     if (st.view === 'set') {
-      const set = layOut(this.setList(), (x) => this.arrOf(x)), c = setClock(set, (x) => this.arrOf(x), (x) => this.clickOf(x));
+      const set = layOut(this.setList(), (x) => this.arrOf(x)), c = setClock(set, (x) => this.arrOf(x), (x) => this.clickOf(x), (x) => this.keyOf(x));
       return { ...c, all: set.total, set };
     }
     use(st.song);
-    const { arr, song } = st, tempo = playTempo(arr), scale = song.scale || 1, all = arr.reduce((a, x) => a + lengthOf(song, x), 0) * BB, clock = (b) => secondsAt(tempo, b) / scale;
-    return { all, clock, find: (b) => ({ run: 0, sec: clock(b) }), beat: (_, t) => beatAt(tempo, t * scale), plan: () => { use(song); return playPlan({ ...visited(without(routed(song, st.routes), st.out), arr), cues: st.cues, guide: st.guide, under: this.under(st.loops) }, arr, st.click); } };
+    const { arr, song } = st, tempo = playTempo(arr), all = arr.reduce((a, x) => a + lengthOf(song, x), 0) * BB, clock = (b) => secondsAt(tempo, b);
+    return { all, clock, find: (b) => ({ run: 0, sec: clock(b) }), beat: (_, t) => beatAt(tempo, t), plan: () => { use(song); return playPlan({ ...visited(without(routed(song, st.routes), st.out), arr), cues: st.cues, guide: st.guide, under: this.under(st.loops) }, arr, st.click, { key: st.key }); } };
   }
   get head() { return this.state.view === 'set' ? this.setAt : this.at; }
   set head(beat) { if (this.state.view === 'set') this.setAt = beat; else this.at = beat; }
@@ -3094,6 +3111,8 @@ class Component extends DCLogic {
     if (this.player.run) { this.head = this.line().beat(this.run, this.player.position()); this.player.stop(); this.setState({ playing: '' }); }
     if (beat !== undefined) this.at = this.starts.song = beat;
   }
+  // Something you want to hear right away, like another key: it plays on from the same place.
+  live(change) { const on = !!this.state.playing; this.halt(); change(); if (on) this.setState({}, () => this.play(this.head)); }
   seek(beat) { this.from = beat; if (this.state.playing) this.play(beat); else { this.head = beat; this.paint(); } }
   told(what, bad) {
     if (what === 'end') {
@@ -3629,7 +3648,7 @@ class Component extends DCLogic {
     try {
       const y = carried(ware.song, ware, base, () => 'Listening'); if (!y) throw Error('I can’t find where that section comes from anymore.');
       const arr = [{ s: 0, fi: 'auto', fo: 'auto' }, { ...y.x, fi: y.x.fi, fo: y.x.fo }], host = { ...base, arr, own: undefined, cues: [], guide: 'none', under: this.under(y.loops) }; use(host);
-      const plan = playPlan(host, arr, 'none'), from = secondsAt(playTempo(arr), host.sections[0][1] * bbOf(host)) / (host.scale || 1); plan.tracks = plan.tracks.filter((t) => t.role !== 'click');
+      const plan = playPlan(host, arr, 'none', { key: i === null ? st.key : this.keyOf(st.list[i].song) }), from = secondsAt(playTempo(arr), host.sections[0][1] * bbOf(host)); plan.tracks = plan.tracks.filter((t) => t.role !== 'click');
       const cloud = [...new Set(plan.tracks.map((t) => t.file).filter((f) => f && f.away))]; let first = true;
       while (cloud.some((f) => f.away)) { const got = await api('fetch', { paths: cloud.map((f) => f.path), start: first }); first = false; if (this.trial !== turn) return; for (const f of cloud) f.away = got.left.includes(f.path); if (got.missed.length) throw Error('Its audio didn’t arrive from Dropbox. Try again in a moment.'); if (got.left.length) { await new Promise((r) => setTimeout(r, 1000)); if (this.trial !== turn) return; } }
       if (this.trial === turn) await ear.play(plan, from, st.volume, () => true);
@@ -3885,9 +3904,9 @@ class Component extends DCLogic {
       setW: Math.max(880, set.songs.length * 105) * st.zoom + (st.tracks ? 210 : 0) + 'px', lanes,
       setBox: '0 0 ' + set.total + ' 44', setTempo: steps.map(([t, v], i) => (i ? 'H' + t + 'V' : 'M' + t + ' ') + y(v)).join('') + 'H' + set.total, setRange: tidy(lo) + ' to ' + tidy(hi) + ' BPM',
       setlist: stairs,
-      allKeys: (e) => { if (e.target.value) this.allKeys(e.target.value); }, keyMoves: [['own', 'Original keys'], ['up', 'Up a half step'], ['down', 'Down a half step'], ...NOTES.map((n, k) => [n, 'All in ' + n + ' (or ' + NOTES[(k + 9) % 12] + 'm)'])].map(([v, label]) => ({ v, label })),
-      me: { bpm: st.typedBpm && st.typedBpm.i === now ? st.typedBpm.text : raw.bpm ? tidy(raw.bpm) : '', noBpm: !raw.bpm, typeBpm: (e) => this.setState({ typedBpm: { i: now, text: e.target.value } }), setBpm: () => { const t = this.state.typedBpm; if (t) this.setBpmOf(t.i, t.text); }, keyBpm: (e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') this.setState({ typedBpm: null }); },
-        key: this.keyOf(raw), setKey: (e) => this.setKeyOf(now, e.target.value), keys: keysFor(raw.key).map(([v, s]) => ({ v, label: s && v[0] !== '+' && v[0] !== '\u2212' ? v + ' (' + (s > 0 ? '+' : '\u2212') + Math.abs(s) + ')' : s || !raw.key ? v : v + ' (original)' })),
+      allKeys: (e) => { const to = e.target.value; if (to) this.live(() => this.allKeys(to)); }, keyMoves: [['own', 'Original keys'], ['up', 'Up a half step'], ['down', 'Down a half step'], ...NOTES.map((n, k) => [n, 'All in ' + n + ' (or ' + NOTES[(k + 9) % 12] + 'm)'])].map(([v, label]) => ({ v, label })),
+      me: { bpm: st.typedBpm && st.typedBpm.i === now ? st.typedBpm.text : raw.bpm ? tidy(raw.bpm) : '', noBpm: !raw.bpm, typeBpm: (e) => this.setState({ typedBpm: { i: now, text: e.target.value } }), setBpm: () => { const t = this.state.typedBpm; if (t) this.live(() => this.setBpmOf(t.i, t.text)); }, keyBpm: (e) => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') this.setState({ typedBpm: null }); },
+        key: this.keyOf(raw), setKey: (e) => { const key = e.target.value; this.live(() => this.setKeyOf(now, key)); }, keys: keysFor(raw.key).map(([v, s]) => ({ v, label: s && v[0] !== '+' && v[0] !== '\u2212' ? v + ' (' + (s > 0 ? '+' : '\u2212') + Math.abs(s) + ')' : s || !raw.key ? v : v + ' (original)' })),
         click: this.clickVals(this.clickOf(raw), raw.hasClick), setClick: (e) => { const v = e.target.value, own = this.clickVals((this.now(raw.id) || start(raw)).click).v; this.setLines([[now, { click: v === own ? undefined : v }]]); },
         guide: this.guideVals(this.guideOf(raw), raw), setGuide: (e) => { const v = e.target.value, own = (this.now(raw.id) || start(raw)).guide; this.setLines([[now, { cues: v === own ? undefined : v }]]); }, title: g.song.title, info: this.infoOf(g.song), start: g.secs.length < g.all.length ? g.x.start : '', starts: [{ v: '', label: 'The beginning' }, ...g.all.slice(1).filter((q, i, a) => a.findIndex((z) => z[2] === q[2]) === i).map((q) => ({ v: q[2], label: q[2] }))], setStart: (e) => put(now, { start: e.target.value }),
         code: typed, codeAuto: auto || 'None', typeCode: (e) => this.setState({ typedCode: { at: now, text: e.target.value } }), keyCode: (e) => this.codeKeys(e), saveCode: () => this.takeCode((code) => { if (code !== (raw.ownCode || '')) this.setLines([[now, { timecode: code || undefined }]]); }),
@@ -4025,11 +4044,11 @@ class Component extends DCLogic {
     build.again = setView ? 'Done' : 'Build again';
     build.bar = running && !APP;
     const unread = (why) => [...new Set(st.bad.filter((x) => x[1] === why).map((x) => x[0]))].join(', ');
-    const hasSound = (song, arr) => (song.sound || []).length > 0 || arr.some((x) => ((lentOf(song, x.s) || {}).g || {}).sound), mute = set.songs.filter((g) => !hasSound(g.song, g.order)).map((g) => g.song.title), from = set.songs[now], to = set.songs[now + 1], differ = to && from.overlap > 0 && Math.abs(to.tempo[0][1] - from.tempo[from.tempo.length - 1][1]) > 0.005;
-    const setSays = mute.length ? 'You hear no stems for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it has no stems.' : ', because they have no stems.') : differ ? from.song.title + ' keeps its own tempo under the count-in here. Live matches it to ' + tidy(to.tempo[0][1]) + ' BPM.' : 'Plays in the original keys and tempos, up to the next Stop.';
+    const hasSound = (song, arr) => (song.sound || []).length > 0 || arr.some((x) => ((lentOf(song, x.s) || {}).g || {}).sound), mute = set.songs.filter((g) => !hasSound(g.song, g.order)).map((g) => g.song.title);
+    const setSays = mute.length ? 'You hear no stems for ' + mute.join(', ').replace(/, ([^,]*)$/, ' and $1') + (mute.length === 1 ? ', because it has no stems.' : ', because they have no stems.') : 'Plays in this setlist’s keys and tempos, up to the next Stop.';
     const undoSong = () => { const was = st.past[st.past.length - 1]; if (was) { const rest = st.past.slice(0, -1); this.undone('past', rest, this.asNow()); this.park(was.arr, was.pick); this.setState({ ...was, past: rest, ...clear }); } }; this.takeBack = setView ? () => this.undoSet() : undoSong;
     const playNote = st.bringing ? 'Adding your audio.' : st.coming ? 'Getting ' + st.coming + (st.coming === 1 ? ' stem' : ' stems') + ' from Dropbox. It plays as soon as they’re here.' : st.loading && !setView ? 'Opening the song' : st.playing === 'loading' ? 'Reading the stems' : unread('none') ? 'This browser can’t play audio. Try Chrome or Safari.' : unread('unreadable') ? 'Couldn’t play ' + unread('unreadable') + '. If it’s online-only in Dropbox, make it available offline first.' : unread('full') ? 'Left out ' + unread('full') + ' to save memory. WAV or AIFF stems don’t have this limit.' : unread('gone') ? 'I can’t find the audio of ' + unread('gone') + ' on this Mac, so you won’t hear it here.'
-      : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click' + (st.loops.some(isLoop) ? ' and its loops' : '') + '. Open a song folder to hear its stems.' : APP && !hasSound(song, arr) ? 'This song has no stems, so you hear the click' + (st.cues.some((c) => c.s) ? ' and your cues' : '') + (st.loops.some(isLoop) ? ' with its loops' : '') + (st.loops.some(isOwn) ? ' with your audio.' : '.') : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : shift || (song.scale || 1) !== 1 ? 'Plays at the ' + [shift && 'original key', (song.scale || 1) !== 1 && 'recorded tempo'].filter(Boolean).join(' and ') + ', not the one you picked.' : 'Plays your stems with these cuts and fades' + (st.loops.some(isLoop) ? ', and your loops' : '') + (st.loops.some(isOwn) ? ', and your audio.' : '.');
+      : setView ? setSays : song.sample ? 'This is the sample song, so you only hear a click' + (st.loops.some(isLoop) ? ' and its loops' : '') + '. Open a song folder to hear its stems.' : APP && !hasSound(song, arr) ? 'This song has no stems, so you hear the click' + (st.cues.some((c) => c.s) ? ' and your cues' : '') + (st.loops.some(isLoop) ? ' with its loops' : '') + (st.loops.some(isOwn) ? ' with your audio.' : '.') : song.from === 'guess' ? 'The sections are placeholders, so cuts may not line up with the music.' : 'Plays your stems' + (shift || (song.scale || 1) !== 1 ? ' in ' + [shift && song.key ? st.key : shift && 'the key you picked', (song.scale || 1) !== 1 && 'at ' + tidy(song.bpm) + ' BPM'].filter(Boolean).join(' ').replace(/^at/, 'at') : '') + ' with these cuts and fades' + (st.loops.some(isLoop) ? ', and your loops' : '') + (st.loops.some(isOwn) ? ', and your audio.' : '.');
     const makes = { save: !build.dirty || running ? null : () => this.save(), build: running || build.running || bare ? null : build.act };
     this.makes = makes;
     if (!setView) {
@@ -4044,7 +4063,7 @@ class Component extends DCLogic {
       tabs: [['song', 'Songs'], ['set', 'Setlist'], ['template', 'Template'], ['settings', 'Settings']].map(([id, label]) => ({ label, on: st.view === id, go: () => this.goTab(id) })),
       tabCount: 4, tabAt: ['song', 'set', 'template', 'settings'].indexOf(st.view), theme: st.theme, themes: LOOKS.map(([id, name, about, ground, ink, bars, a, b]) => ({ name, about, ground, ink, a, b, bars: bars.map((bg, i) => ({ bg, w: [1, 2, 2, 2, 1][i] })), on: st.theme === id, go: () => this.wear(id) })),
       help: { on: !!st.help, parts: SHORTCUTS, open: () => this.showHelp(true), close: () => this.showHelp(false), focus: st.tabbing === 'focus', setFocus: (e) => { const tab = e.target.checked ? 'focus' : 'views'; this.setState({ tabbing: tab }); this.remember({ tab }); } }, playTip: st.playing ? 'Stop. Press Space' : 'Play. Press Space', deckCls: bare && !build.title ? 'bare' : '',
-      hasViews: this.viewing(), songTitle: song.title, songHue: hueOf(st.list.some((x) => x.song.id === song.id) ? st.list.findIndex((x) => x.song.id === song.id) : st.songs.findIndex((x) => x.id === song.id)), previewLength: setView ? clockText(this.line().seconds) : clockText(secondsAt(tempo, all) / (song.scale || 1)), setCount: st.list.length + (st.list.length === 1 ? ' song, ' : ' songs, ') + clockText(set.seconds),
+      hasViews: this.viewing(), songTitle: song.title, songHue: hueOf(st.list.some((x) => x.song.id === song.id) ? st.list.findIndex((x) => x.song.id === song.id) : st.songs.findIndex((x) => x.id === song.id)), previewLength: setView ? clockText(this.line().seconds) : clockText(secondsAt(tempo, all)), setCount: st.list.length + (st.list.length === 1 ? ' song, ' : ' songs, ') + clockText(set.seconds),
       app: !!APP, appName: NAME, inside: INSIDE, homePath: this.lib.settings.home || '', changeHome: () => api('home', {}).then(() => this.setState({ failed: '' })).catch((e) => this.setState({ failed: e.message })), demo: !APP, save: () => this.save(), noSave: !build.dirty || running, refresh: async () => { if (await this.settle()) this.load(); }, extraFolders: !!APP && this.lib.roots.length > 1,
       forget: async () => { if (await this.settle()) { try { await api('forget', {}); await this.load(); } catch (e) { this.setState({ failed: e.message }); } } },
       setTitle: st.setTitle, setSetTitle: (e) => this.setState({ setTitle: e.target.value }), savedSets: this.lib.setlists.map((x) => ({ v: x.name })), openSet: (e) => { const v = e.target.value; e.target.value = ''; this.openSet(v); }, newSet: () => this.newSet(),
@@ -4061,7 +4080,7 @@ openSong: () => this.open(false), openMaster: () => this.open(true), folderNote:
       bpmText: song.bpm ? tidy(song.bpm) : 'Not set', sigText: song.sig.join('/'),
       orderHelp: song.hasText || song.sample ? 'Paste this at the end of the song\'s song.txt, then build it. Replace any Arrangement already there.' : 'This song has no song.txt yet. Make one with the builder\'s new command, then paste this at the end of it.',
       plan: this.planVals(),
-      key: st.key, setKey: (e) => this.setState({ key: e.target.value, ...clear }),
+      key: st.key, setKey: (e) => { const key = e.target.value; this.live(() => this.setState({ key, ...clear })); },
       keys: KEYS.map(([v, s]) => ({ v, label: s && v[0] !== '+' && v[0] !== '\u2212' ? v + ' (' + (s > 0 ? '+' : '\u2212') + Math.abs(s) + ')' : s || !song.key ? v : v + ' (original)' })),
       click: this.clickVals(st.click, song.hasClick), guide: this.guideVals(st.guide, song), setGuide: (e) => { this.halt(); this.setState({ guide: e.target.value, ...clear }); }, setClick: (e) => { this.halt(); this.setState({ click: e.target.value, ...clear }); },
       loop: st.loop && st.click !== 'none', noLoop: st.click === 'none', setLoop: (e) => this.setState({ loop: e.target.checked, ...clear }),

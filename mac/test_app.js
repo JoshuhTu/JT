@@ -155,6 +155,12 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await until('it plays', moves);
   await snap(page, 'playing');
   step('it plays a song');
+  const own = await page.inputValue('#key'), next = await page.$eval('#key', (x) => x.options[4].value), helpers = page.workers().length;
+  await page.selectOption('#key', next);
+  await until('it plays on in another key', async () => await moves() && page.workers().length > helpers);
+  assert.ok((await page.innerText('.deck')).includes('Plays your stems in ' + next), await page.innerText('.deck'));
+  await page.selectOption('#key', own); await until('it goes back to its own key', moves);
+  step('it plays on in another key');
 
   const shown = () => it.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('127.0.0.1')).isVisible());
   if (MAC) {
