@@ -128,8 +128,11 @@ def told(cut):
     return f" bar {a}" if first == last == str(a) else f" bars {first}-{last}"
 
 
-def read(text, sections, path, sure=True):
-    """(loops, places that aren't there any more) from the setting. Not `sure`: `sections` only has their names right."""
+def read(text, sections, path, sure=True, recorded=None):
+    """(loops, places that aren't there any more) from the setting. Not `sure`: `sections` only has their names right.
+
+    'all' is the first `recorded` of them: the empty sections come after those, and stay empty until you name them.
+    """
     uses, lost = [], []
     for part in filter(None, (x.strip() for x in text.split(";"))):
         what, at, where = part.rpartition(" @ ")
@@ -144,7 +147,7 @@ def read(text, sections, path, sure=True):
         for name in [where] if part_of(where, sections)[0] is not None else where.split(","):
             i, cut = part_of(name, sections)
             if name.strip().lower() == "all" and i is None:
-                found += range(len(sections))
+                found += range(len(sections) if recorded is None else recorded)
             elif i is None or cut and (not 1 <= cut[0] <= cut[2] or sure and not Use(what, group, [], cuts={i: [cut]}).spans(i, sections[i])):
                 lost.append(f"{Use(what, group, []).name} @ {name.strip()}")
             elif cut:
@@ -156,15 +159,16 @@ def read(text, sections, path, sure=True):
     return uses, lost
 
 
-def said(uses, sections):
+def said(uses, sections, recorded=None):
     """The setting that `read` reads."""
     names, out = [s.name for s in sections], []
+    whole = [*range(len(names) if recorded is None else recorded)]
     for use in uses:
         for lone in (True, False):                   # a name with a comma in it needs a line to itself
             at = [i for i in use.where if ("," in names[i]) == lone]
             places = [label_of(i, names) + end for i in at for end in ([told(c) for c in use.cuts[i]] if i in use.cuts else [""])]
-            if len(at) == len(names) > 1 and not use.cuts and not lone:
-                places = ["all"]
+            if len(whole) > 1 and at[:len(whole)] == whole and not use.cuts and not lone:
+                places[:len(whole)] = ["all"]
             for places in [[x] for x in places] if lone else [places] if at else []:
                 how = [use.warp] * bool(use.warp) + ["own key"] * use.stay + [f"{use.view} only"] * bool(use.view) + [f"{use.bpm:g} bpm"] * bool(use.bpm)
                 out.append(f"{escaped(use.what)}{f' > {use.group}' if use.group else ''} @ {', '.join(places)}" + (f" ({', '.join(how)})" if how else ""))
@@ -176,17 +180,18 @@ def label_of(i, names):
     return names[i] + (f" #{nth}" if nth > 1 else "")
 
 
-def moved(text, old, new, was):
-    """(the setting, what has no place any more) once the sections are `new`. `was` says which of the `old` ones they were."""
+def moved(text, old, new, was, recorded=(None, None)):
+    """(the setting, what has no place any more) once the sections are `new`. `was` says which of the `old` ones they were,
+    and `recorded` how many of the old and of the new ones aren't empty."""
     made = [[sb.Section(n, 1, (4, 4)) for n in names] for names in (old, new)]
     try:
-        uses, lost = read(text, made[0], "", False)
+        uses, lost = read(text, made[0], "", False, recorded[0])
     except sb.BuildError:
         return "", [text]
     for use in uses:
         lost += [f"{use.name} @ {old[i]}" for i in use.where if i not in was]
         use.where, use.cuts = [k for k, i in enumerate(was) if i in use.where], {k: use.cuts[i] for k, i in enumerate(was) if i in use.cuts}
-    return said([u for u in uses if u.where], made[1]), lost
+    return said([u for u in uses if u.where], made[1], recorded[1]), lost
 
 
 def spot(name, sections):

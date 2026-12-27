@@ -211,7 +211,8 @@ In `song.txt` or on a setlist line it's `loops`:
 loops: neroli > loops @ Verse 1, Chorus #2; Loops/shaker 72bpm.wav > perc @ all (beats); Altar > drones @ Bridge (session only)
 ```
 
-`Verse 1 bars 3-6` is only part of a section, `Verse 1 bar 3` is one bar, and `Verse 1 bars
+`all` is every section that was recorded. For an empty one you added, write its name too:
+`all, Break`. `Verse 1 bars 3-6` is only part of a section, `Verse 1 bar 3` is one bar, and `Verse 1 bars
 3.2-6.1` goes from beat 2 of bar 3 to the end of beat 1 of bar 6.
 
 In the brackets you can put `beats` or `complex`, `own key`, a tempo such as `72 bpm`, and
@@ -401,6 +402,50 @@ use `cues: make`.
 
 In the app you can also click a section on the Setlist tab and move, copy, fade or
 remove it there. That changes the song in this setlist only.
+
+## Longer, shorter and empty sections
+
+Pull the end of a section to make it longer or shorter, a bar at a time. The rest of the
+song moves along, and Escape puts it back. Or click the section and type its **Length**.
+
+A shorter section stops early. A longer one has bars that nobody recorded, so you pick what
+fills them:
+
+- **Repeat the last bars** plays the end of the section again. You can pick how many bars go
+  round.
+- **Let it ring out** lets the last notes fade over one bar. The rest is only the click.
+- **Stay empty** stops the stems there.
+
+**Add section** puts an empty section after the one you clicked. You can also drag the button
+to any spot, such as between two songs in a setlist. It has a click, a marker and its name
+called, and you can give it a name, a length, cues and loops. To take a section out, click it
+and press Delete, or use **Remove**.
+
+The click goes on through all of it. Where the click comes from the multitrack, those bars
+use other bars of it in the same time and tempo. If there are none, they get the click you
+chose in Settings.
+
+In `song.txt` it looks like this:
+
+```text
+Arrangement:
+Verse 1 play 6 bars
+Chorus play 12 bars repeat 2 bars
+Break empty 4 bars
+Bridge play 8 bars ring out
+Chorus #2 play 12 bars then empty
+Drums empty 2 bars 6/8 fade in 1 bar
+Break
+```
+
+Without a number, `repeat` uses as many of the last bars as it can. Lengths count in the
+section's own time signature. An empty section is in the song's first one, unless you write
+another. Its name alone plays it again, just as long.
+
+If you change a section's length in Ableton itself, sync leaves that song the way you made it
+there, but the app doesn't learn the new length. To have it in both, do it in the app, then
+sync. If you also change that song's sections in the app, sync asks before it puts the app's
+version back.
 
 ## Crossing over into the next song
 

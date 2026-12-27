@@ -307,7 +307,11 @@ class Loops(Base):
         song = "Ant | arrangement: Intro; Break empty 2 bars; Verse play 6 bars; Chorus play 2 bars"
         _, got = self.set("RIMS > perc @ Break, Verse bars 5-6; neroli > loops @ all; Altar > drones @ Break bar 2, Chorus", song)
         at = lambda name: [(a, b) for a, b, _ in got[name]]
-        self.assertEqual((at("RIMS > perc"), at("neroli > loops"), at("Altar > drones")), ([(12, 20), (36, 44)], [(4, 52)], [(16, 20), (44, 52)]))
+        self.assertEqual((at("RIMS > perc"), at("neroli > loops"), at("Altar > drones")), ([(12, 20), (36, 44)], [(4, 12), (20, 52)], [(16, 20), (44, 52)]))
+        _, got = self.set("neroli > loops @ all, Break", song)      # an empty section stays empty until you name it
+        self.assertEqual(at("neroli > loops"), [(4, 52)])
+        heard = sb.read_setlist(None, self.dir / "Songs", f"{song} | loops: neroli > loops @ Break, all; Altar > drones @ all")[0]
+        self.assertEqual(loops.said(heard.loops, heard.known, len(heard.sections)), "neroli > loops @ all, Break; Altar > drones @ all")
         self.assertEqual(sb.read_setlist(None, self.dir / "Songs", f"{song} | loops: RIMS > perc @ Break bar 3")[0].lost_loops, ["RIMS @ Break bar 3"])
 
     def test_moving_part_of_a_section(self):

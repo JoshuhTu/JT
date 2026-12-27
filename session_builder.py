@@ -226,7 +226,8 @@ def read_order(path, lines, sections, empty):
             name = name[:m.start()]
         i, bars, fill, again, known = None, 0, "", 0, sections + empty
         with contextlib.suppress(BuildError):        # a section may be called 'Vamp play 2'
-            i = find_section(name, sections, where)
+            i = find_section(name, known, where)
+            bars = 0 if i < len(sections) else known[i].bars     # one they made up, again
         if i is None and (m := EMPTY.fullmatch(name)):
             bars, sig = number(m["bars"], "A section's bar count", 1, 999, whole=True), parse_sig(m["sig"]) if m["sig"] else sections[0].sig
             k = next((k for k, s in enumerate(empty) if s.name.lower() == m["name"].lower()), len(empty))
@@ -537,7 +538,7 @@ def read_song(folder, overrides=None):
     found = find_stems(from_session().audio(folder) if view == "session" else folder)
     stems = leave_out(found, get("leave out"), path)
     placed, misplaced = read_placed(get("my cues"), room, path)
-    loops_in, lost_loops = loop_tools().read(get("loops"), room, path) if get("loops") else ([], [])
+    loops_in, lost_loops = loop_tools().read(get("loops"), room, path, recorded=len(sections)) if get("loops") else ([], [])
     return Song(folder=folder, title=get("title", folder.name), bpm=bpm,
                 original_bpm=number(get("original bpm", str(bpm)), "original bpm", 20, 999),
                 transpose=transpose,

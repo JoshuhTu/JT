@@ -425,6 +425,8 @@ class BuildTests(Case):
                          [T(2, None, 1.0, 12, "", 3), T(1), T(1, bars=1), T(0, bars=5, fill="then empty"), T(0, fill="ring out")])
         song = read("Break empty 4 bars\nVerse\nbreak empty 2 bars 3/4\nOut empty 1 fade in 1 bar", "my cues: Go @ Break bar 2\n")
         self.assertEqual(([t.i for t in song.order], song.empty, song.placed), ([3, 0, 3, 4], [sb.Section("break", 2, (3, 4)), sb.Section("Out", 1, (4, 4))], [(3, 3, "Go")]))
+        # Its name alone is as long as the time before.
+        self.assertEqual([(t.i, t.bars) for t in read("Break empty 4 bars\nVerse\nBreak\nBREAK empty 2 bars\nbreak fade in 1 bar").order], [(3, 4), (0, 0), (3, 4), (3, 2), (3, 2)])
         self.assertEqual(read("Verse play 9 bars\nVerse", "my cues: Go @ Verse bar 9; No @ Verse bar 10\n").misplaced, ["No @ Verse bar 10"])
         for text, says in (("Nope play 4 bars", "no section 'Nope'"), ("Verse play 0 bars", "bar count"), ("Break empty 4 bars 4/5", "time"), ("Verse play lots", "no section")):
             with self.assertRaisesRegex(sb.BuildError, says):
@@ -437,6 +439,8 @@ class BuildTests(Case):
         self.assertEqual([(s.name, s.bars) for s in sb.rearrange(one)[0].sections], [("A", 4), ("Out", 2)])
         self.assertEqual((one.placed, one.misplaced), ([(2, 0, "Go")], []))     # it's still in the song, just not in this set
         self.assertEqual([(s.name, s.bars) for s in sb.rearrange(two)[0].sections], [("B", 2), ("Break", 1)])
+        (self.dir / "set.txt").write_text("Own | arrangement: Break; A\n")                      # as long as the song has it
+        self.assertEqual([(s.name, s.bars) for s in sb.rearrange(sb.read_setlist(self.dir / "set.txt", self.dir / "Songs")[0])[0].sections], [("Break", 3), ("A", 2)])
 
     def test_crossover_after_a_longer_ending(self):
         stems, body = ("Drums.wav",), "bpm: 120\nstem lead-in: 1 bar\nSections:\nA 4\nB 4\n"
