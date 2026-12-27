@@ -483,6 +483,40 @@ Chorus
 `without` takes the names of stems, as many as you like. With `bars` it's only those bars of the
 section.
 
+**Change how loud a track is in one section.** Click its audio in that section and move **Volume
+here**, from -24 to +12 dB. In a file that's `Chorus with Drums -6 dB, Bass +2 dB`, before any
+`without`.
+
+## Sections from other songs
+
+**From a song…**, next to **Add section**, shows the sections of any song in your `Songs` folder.
+Click one to add it after the section you picked, or drag it to where you want it. The arrow plays
+it the way it will sound here. On the Setlist tab you can also drag a section from one song onto
+another. It's copied, so the first song stays as it was.
+
+It plays in the key and at the tempo of the song you put it in. Drums keep their pitch. The closer
+the two keys and tempos are, the better it sounds, and the app says when the tempos are more than
+20% apart. Its stems go on the tracks with the same names, or on new ones. Its fades, volumes,
+loops, cues and empty tracks come along, and you can change all of them without changing the song it
+came from.
+
+**Save section** keeps a section with everything in it, under a name you pick. You find it again
+under **From a song…**, in **Saved sections**. Each one is a small text file in the `Sections` folder
+that points to the song it came from, so keep that song. One you remove goes to `Sections/Removed`.
+
+In a file, write the song's folder after `from`:
+
+```text
+Arrangement:
+Verse 1
+Chorus #2 from Way Maker play 12 bars with Drums -6 dB
+Bridge from Way Maker without Bass bars 1-2
+```
+
+If you move or delete one of these sections in Ableton, the app picks that up like any other
+section. If the other song's folder or section gets a new name, the app shows the section as missing
+until you put it in again.
+
 ## Crossing over into the next song
 
 In a setlist, end a song with `after: crossover`. Its stems fade out while the
