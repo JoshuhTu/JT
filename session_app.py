@@ -629,7 +629,11 @@ class Desk:
                 except (OSError, subprocess.CalledProcessError):
                     raise Refused(f"I can't read '{name}'. Save it as a WAV file and try again.") from None
                 came = ready
-            if not size or sb.audio_info(came).seconds <= 0:
+            try:
+                seconds = sb.audio_info(came).seconds if size else 0
+            except sb.BuildError:
+                raise Refused(f"I can't read '{name}'. Save it as a WAV file and try again.") from None
+            if seconds <= 0:
                 raise Refused(f"'{name}' has no sound in it.")
             root.mkdir(exist_ok=True)
             with self.fetching:

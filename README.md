@@ -162,8 +162,12 @@ Session View. They use the same voice and recordings as the other cues.
 group you pick. In `song.txt` or on a setlist line it's `new tracks`:
 
 ```text
-new tracks: Pad > KEYS; Lead synth (MIDI) > SYNTH/ARP; Talkback
+new tracks: Pad > KEYS; Lead synth (MIDI) > SYNTH/ARP; Talkback; Organ (MIDI) @ Verse 2
 ```
+
+One with a section after `@` is only for that section. A MIDI track gets an empty clip each
+time the section plays, ready to play into. Live has no empty audio clips, so an audio track
+is just there to record on.
 
 Syncing adds each one once. If you rename or delete it in Ableton, it stays that way.
 
@@ -446,6 +450,38 @@ If you change a section's length in Ableton itself, sync leaves that song the wa
 there, but the app doesn't learn the new length. To have it in both, do it in the app, then
 sync. If you also change that song's sections in the app, sync asks before it puts the app's
 version back.
+
+## What plays in each section
+
+**Take a track out of one section.** Click its audio in that section and press Delete, or use
+**Take out of**. On a group, all its tracks go. Click the section to see what's out and to
+bring it back. You can also pull the ends of a stem's audio, a bar at a time, or a beat while
+you hold Command.
+
+**Put your own audio in.** Drag a file from Finder onto the spot where you want it, or click a
+section and use **Add audio…**. WAV, AIFF, MP3 and M4A work. The app copies it to the `Audio`
+folder. It plays once each time the section starts, and goes on into the next section if it's
+long. Drag it to another spot, pull its ends, or press Delete to take it out. It's warped to
+the song's tempo if you fill in **Recorded at**, or if the tempo is in the file's name.
+
+**Add a track to play or record on.** Click a section and use **Add empty track**. After you
+record in Live, syncing keeps what you played and moves it along with the section.
+
+All of it works on the Songs and the Setlist tab, in Arrangement and Session View, and you hear
+it when you press play. In a file it looks like this:
+
+```text
+loops: Audio/riser.wav @ Chorus #2 (once); Audio/crowd.wav > CHOIR @ Bridge bars 3-8 (once)
+new tracks: Lead synth (MIDI) @ Verse 2
+
+Arrangement:
+Verse 1
+Verse 2 without Drums, Bass bars 1-4
+Chorus
+```
+
+`without` takes the names of stems, as many as you like. With `bars` it's only those bars of the
+section.
 
 ## Crossing over into the next song
 

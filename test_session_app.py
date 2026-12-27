@@ -169,6 +169,7 @@ class Server(unittest.TestCase):
             code, got = drop(name, data)
             self.assertEqual(code, 400, name)
             self.assertIn("error", got)
+            self.assertNotIn(tempfile.gettempdir(), got["error"])
         self.assertEqual(drop("x.wav", b, **{"X-App": "no"})[0], 403)
         self.assertEqual(sorted(p.name for p in (self.dir / "Audio").iterdir()), sorted([path.name, path.stem + " 2.wav"]))
         self.assertEqual(self.desk.busy, 0)
