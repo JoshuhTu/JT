@@ -1527,6 +1527,20 @@ def voices():
     return sorted(found, key=lambda v: (not v[1].startswith("en"), v[1], v[0]))
 
 
+def english_voice():
+    """A voice for the cues on a Mac that's in another language, or '' when its own will do: they're English words."""
+    if not MAC:
+        return ""
+    try:
+        own = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    own, there = re.search(r"[a-z]{2,3}\b", own), [v for v, speaks in voices() if speaks.startswith("en")]
+    if not own or own[0] == "en":
+        return ""
+    return next((v for v in ("Samantha", "Daniel", "Karen", *there) if v in there), "")
+
+
 def show(path, how):
     if MAC:
         done = subprocess.run(["open"] + {"live": [], "finder": ["-R"], "text": ["-t"]}[how] + [str(path)], check=False)
@@ -1769,7 +1783,8 @@ def inside():
     ask = json.loads(FRAME.stdout.readline())
     base = Path(ask["folder"])
     if ask.get("new"):
-        tools.set_up(base)
+        tools.progress = lambda part: FRAME.say(done=round(part, 3))
+        tools.set_up(base, english_voice())
     try:
         server, desk, token = make_server(base, ask.get("port") or 0, ask.get("token"))
     except OSError:

@@ -55,12 +55,12 @@ const sections = () => page.evaluate(() => document.querySelectorAll('button.sec
   await snap(hello, 'setting up');
   page = await until('the page', () => it.windows().find((w) => w.url().includes('127.0.0.1')), 200000);
   await page.waitForSelector('text=No songs yet');
-  console.log(`--  set up in ${((Date.now() - from) / 1000).toFixed(1)} s, with ${fs.existsSync(path.join(made, 'Cues')) ? fs.readdirSync(path.join(made, 'Cues')).length : 'no'} cues`);
+  console.log(`--  set up in ${((Date.now() - from) / 1000).toFixed(1)} s, with ${fs.existsSync(path.join(made, 'Samples/Live Cues')) ? fs.readdirSync(path.join(made, 'Samples/Live Cues')).length : 'no'} cues`);
   for (const f of ['template.als', 'Songs', 'Setlists']) assert.ok(fs.existsSync(path.join(made, f)), f);
   assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, 'app.json'))).folder, made);
   await snap(page, 'no songs');
   await page.click('text=Make a practice song');
-  await page.waitForSelector('text=Ready to build');
+  await page.waitForSelector('text=Ready to build', { timeout: 60000 });
   step('it sets everything up for somebody new, and makes a song to try');
 
   await menu('Template');

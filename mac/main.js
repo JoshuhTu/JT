@@ -51,6 +51,7 @@ function start(folder, was = {}) {
       if (got.url) { clearTimeout(late); server = { child, folder, url: got.url, token: got.token }; ok(server); }
       if (got.pick) pick(got);
       if (got.home) moveHome();
+      if (got.done && hello) hello.webContents.send('now', got);          // how far it is with setting up
       if ('last' in got) { now = got; menus(); if (panel) panel.webContents.send('now', facts()); }
     });
     child.stdin.write(JSON.stringify({ folder, ...was }) + '\n');

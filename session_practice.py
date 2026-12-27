@@ -9,7 +9,8 @@ import os
 import random
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from operator import add
+from itertools import accumulate, repeat
+from operator import add, mul
 
 NAME, BPM, RATE = "Practice Song", 72, 44100
 SECTIONS = [("Intro", 4), ("Verse 1", 8), ("Chorus", 8), ("Bridge", 8), ("Ending", 4)]
@@ -20,23 +21,27 @@ ROUND = {"Intro": ("D", "G"), "Verse 1": ("D", "Bm", "G", "A"), "Chorus": ("G", 
 
 
 @functools.lru_cache(None)
-def note(pitch, beats, tones, attack=0.01, fall=0.0):
-    """One note. `tones` are the loudness of each overtone, `fall` is how many seconds until it has mostly died away."""
-    size, step = round(beats * BEAT), 440 * 2 ** ((pitch - 69) / 12) / RATE
-    table = [sum(v * math.sin(2 * math.pi * k * i / 1024) for k, v in enumerate(tones, 1)) for i in range(1024)]
+def shape(size, attack, fall):
+    """How loud a note is at each sample, from start to end."""
     rise, end = max(1, round(attack * RATE)), round(0.02 * RATE)
-    out = [table[int(i * step * 1024) & 1023] for i in range(size)]
-    if fall:
-        slow = math.exp(-1 / (fall * RATE))
-        level = 1.0
-        for i in range(size):
-            out[i] *= level
-            level *= slow
+    out = list(accumulate(repeat(math.exp(-1 / (fall * RATE)), size - 1), mul, initial=1.0)) if fall else [1.0] * size
     for i in range(min(rise, size)):
         out[i] *= i / rise
     for i in range(min(end, size)):
         out[-1 - i] *= i / end
     return out
+
+
+@functools.lru_cache(None)
+def note(pitch, beats, tones, attack=0.01, fall=0.0):
+    """One note. `tones` are the loudness of each overtone, `fall` is how many seconds until it has mostly died away."""
+    size, wave_long = round(beats * BEAT), RATE / (440 * 2 ** ((pitch - 69) / 12))
+    # Working out every sample is slow. A few dozen waves come out at almost a whole number of samples, so those repeat.
+    many = min(range(20, 61), key=lambda n: abs(n * wave_long - round(n * wave_long)) / n)
+    long = round(many * wave_long)
+    turn = 2 * math.pi * many / long
+    loop = [sum(v * math.sin(turn * k * i) for k, v in enumerate(tones, 1)) for i in range(min(long, size))]
+    return list(map(mul, loop * (size // len(loop) + 1), shape(size, attack, fall)))
 
 
 @functools.lru_cache(None)
@@ -65,8 +70,8 @@ def mixed(parts):
     for beat, sound, loud in parts:
         at = round(beat * BEAT)
         sound = sound[:BAR - at]
-        bar[at:at + len(sound)] = map(add, bar[at:at + len(sound)], [loud * x for x in sound])
-    return array.array("h", [max(-32767, min(32767, round(32767 * x))) for x in bar])
+        bar[at:at + len(sound)] = map(add, bar[at:at + len(sound)], map(mul, sound, repeat(loud)))
+    return array.array("h", map(int, map(mul, bar, repeat(32767 / max(1, max(bar), -min(bar))))))
 
 
 def drums(section, chord, n):
@@ -114,9 +119,11 @@ def stem(path, play):
         for name, bars in SECTIONS:
             for n in range(bars):
                 chord = ROUND[name][n % len(ROUND[name])]
-                if (name, chord) not in made:
-                    made[name, chord] = mixed(play(name, chord, n))
-                w.writeframes(made[name, chord].tobytes())
+                parts = play(name, chord, n)
+                same = tuple((beat, id(sound), loud) for beat, sound, loud in parts)      # many bars are the same as one before
+                if same not in made:
+                    made[same] = mixed(parts).tobytes()
+                w.writeframes(made[same])
     os.replace(spare, path)
 
 

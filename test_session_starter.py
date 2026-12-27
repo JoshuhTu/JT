@@ -126,6 +126,17 @@ class SetUp(unittest.TestCase):
             full = ref.find("Path").get("Value")
             self.assertTrue(not full or Path(full).is_file(), full)
 
+    def test_cues_in_english_on_a_mac_that_is_not(self):
+        said = lambda *languages: mock.patch.object(app.subprocess, "run", return_value=mock.Mock(stdout="(\n    " + ",\n    ".join(f'"{x}"' for x in languages) + "\n)\n"))
+        with mock.patch.object(app, "MAC", True), mock.patch.object(app, "voices", return_value=[["Daniel", "en_GB"], ["Moira", "en_IE"], ["Anna", "de_DE"]]):
+            for languages, voice in ((("en-US", "de-DE"), ""), (("de-DE", "en-US"), "Daniel"), (("zh-Hans-US",), "Daniel"), ((), "")):
+                with said(*languages):
+                    self.assertEqual(app.english_voice(), voice, languages)
+        tools.set_up(self.base, "Daniel")
+        self.addCleanup(sb.sounds.update, {**sb.sounds, "voice": ""})
+        sb.use_sounds(self.base)
+        self.assertEqual((sb.sounds["voice"], sb.sounds["click"]), ("Daniel", "beep"))
+
     def test_what_is_there_already_stays(self):
         mine = self.base / "Songs/One/song.txt"
         mine.parent.mkdir(parents=True)

@@ -8,6 +8,7 @@ import array
 import copy
 import datetime
 import gzip
+import json
 import os
 import re
 import shutil
@@ -184,7 +185,10 @@ class Template:
                 os.replace(spare, path)
             return sb.audio_info(path)
         with ThreadPoolExecutor(4) as pool:
-            sounds = [(n, a) for n, a in zip(names, pool.map(sound, names)) if a]
+            sounds = []
+            for n, a in zip(names, pool.map(sound, names)):
+                sounds += [(n, a)] if a else []
+                progress((names.index(n) + 1) / len(names))
         counted = self.count_clips(cues_dir, samples, list(dict.fromkeys(METERS + list(meters)))) if sounds else []
         if not sounds:
             raise sb.BuildError("There's no voice here to speak the cues, and no recordings in the 'Cues' folder.")
@@ -674,20 +678,27 @@ def bring(base, source=None, empty=False):
     return str(kept.relative_to(base)) if kept else ""
 
 
-def set_up(base):
+def progress(part):
+    """How far it is with the cues, 0 to 1. They're what takes time. The Mac app puts its own here, to show it."""
+
+
+def set_up(base, voice=""):
     """A folder to work from, for somebody who's new: places for songs and setlists, and the template that comes with the app,
-    with its cues and looping clicks. What's there already stays."""
+    with its cues and looping clicks. `voice` says the cues, or the computer's usual one. What's there already stays."""
     base = Path(base)
     for name in ("Songs", "Setlists"):
         (base / name).mkdir(parents=True, exist_ok=True)
     if (base / "template.als").exists():
         return
+    if voice and not (base / "Sounds" / "sounds.json").exists():
+        (base / "Sounds").mkdir(exist_ok=True)
+        (base / "Sounds" / "sounds.json").write_text(json.dumps({"voice": voice}), encoding="utf-8")
     bring(base)
-    for what in ({"flows": False}, {"cues": False}):
-        try:
-            prepare(base, **what, keep=False)
-        except sb.BuildError as e:                   # this computer has no voice. The Template page offers them again
-            print(e)
+    try:
+        prepare(base, keep=False)
+    except sb.BuildError as e:                       # this computer has no voice. The Template page offers the cues again
+        print(e)
+        prepare(base, cues=False, keep=False)
 
 
 def new_clicks(base):
