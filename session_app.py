@@ -221,7 +221,7 @@ def write_map(path, ask):
         told = any(len(r) > 3 for r in ask["rows"])
         kept, lost = sounds.moved(was["loops"], old_names, names, came if told else same_rows(old_names, names))
         top = [x for x in top if x.partition(":")[0].strip().lower() != "loops"] + [f"loops: {kept}"] * bool(kept)
-        gone += [lost] * bool(lost)
+        gone += [tuple(lost)] * bool(lost)           # and these are loops
     head = [f"{k}: {v}".rstrip() for k, v in fresh.items()] + [x for x in top if x.strip()]
     try:
         while True:
@@ -721,7 +721,8 @@ class Desk:
                 if made:
                     folder.rmdir()
                 raise
-        return {"folder": str(folder), "gone": [x for x in gone if isinstance(x, str)], "cues": [n for x in gone if isinstance(x, list) for n in x]}
+        return {"folder": str(folder), "gone": [x for x in gone if isinstance(x, str)], "cues": [n for x in gone if isinstance(x, list) for n in x],
+                "loops": [n for x in gone if isinstance(x, tuple) for n in x]}
 
     # ---- the click and the cues
 
