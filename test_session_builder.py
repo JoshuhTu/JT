@@ -525,6 +525,13 @@ class BuildTests(Case):
         (self.dir / "Songs/Way Maker (Live)/song.txt").write_text("bpm: 80\nkey: D\nSections:\nChorus 2\nArrangement:\nChorus\nVerse from Mine\n")
         self.build(folder, "Mine")
 
+    def test_an_empty_section_called_like_one_from_another_song(self):
+        self.lender()
+        song = sb.read_song(self.song("Mine", "bpm: 80\nkey: D\nSections:\nVerse 2\nArrangement:\nChorus from Way Maker (Live)\nVerse\nChorus empty 4 bars\n"
+                                              "Chorus from Way Maker (Live)\nChorus empty 1 bar\n"))
+        self.assertEqual([(s.called, s.bars, bool(s.song)) for s in song.empty], [("Chorus from Way Maker (Live)", 4, True), ("Chorus", 1, False)])
+        self.assertEqual([t.i for t in song.order], [1, 0, 2, 1, 2])
+
     def test_sections_from_another_song_at_the_edges(self):
         self.lender()
         # The end of a song doesn't ring on into another one, and nothing of the other song plays before its first section does.
@@ -532,7 +539,14 @@ class BuildTests(Case):
                            ("Drums.wav",), seconds=30)
         root = self.build(folder, "Mine")
         times = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value"))) for c in self.tracks(root)[t].iter("AudioClip")]
-        self.assertEqual(times("Drums"), [(4, 12), (12, 20), (20, 28)])
+        fades = lambda: [float(c.find("Fades/FadeOutLength").get("Value")) for c in self.tracks(root)["Drums"].iter("AudioClip")]
+        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [1, 1, 1]))
+        # As the last thing in the song, its own ending isn't faded.
+        path = folder / "song.txt"
+        path.write_text(path.read_text().replace("Break empty 2\n", ""))
+        root = self.build(folder, "Mine 2")
+        self.assertEqual((times("Drums"), fades()), ([(4, 12), (12, 20), (20, 28)], [1, 1, 0]))
+        path.write_text("bpm: 100\nkey: C\nstem lead-in: 1 bar\nSections:\nVerse 2\nArrangement:\nIntro from Way Maker (Live)\nVerse\nEnd from Way Maker (Live)\nBreak empty 2\n")
         # Over a crossover it plays under the next song's count-in like its own ending would.
         (self.dir / "S.txt").write_text("Mine | arrangement: Verse; End from Way Maker (Live) | after: crossover\nMine\n")
         root = self.build(self.dir / "S.txt", "S")

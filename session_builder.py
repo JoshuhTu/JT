@@ -349,7 +349,7 @@ def read_order(path, lines, sections, empty, lend=None):
             bars = 0 if i < len(sections) or known[i].song else known[i].bars     # one they made up, again
         if i is None and (m := EMPTY.fullmatch(name)):
             bars, sig = number(m["bars"], "A section's bar count", 1, 999, whole=True), parse_sig(m["sig"]) if m["sig"] else sections[0].sig
-            k = next((k for k, s in enumerate(empty) if s.name.lower() == m["name"].lower()), len(empty))
+            k = next((k for k, s in enumerate(empty) if s.called.lower() == m["name"].lower()), len(empty))
             empty[k:k + 1] = [Section(m["name"], bars, sig)]
             i, known = len(sections) + k, sections + empty
         elif i is None:
@@ -535,9 +535,12 @@ def steady_click(song, plays, n, sig, bpm):
     return None
 
 
-def pieces_of(song, plays, role="stem"):
-    """(the pieces of the recording a stem, click or cues track plays, [(at, beats)] that a click has nothing for)."""
-    end, long = sum(s.beats for s in song.sections), sum(p.section.beats for p in plays)
+def pieces_of(song, plays, role="stem", long=None):
+    """(the pieces of the recording a stem, click or cues track plays, [(at, beats)] that a click has nothing for).
+
+    `long` is where the song they play in ends, when that's another one.
+    """
+    end, long = sum(s.beats for s in song.sections), sum(p.section.beats for p in plays) if long is None else long
     tempos, out, bare = tempos_of(song, plays), [], []
     for n, p in enumerate(plays):
         t, bar, mine = p.turn, bar_beats(p.section.sig), len(out)
@@ -2722,7 +2725,8 @@ def add_guest(live, song, guest, plays, shelf, start, overlap, say):
     pace, bpm = guest.original_bpm, {b for _, b in tempos_of(song, plays_of(song))}
     if max(max(b / pace, pace / b) for b in bpm) > 1.2:
         say(f"{what} was recorded at {pace:g} BPM, a long way from this song's tempo, so listen to how it sounds.")
-    pieces, quiet, loud = pieces_of(guest, plays)[0], silences(guest, plays), louder(guest, plays)
+    pieces = pieces_of(guest, plays, long=sum(p.section.beats for p in plays_of(song)))[0]
+    quiet, loud = silences(guest, plays), louder(guest, plays)
     if overlap and pieces and plays[-1].turn.fade_out is None and near(pieces[-1].at + pieces[-1].beats, plays[-1].at + plays[-1].section.beats):
         pieces[-1].fade_out = overlap
     lead_sec, lead = lead_in(guest, guest.original_bpm / guest.bpm)
