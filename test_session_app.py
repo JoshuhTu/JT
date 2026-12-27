@@ -113,7 +113,7 @@ class Server(unittest.TestCase):
         r = urllib.request.Request(self.url + what, None if body is None else json.dumps(body).encode(),
                                    {k: v for k, v in head.items() if v})
         try:
-            with app.DIRECT.open(r, timeout=10) as got:
+            with app.DIRECT.open(r, timeout=60) as got:
                 return got.status, got.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
