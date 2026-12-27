@@ -128,7 +128,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await it.answer([path.join(mine, 'Songs')], 'Use “My Songs é”');
   await hello.click('text=Choose another…');
   page = await it.page('127.0.0.1');
-  page.on('dialog', (d) => console.log('    the page asks: ' + d.type() + ' ' + d.message()));      // the app answers those itself
+  page.on('dialog', (d) => { if (d.type() === 'beforeunload') return; console.log('    the page asks: ' + d.message()); d.dismiss().catch(() => {}); });      // the app answers the first kind itself
   await page.waitForSelector('text=Grace');
   assert.equal((await it.asked()).length, 2);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'app.json'))).folder, mine);
@@ -231,6 +231,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
       keys('key code 49');
       await until('Space stops', async () => !(await moves()));
       const at = page.url();
+      keys('key code 125'); keys('key code 125');                         // down to a track
       keys('keystroke "r" using command down');
       await until('Command-R renames', () => page.evaluate(() => /name$/.test(document.activeElement.id)));
       keys('keystroke "d" using command down');
@@ -242,7 +243,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
       await page.waitForSelector('h2:has-text("Your template")');
       keys('keystroke "1" using command down');
       await page.waitForSelector('.disp:has-text("Hope")');
-      step('Space, Command-R and Command-1 to 3 work, and the keys wait while you type');
+      step('Space, the arrows, Command-R and Command-1 to 3 work, and the keys wait while you type');
     }
   }
   await page.click('.top button:has-text("Save")');
