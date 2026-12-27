@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 import session_builder as sb
 import session_busses
+import session_folders
 from session_loops import MORE, lane_in, on_lane
 from session_sync import envelope, points_of, value, value_at
 
@@ -493,6 +494,50 @@ class Template:
         if not any(value(s, "Name").strip().upper() == PADS for s in self.live.iterfind("Scenes/Scene")):
             self.add_scenes([(PADS, 23, None, None)] + [(f"{k} PAD", 22, None, None) for k in KEYS] + [("ANY KEY", 23, None, None)], fresh)
         return [name for name, *_ in missing]
+
+    def new_group_name(self, name, but=None):
+        name = session_busses.good_name(name, "group")
+        if lane_in(name) and (but is None or lane_in(self.name(but)) != lane_in(name)):
+            raise sb.BuildError(f"A group called {name} is for the loops you play live. You can add those on the Template tab.")
+        if any(g is not but and self.name(g).strip().lower() == name.lower() for g in self.tracks.findall("GroupTrack")):
+            raise sb.BuildError(f"There's already a group called {name}.")
+        return name
+
+    def add_group(self, name, bus=""):
+        """A group for stems, with one empty track in it. It plays into the bus you say."""
+        name, busses = self.new_group_name(name), session_busses.Busses(self)
+        kind, groups = busses.kind(), busses.groups()
+        like = ([g for g in groups if not lane_in(self.name(g))] or groups)[-1:]
+        inner = next((t for t in self.tracks.findall("AudioTrack") if value(t, "DeviceChain/AudioOutputRouting/Target") == "AudioOut/GroupTrack"
+                      and not self.is_tool(t)), None)
+        if not like or inner is None:
+            raise sb.BuildError("There's no group in your template to copy. Make one in Ableton first.")
+        used = {value(g, "Color") for g in groups}
+        color = next((c for c in session_folders.COLORS if str(c) not in used), session_folders.COLORS[len(groups) % len(session_folders.COLORS)])
+        group = self.clone(like[0], name, self.top(like[0]))
+        for path, v in (("Color", color), ("TrackUnfolded", True), ("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0), ("DeviceChain/Mixer/Speaker/Manual", True)):
+            sb.val(group, path, v)
+        track = self.clone(inner, name, group)
+        self.quiet(track)
+        for path, v in (("Color", color), ("TrackGroupId", group.get("Id")), ("DeviceChain/Mixer/Speaker/Manual", True)):
+            sb.val(track, path, v)
+        if kind in ("returns", "audio"):
+            busses.change(kind, {name: bus or session_busses.usual(name)})
+
+    def rename_group(self, group, name):
+        name = self.new_group_name(name, group)
+        if lane_in(self.name(group)) != lane_in(name):
+            raise sb.BuildError(f"{self.name(group)} is where your loops go, and I find it by that name. Keep the word {lane_in(self.name(group))} in it.")
+        for path in ("Name/EffectiveName", "Name/UserName"):
+            sb.val(group, path, name)
+
+    def remove_group(self, group):
+        if not spare_group(self, group):
+            raise sb.BuildError(f"There's something of yours in {self.name(group)}, so take it out in Ableton.")
+        if sum(not lane_in(self.name(g)) for g in session_busses.Busses(self).groups()) < 2:
+            raise sb.BuildError("Your template needs a group for stems, so this one has to stay.")
+        for t in [t for t in self.tracks if t is group or self.parent(t) == group.get("Id")]:
+            self.tracks.remove(t)
 
     def drop_groups(self, keep):
         """Take out the groups for instruments that aren't in `keep`, with the tracks in them."""
@@ -1028,6 +1073,54 @@ def pick_guide(base):
         sb.use_sounds(base)
         found = sb.packs()["voices"]
     return found.get(sb.sounds["pack"], ("",))[0]
+
+
+def spare_group(live, group):
+    """Whether a group for stems can go: nothing is on it or in it."""
+    inside = [t for t in live.tracks if live.parent(t) == group.get("Id")]
+    return not lane_in(live.name(group)) and all(session_folders.Folders.bare(t) for t in inside) \
+        and not any(t.findall("DeviceChain/DeviceChain/Devices/*") for t in [group, *inside])
+
+
+def edit_routing(base, ask):
+    """One change to the busses or the groups of your template. Returns where the old one went.
+
+    {"bus": name, ...} or {"group": name, ...}, with one of "rename": new name, "add": True, "remove": True, and for a bus "out".
+    A new group can have a "to": the bus it plays into."""
+    base, path = Path(base), Path(base) / "template.als"
+    job, homes = Template(path), lambda live: {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}
+    busses, before, kept = session_busses.Busses(job), homes(job.pattern), sb.kept_groups(path)
+    if "bus" in ask:
+        name = str(ask["bus"])
+        if ask.get("rename") is not None:
+            busses.rename(name, ask["rename"])
+        elif ask.get("add"):
+            busses.add(name)
+        elif ask.get("remove"):
+            busses.remove(name)
+        else:
+            busses.send_out(name, ask.get("out"))
+    elif ask.get("add"):
+        job.add_group(ask["group"], str(ask.get("to") or ""))
+    else:
+        group = next((g for g in busses.groups() if job.name(g) == ask["group"]), None)
+        if group is None:
+            raise sb.BuildError(f"There's no group called {ask['group']} in your template any more.")
+        if ask.get("remove"):
+            job.remove_group(group)
+        else:
+            job.rename_group(group, ask.get("rename") or "")
+            old, new = ask["group"].strip(), job.name(group)
+            others = {k: v for k, v in kept.get("renamed", {}).items() if k.lower() != new.lower()}
+            kept["renamed"] = {**others, **({old: new} if old.lower() != new.lower() else {})}
+    saved = job.save()
+    if ask.get("rename") is not None and "group" in ask:
+        after = homes(sb.LiveSet(path))              # what it was for stays its job, whatever it's called now
+        kept.update({f: new for f, g in before.items() if g == ask["group"] and after.get(f) != new and f not in kept})
+        spare = base / ".groups.part.json"
+        spare.write_text(json.dumps({k: v for k, v in kept.items() if v}, indent=1), encoding="utf-8")
+        os.replace(spare, base / "groups.json")
+    return str(saved.relative_to(base)) if saved else ""
 
 
 def tempo_scenes(live):

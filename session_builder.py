@@ -918,14 +918,22 @@ def family(name):
     return next((f for f, these in FAMILIES if these & found), "")
 
 
-def picked_groups(template):
-    """{family: group}: where you said each kind of instrument goes in your template. NO_GROUP is an answer too."""
+def kept_groups(template):
+    """What you said about your groups, in groups.json: {family: group}, with in "stems" the group for a stem of one
+    name, and in "renamed" what a group was called before."""
     folder = template.parent.parent if template.parent.name == "Templates" else template.parent
     try:
         kept = json.loads((folder / "groups.json").read_text(encoding="utf-8"))
-        return {f: kept[f] for f, _ in FAMILIES if isinstance(kept.get(f), str) and kept[f].strip()}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError):
         return {}
+    good = lambda box: {k: v for k, v in box.items() if isinstance(v, str) and k.strip() and v.strip()} if isinstance(box, dict) else {}
+    return {**good(kept), **{k: got for k in ("stems", "renamed") for got in [good(kept.get(k))] if got}} if isinstance(kept, dict) else {}
+
+
+def picked_groups(template):
+    """{family: group}: where you said each kind of instrument goes in your template. NO_GROUP is an answer too."""
+    kept = kept_groups(template)
+    return {f: kept[f] for f, _ in FAMILIES if f in kept}
 
 
 CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
@@ -1584,7 +1592,9 @@ class LiveSet:
         self.empties = []                            # and the empty clips on your own MIDI tracks
         self.sketch = False                         # note the clips, but leave the set alone
         self.homes = {}                             # {label: track} that beat matching by name
-        self.picks = picked_groups(template or path)
+        self.picks, kept = picked_groups(template or path), kept_groups(template or path)
+        self.named = {track_key(name): group for name, group in kept.get("stems", {}).items()}
+        self.renamed = {old.strip().lower(): new for old, new in kept.get("renamed", {}).items()}
         if not path.is_file():
             raise BuildError(f"There's no {path.name} in '{path.parent}'. The app's Template page can put one there.")
         try:
@@ -1999,8 +2009,19 @@ class LiveSet:
         return home is not None and not self.name(home).islower() and self.parent(track) != home.get("Id")
 
     def named_group(self, name):
-        same = [g for g in self.groups() if self.name(g).strip().lower() == name.strip().lower()]
-        return next((g for g in same if self.name(g).strip() == name.strip()), same[0] if same else None)
+        for name in self.also_called(name.strip()):  # a song can ask for it by a name it had before, or got later
+            same = [g for g in self.groups() if self.name(g).strip().lower() == name.lower()]
+            if same:
+                return next((g for g in same if self.name(g).strip() == name), same[0])
+        return None
+
+    def also_called(self, name):
+        """This name of a group, and the others it has had, in the app."""
+        names = [name]
+        for n in names:
+            near = [self.renamed.get(n.lower(), ""), *(old for old, new in self.renamed.items() if new.strip().lower() == n.lower())]
+            names += [x.strip() for x in near if x and x.strip().lower() not in [q.lower() for q in names]]
+        return names
 
     def copied(self, track, name):
         """A new track like this one."""
@@ -2062,7 +2083,8 @@ class LiveSet:
     def asked(self, label, group=""):
         """(the group you want this stem in, whether you want it in none)"""
         if not group and kind(label) == "stem":
-            group = self.picks.get(family(label), "")
+            key = track_key(label)
+            group = self.named.get(key) or key[-1:] and key[-1].isdigit() and self.named.get(key[:-1]) or self.picks.get(family(label), "")
         return self.named_group(group) if group and group.lower() != NO_GROUP else None, group.lower() == NO_GROUP
 
     def alike(self, label, asked=None, apart=False, midi=False):

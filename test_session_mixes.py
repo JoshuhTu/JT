@@ -91,7 +91,7 @@ class Practice(unittest.TestCase):
         self.make(goal, ["../../../out", "..", "AC/DC/x: y", "Same/a", "same/A"])
         self.assertEqual(sorted(f.lower() for f in self.files(goal)),      # on a Mac, Same and same are one folder
                          ["ac/dc x y.wav", "same/a 2.wav", "same/a.wav", "untitled.wav", "untitled/out.wav"])
-        self.assertTrue(all(goal in p.resolve().parents for p in goal.rglob("*")))
+        self.assertTrue(all(goal.resolve() in p.resolve().parents for p in goal.rglob("*")))      # a Mac's temporary folder is a link
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Practice Mixes"])
         (goal / mixes.LIST).write_text(json.dumps({"../../keep.txt": [4, 0], "/etc/hosts": [1, 1]}))
         (self.dir / "keep.txt").write_text("keep")

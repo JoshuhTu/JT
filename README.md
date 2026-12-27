@@ -426,6 +426,19 @@ Under it you choose which bus each group goes to. Your click and guide keep a bu
 their own. When you change the way, a bus takes its effects, fader and output along,
 and the template from before goes into `Backup`.
 
+**Settings** has all of it in one place, under **Busses and routing**:
+
+- **Busses**: rename one by typing over its name, add one, and choose where it plays,
+  Main or a pair of outputs. **Remove** is there when nothing plays into it.
+- **Groups**: rename and add those too, and pick the bus for each. The groups for
+  loops you play live keep their names, because the app finds them by name.
+- **Stems**: which group each kind of stem goes to, and any stem by its own name,
+  such as `Aux Perc` to `BRASS`.
+
+This changes `template.als`, so close it in Ableton first. Songs that ask for a group
+by the name it had before still find it. What you said about stems and names is kept
+in `groups.json`, next to your template.
+
 A setlist can have other busses than your template: choose them next to **In Ableton**
 on the **Setlist** tab before you build.
 

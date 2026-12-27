@@ -11,6 +11,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import session_app as app
 import session_builder as sb
 import session_busses
 import session_scenes as scenes
@@ -29,7 +30,7 @@ def where(live, busses):
     return {live.name(g): live.name(bus) if (bus := busses.bus_of(g)) is not None else value(g, f"{OUT}/Target") for g in busses.groups()}
 
 
-class Kinds(Case):
+class Checks(Case):
     def job(self):
         path = self.dir / "template.als"
         shutil.copyfile(STARTER, path)
@@ -51,6 +52,8 @@ class Kinds(Case):
             if value(t, f"{OUT}/Target").startswith("AudioOut/Track."):
                 self.assertIn(value(t, f"{OUT}/Target").split(".")[1].split("/")[0], ids)
 
+
+class Kinds(Checks):
     def test_every_way_and_back(self):
         job = self.job()
         self.assertEqual(session_busses.Busses(job).kind(), "group")
@@ -101,6 +104,187 @@ class Kinds(Case):
             track = live.track(stem)
             home = next((live.name(g) for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), "")
             self.assertNotEqual(home, sb.BUSSES, stem)
+
+
+class Routing(Checks):
+    """The busses and groups you name, add and send places yourself."""
+    def setUp(self):
+        super().setUp()
+        self.path = self.dir / "template.als"
+
+    def start(self, kind="returns"):
+        job = self.job()
+        session_busses.Busses(job).change(kind)
+        self.path.write_bytes(job.packed())
+
+    def edit(self, **ask):
+        tools.edit_routing(self.dir, ask)
+        return self.now()
+
+    def now(self):
+        job = tools.Template(self.path)
+        self.check(job)
+        return job, session_busses.Busses(job)
+
+    def refused(self, words, **ask):
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(sb.BuildError, words):
+            tools.edit_routing(self.dir, ask)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def home(self, stem, live=None):
+        live = live or sb.LiveSet(self.path)
+        track = live.track(stem)
+        return next((live.name(g) for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), "")
+
+    def test_a_bus_gets_another_name(self):
+        for kind in ("returns", "audio"):
+            self.start(kind)
+            fed = {g for g, bus in self.now()[1].now().items() if bus == "GUITARS"}
+            job, got = self.edit(bus="GUITARS", rename=" Strings  & gtrs ")
+            self.assertEqual({g for g, bus in got.now().items() if bus == "Strings & gtrs"}, fed)
+            self.assertNotIn("GUITARS", [x["name"] for x in got.shown()])
+            says = {value(t, f"{OUT}/UpperDisplayString") for t in got.groups() if job.name(t) in fed}
+            self.assertEqual(says, {"Strings & gtrs"} if kind == "audio" else {"Sends Only"})
+            self.assertEqual(self.edit(bus="Strings & gtrs", rename="STRINGS & GTRS")[1].now()["BASS"], "STRINGS & GTRS")      # only bigger letters
+            self.refused("already a bus called vox", bus="KEYS", rename="vox")
+            for bad in ("", "A > B", "BUSSES", "no group", "TIMECODE"):
+                self.refused("", bus="KEYS", rename=bad)
+            self.refused("no bus called GUITARS", bus="GUITARS", rename="X")
+
+    def test_a_bus_you_add(self):
+        for kind in ("returns", "audio"):
+            self.start(kind)
+            _, got = self.edit(bus="BAND", add=True)
+            row = next(x for x in got.shown() if x["name"] == "BAND")
+            self.assertEqual((row["kind"], row["feeds"], row["out"], row["spare"], "BAND" in got.names()), (kind, [], "Main", True, True))
+            tools.set_busses(self.dir, kind, {"BASS": "BAND"})
+            self.refused("still in use", bus="BAND", remove=True)
+            tools.set_busses(self.dir, kind, {"BASS": "GUITARS"})
+            _, got = self.now()                      # moving a group away leaves it there, until you take it out
+            self.assertIn("BAND", [x["name"] for x in got.shown()])
+            before = got.now()
+            _, got = self.edit(bus="BAND", remove=True)
+            self.assertNotIn("BAND", [x["name"] for x in got.shown()])
+            self.assertEqual(got.now(), before)
+
+    def test_effects_keep_a_bus(self):
+        self.start()
+        job, got = self.edit(bus="BAND", add=True)
+        got.find("BAND").find("DeviceChain/DeviceChain/Devices").append(ET.Element("Reverb", Id="0"))
+        self.path.write_bytes(job.packed())
+        self.assertFalse(next(x for x in self.now()[1].shown() if x["name"] == "BAND")["spare"])
+        self.refused("effects", bus="BAND", remove=True)
+
+    def test_where_a_bus_plays(self):
+        for kind, other in (("returns", "audio"), ("audio", "returns")):
+            self.start(kind)
+            out = lambda got: {x["name"]: x["out"] for x in got.shown()}
+            _, got = self.edit(bus="VOX", out="5/6")
+            self.assertEqual((value(got.find("VOX"), f"{OUT}/Target"), out(got)["VOX"], out(got)["KEYS"]), ("AudioOut/External/S2", "5/6", "Main"))
+            tools.set_busses(self.dir, other)        # it's yours, so it stays when you go another way
+            self.assertEqual(out(self.now()[1])["VOX"], "5/6")
+            _, got = self.edit(bus="VOX", out="Main")
+            self.assertEqual((out(got)["VOX"], value(got.find("VOX"), f"{OUT}/Target")), ("Main", "AudioOut/GroupTrack" if other == "audio" else "AudioOut/Main"))
+            for bad in ("2/3", "5/7", "99/100", "", "Mars"):
+                self.refused("output", bus="VOX", out=bad)
+
+    def test_a_group_gets_another_name(self):
+        self.start()
+        self.assertEqual(self.home("Acoustic 7"), "ACOUSTIC")
+        _, got = self.edit(group="ACOUSTIC", rename="Team B")            # a name that says nothing about what's in it
+        self.assertEqual((got.now()["Team B"], self.home("Acoustic 7"), self.home("Bass 7")), ("GUITARS", "Team B", "BASS"))
+        live = sb.LiveSet(self.path)                 # a song that asks for it by its old name
+        self.assertEqual(live.name(live.named_group("acoustic")), "Team B")
+        self.edit(group="Team B", rename="AG")
+        live = sb.LiveSet(self.path)
+        self.assertEqual([live.name(live.named_group(x)) for x in ("ACOUSTIC", "Team B", "ag")], ["AG"] * 3)
+        self.assertEqual(self.home("Acoustic 7"), "AG")
+        self.edit(group="AG", rename="ACOUSTIC")     # and back
+        live = sb.LiveSet(self.path)
+        self.assertEqual([live.name(live.named_group(x)) for x in ("ACOUSTIC", "Team B", "ag")], ["ACOUSTIC"] * 3)
+        self.assertIsNone(live.named_group("Nobody"))
+        self.refused("already a group", group="BASS", rename="drums")
+        self.refused("loops you play live", group="BASS", rename="loops")
+        self.refused("where your loops go", group="drones", rename="Wide")
+        self.refused("no group called", group="Nobody", rename="X")
+
+    def test_a_version_from_before_the_new_name(self):
+        """A set you built keeps its own template, where the group still has the old name."""
+        self.start()
+        (self.dir / "Templates").mkdir()
+        old = self.dir / "Templates" / "old.als"
+        shutil.copyfile(self.path, old)
+        self.edit(group="ACOUSTIC", rename="AG")
+        live = sb.LiveSet(old)
+        self.assertEqual(live.name(live.named_group("AG")), "ACOUSTIC")
+
+    def test_a_group_you_add(self):
+        for kind, bus in (("returns", "KEYS"), ("audio", "KEYS"), ("group", "")):
+            self.start(kind)
+            job, got = self.edit(group="Horns", add=True)
+            self.assertEqual((got.kind(), self.home("Trumpets 9")), (kind, "Horns"))       # it knows what that's for
+            inside = [t for t in job.tracks if job.parent(t) == next(g for g in got.groups() if job.name(g) == "Horns").get("Id")]
+            self.assertEqual([(job.name(t), value(t, f"{OUT}/Target")) for t in inside], [("Horns", "AudioOut/GroupTrack")])
+            if bus:
+                self.assertEqual(got.now()["Horns"], session_busses.usual("Horns"))
+            self.refused("already a group", group="HORNS", add=True)
+            job, got = self.edit(group="Horns", remove=True)
+            self.assertNotIn("Horns", [job.name(g) for g in got.groups()])
+        self.start()
+        self.assertEqual(self.edit(group="Horns", add=True, to="VOX")[1].now()["Horns"], "VOX")
+
+    def test_a_group_with_something_in_it_stays(self):
+        self.start()
+        job, got = self.now()
+        group = next(g for g in got.groups() if job.name(g) == "BASS")
+        group.find("DeviceChain/DeviceChain/Devices").append(ET.Element("Reverb", Id="0"))
+        self.path.write_bytes(job.packed())
+        self.refused("something of yours", group="BASS", remove=True)
+        self.refused("something of yours", group="drones", remove=True)
+        names = [n for n in self.now()[1].now() if n not in ("BASS", "drones", "textures", "loops", "perc")]
+        self.edit(group=names[0], remove=True)
+        job, got = self.now()
+        self.assertNotIn(names[0], got.now())
+        next(g for g in got.groups() if job.name(g) == "BASS").find("DeviceChain/DeviceChain/Devices").clear()
+        self.path.write_bytes(job.packed())
+        for name in [*names[1:]]:
+            self.edit(group=name, remove=True)
+        self.refused("has to stay", group="BASS", remove=True)
+
+    def test_a_stem_you_send_somewhere(self):
+        self.start()
+        self.edit(group="Horns", add=True)
+        rules = {"Aux Perc": "Horns", "Wide Thing": "VOCALS", "Bass 3": "no group"}
+        (self.dir / "groups.json").write_text(json.dumps({"stems": rules, "bass": "KEYS"}))
+        self.assertEqual([self.home(x) for x in ("Aux Perc", "aux percussion 2", "Shaker", "Wide Thing", "Bass 3", "Bass 4")],
+                         ["Horns", "Horns", "DRUMS", "VOCALS", "", "KEYS"])
+        self.edit(group="Horns", rename="BRASS")     # what you said about it stays true
+        self.assertEqual([self.home(x) for x in ("Aux Perc", "Wide Thing", "Bass 3", "Bass 4")], ["BRASS", "VOCALS", "", "KEYS"])
+        self.edit(group="BRASS", remove=True)        # with nowhere to go, it's where it would be
+        self.assertEqual(self.home("Aux Perc"), "DRUMS")
+
+    def test_in_the_app(self):
+        self.start()
+        desk = app.Desk(self.dir)
+        got = desk.templates({"do": "routing", "bus": "GUITARS", "rename": "STRINGS"})
+        self.assertTrue((self.dir / got["backup"]).exists())
+        self.assertIn("STRINGS", [x["name"] for x in got["template"]["busses"]["list"]])
+        got = desk.groups({"stem": "Aux Perc 1", "group": "ACOUSTIC"})["template"]
+        self.assertEqual(got["stems"], {"Aux Perc 1": "ACOUSTIC"})
+        got = desk.groups({"family": "bass", "group": "ACOUSTIC"})["template"]
+        got = desk.templates({"do": "routing", "group": "ACOUSTIC", "rename": "AG"})["template"]
+        self.assertEqual((got["stems"], got["picks"]["bass"], got["renamed"]), ({"Aux Perc 1": "AG"}, "AG", {"acoustic": "AG"}))
+        got = desk.groups({"stem": "aux perc", "group": "BASS"})["template"]       # the same stem, said again
+        self.assertEqual(got["stems"], {"aux perc": "BASS"})
+        got = desk.groups({"stem": "Aux Perc", "group": ""})["template"]
+        self.assertEqual((got["stems"], got["picks"]["bass"], got["renamed"]), ({}, "AG", {"acoustic": "AG"}))
+        for ask in ({"stem": "Click", "group": "BASS"}, {"stem": "...", "group": "BASS"}, {"family": "kazoo", "group": "BASS"}):
+            with self.assertRaises(app.Refused):
+                desk.groups(ask)
+        with self.assertRaises(sb.BuildError):
+            desk.templates({"do": "routing", "bus": "STRINGS", "remove": True})
+        self.assertFalse(list(self.dir.glob(".*part*")))
 
 
 class Songs(Base):
@@ -378,6 +562,39 @@ class UntouchedOnReturns(Untouched):
 class UntouchedOnAudio(Untouched):
     busses = "audio"
     test_sync_equals_a_fresh_build = lambda self: Untouched.test_sync_equals_a_fresh_build(self, seed=23)
+
+
+class UntouchedRouted(Untouched):
+    """The same in a template with busses, groups and stems of your own."""
+    flavor, layout = "returns", "shared"
+
+    def setUp(self):
+        super().setUp()
+        for ask in ({"bus": "GUITARS", "rename": "STRINGS"}, {"bus": "BAND", "add": True}, {"bus": "BAND", "out": "3/4"}, {"group": "KEYS", "rename": "Team B"},
+                    {"group": "Horns", "add": True, "to": "BAND"}, {"group": "CHOIR", "remove": True}):
+            tools.edit_routing(self.template.parent, ask)
+        told = json.loads((self.template.parent / "groups.json").read_text())
+        (self.template.parent / "groups.json").write_text(json.dumps({**told, "stems": {"Loop": "Horns"}}))
+
+    def test_sync_equals_a_fresh_build(self, rounds=4, seed=24):
+        rng, done = random.Random(seed), 0
+        als, lines = self.make("Ant\nCat"), ["Ant", "Cat"]
+        live = self.open(als)
+        home = lambda name: next(live.name(g) for t in live.tracks if live.name(t) == name and next(t.iter("AudioClip"), None) is not None for g in live.tracks if g.get("Id") == live.parent(t))
+        self.assertEqual((home("Loop"), home("Keys 1"), home("Bass")), ("Horns", "Team B", "BASS"))
+        self.assertEqual(session_busses.Busses(live).now()["Horns"], "BAND")
+        for _ in range(rounds):
+            lines = rng.sample(lines, len(lines)) if rng.random() < .4 else [*lines, random_line(rng)][-4:]
+            text = "\n".join(lines)
+            with self.subTest(text=text):
+                try:
+                    fresh = self.make(text)
+                except sb.BuildError:
+                    continue
+                self.assertIn("notes", self.sync(als, text))
+                self.assert_same_set(als, fresh)
+                done += 1
+        self.assertGreater(done, 1)
 
 
 if __name__ == "__main__":

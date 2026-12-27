@@ -22,6 +22,7 @@ OUT = "DeviceChain/AudioOutputRouting"
 SENDS = "DeviceChain/Mixer/Sends"
 LETTERS = "ABCDEFGHIJKL"            # Live has room for twelve return tracks
 FULL = 0.7                          # a send this far up is how a track gets to its bus, and not a bit of reverb
+OUTPUTS = 32                        # as many as the page lets you pick from
 MIXER = ("DeviceChain/Mixer/Volume/Manual", "DeviceChain/Mixer/Pan/Manual", "DeviceChain/Mixer/Speaker/Manual")
 
 
@@ -34,6 +35,14 @@ def usual(name):
 def bare_name(name):
     """What a return track is called without the letter Live puts in front."""
     return re.sub(r"^[A-L]-", "", name).strip()
+
+
+def good_name(name, what):
+    """A name for a bus or a group. A song's text uses these signs, so they can't be in one."""
+    name = re.sub(r"\s+", " ", str(name)).strip()
+    if not name or len(name) > 60 or re.search(r"[;=>|#]", name) or name.lower() == sb.NO_GROUP or name.upper() == sb.BUSSES:
+        raise sb.BuildError(f"Give the {what} another name, without any of these: ; = > | #" if name else f"Give the {what} a name first.")
+    return name
 
 
 class Busses:
@@ -85,16 +94,29 @@ class Busses:
         """{group: its bus}, with the usual one for groups that have none."""
         return {self.job.name(g): self.called(bus) if bus is not None else usual(self.job.name(g)) for g in self.groups() for bus in [self.bus_of(g)]}
 
+    def every(self):
+        """All the busses there are, but not the one for timecode: return tracks, and the audio tracks in BUSSES."""
+        return self.inside() + [t for t in self.returns() if not sb.is_timecode(self.called(t))]
+
+    def shown(self):
+        """The busses as the window lists them: [{name, kind, feeds, tools, out, spare}]."""
+        at = [(self.job.name(t), self.bus_of(t), tool) for some, tool in ((self.groups(), False), (self.tools(), True)) for t in some]
+        return [{"name": self.called(b), "kind": "returns" if b.tag == "ReturnTrack" else "audio", "out": self.out_of(b), "color": int(value(b, "Color") or 13),
+                 "feeds": [n for n, to, tool in at if to is b and not tool], "tools": [n for n, to, tool in at if to is b and tool], "spare": self.spare(b)}
+                for b in self.every()]
+
     def names(self):
         """The busses to pick from: the ones you have, and the usual ones."""
-        here = list(dict.fromkeys(self.now().values()))
+        kind = self.kind()
+        here = list(dict.fromkeys([*self.now().values(), *(self.called(b) for b in self.every() if kind != "group" and not self.tools_only(b)
+                                                           and (b.tag == "ReturnTrack") == (kind != "audio"))]))
         return here + [n for n in NAMES if not any(x.upper().rstrip("S") == n.rstrip("S") for x in here)]
 
     # ---- changing them
 
     def change(self, kind, want=None):
         """`want` is {group: bus} where you want another one than usual."""
-        groups, tools, want = self.groups(), self.tools(), want or {}
+        groups, tools, want, same = self.groups(), self.tools(), want or {}, kind == self.kind()
         had = [b for b in dict.fromkeys(self.bus_of(t) for t in groups + tools) if b is not None]
         old = {self.called(b).upper(): b for b in had}
         plan = [(t, self.called(self.bus_of(t))) for t in tools]
@@ -116,7 +138,73 @@ class Busses:
                 self.output(track, "AudioOut/None", "Sends Only")
                 at = next(k for k, t in enumerate(self.returns()) if t is places[name])
                 self.sends(track)[at].set("Value", "1")
-        self.clear([b for b in had if not any(b is p for p in places.values())])
+        if not same:                                 # else you only moved a group, and may want the empty one
+            self.clear([b for b in had if not any(b is p for p in places.values())])
+
+    # ---- one bus at a time
+
+    def find(self, name):
+        found = next((b for b in self.every() if self.called(b).upper() == str(name).strip().upper()), None)
+        if found is None:
+            raise sb.BuildError(f"There's no bus called {name} in your template any more.")
+        return found
+
+    def fresh(self, name, but=None):
+        """This name, when it can be one for a bus."""
+        name = good_name(name, "bus")
+        if any(b is not but and self.called(b).upper() == name.upper() for b in [*self.every(), *self.returns()]):
+            raise sb.BuildError(f"There's already a bus called {name}.")
+        if sb.is_timecode(name):
+            raise sb.BuildError("The bus for timecode comes by itself when you turn timecode on.")
+        return name
+
+    def rename(self, old, new):
+        bus = self.find(old)
+        new = self.fresh(new, bus)
+        at = next((k for k, t in enumerate(self.returns()) if t is bus), None)
+        sb.val(bus, "Name/UserName", new)
+        sb.val(bus, "Name/EffectiveName", new if at is None else f"{LETTERS[at]}-{new}")
+        for t in self.tracks:                        # what Live shows on the tracks that play into it
+            if at is None and value(t, f"{OUT}/Target").startswith(f"AudioOut/Track.{bus.get('Id')}/"):
+                sb.val(t, f"{OUT}/UpperDisplayString", new)
+
+    def add(self, name):
+        """A new bus of the kind you use now, for you to send groups to."""
+        name = self.fresh(name)
+        return self.track_for(name, None) if self.kind() == "audio" else self.return_for(name, None)
+
+    def tools_only(self, bus):
+        """Whether only the click, the guide or the like play into this one."""
+        return any(self.bus_of(t) is bus for t in self.tools()) and not any(self.bus_of(g) is bus for g in self.groups())
+
+    def spare(self, bus):
+        """Whether it can go: nothing plays into it, not even a little, and there are no effects on it."""
+        if any(self.bus_of(t) is bus for t in self.tracks if t is not bus) or len(bus.findall("DeviceChain/DeviceChain/Devices/*")):
+            return False
+        at = next((k for k, t in enumerate(self.returns()) if t is bus), None)
+        return at is None or not any(float(self.sends(t)[at].get("Value")) > .0004 for t in self.tracks if at < len(self.sends(t)))
+
+    def remove(self, name):
+        bus = self.find(name)
+        if not self.spare(bus):
+            raise sb.BuildError(f"{self.called(bus)} is still in use. Move its groups to another bus, and take its effects off in Ableton first.")
+        self.clear([bus])
+
+    def out_of(self, bus):
+        """Where a bus plays: 'Main', a pair of outputs like '3/4', or what Live calls the place."""
+        target = value(bus, f"{OUT}/Target")
+        pair = re.fullmatch(r"AudioOut/External/S(\d+)", target)
+        return "Main" if target in ("AudioOut/Main", "AudioOut/Master", "AudioOut/GroupTrack") else f"{int(pair[1]) * 2 + 1}/{int(pair[1]) * 2 + 2}" if pair else \
+            " ".join(filter(None, (value(bus, f"{OUT}/{x}") for x in ("UpperDisplayString", "LowerDisplayString")))) or "Nowhere"
+
+    def send_out(self, name, out):
+        bus, pair = self.find(name), re.fullmatch(r"(\d{1,2})/(\d{1,2})", str(out))
+        if out == "Main":
+            self.output(bus, *(("AudioOut/Main", "Master") if bus.tag == "ReturnTrack" else ("AudioOut/GroupTrack", "Group")))
+        elif pair and int(pair[1]) % 2 and int(pair[2]) == int(pair[1]) + 1 <= OUTPUTS:
+            self.output(bus, f"AudioOut/External/S{int(pair[1]) // 2}", "Ext. Out", str(out))
+        else:
+            raise sb.BuildError("I don't know that output.")
 
     def output(self, track, target, upper, lower=""):
         for path, v in (("Target", target), ("UpperDisplayString", upper), ("LowerDisplayString", lower)):
@@ -242,14 +330,12 @@ class Busses:
     def clear(self, spare):
         """Take out busses that nothing goes to anymore."""
         for bus in spare:
-            if any(self.bus_of(t) is bus for t in self.tracks if t is not bus) or len(bus.findall("DeviceChain/DeviceChain/Devices/*")):
+            if not self.spare(bus):
                 continue
             if bus.tag != "ReturnTrack":
                 self.tracks.remove(bus)
                 continue
             at = next(k for k, t in enumerate(self.returns()) if t is bus)
-            if any(float(self.sends(t)[at].get("Value")) > .0004 for t in self.tracks if at < len(self.sends(t))):
-                continue                             # a bit of something still goes there
             self.tracks.remove(bus)
             for home in (*(t.find(SENDS) for t in self.tracks), self.live.find("SendsPre")):
                 home.remove(home[at])
