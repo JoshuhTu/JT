@@ -7,7 +7,6 @@ It keeps only what Live itself puts in every set. Names, volumes, buses, mapping
 apps stored in the set are taken out or put back to how Live has them in a new set, and it prints every word that's left.
 """
 import collections
-import copy
 import gzip
 import re
 import sys
@@ -19,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import session_builder as sb  # noqa: E402
 from session_builder import val  # noqa: E402
+from session_template import plain_clip  # noqa: E402
 
 # (name, colour, how it's called in the set it comes from, the tracks in it)
 TRACKS = [
@@ -158,29 +158,16 @@ def make(bare, clips, out):
         el.set("Value", "{}")
     # One clip of each kind, for the builder to copy
     lent = ET.fromstring(gzip.decompress(clips.read_bytes()))
-    audio = copy.deepcopy(next(c for c in lent.iter("AudioClip") if c.get("Time") is not None))
-    midi = copy.deepcopy(next(lent.iter("MidiClip")))
+    audio, midi = next(c for c in lent.iter("AudioClip") if c.get("Time") is not None), next(lent.iter("MidiClip"))
     wav = out / "Samples" / "Stem.wav"
     wav.parent.mkdir(parents=True, exist_ok=True)
     seconds, rate = 2, 48000
     with wave.open(str(wav), "wb") as w:             # silence, so it's never heard
         w.setparams((1, 2, rate, 0, "NONE", ""))
         w.writeframes(bytes(2 * rate * seconds))
-    for c, name in ((audio, "Leave this clip here"), (midi, "Leave this clip here")):
-        c.set("Id", "0")
-        c.set("Time", "0")
-        for path, value in (("CurrentStart", 0), ("CurrentEnd", 4), ("Loop/LoopStart", 0), ("Loop/LoopEnd", 4), ("Loop/StartRelative", 0), ("Loop/LoopOn", False),
-                            ("Loop/OutMarker", 4), ("Loop/HiddenLoopStart", 0), ("Loop/HiddenLoopEnd", 4), ("Name", name), ("Annotation", ""), ("Color", 8),
-                            ("Disabled", c is audio), ("ScrollerTimePreserver/LeftTime", 0), ("ScrollerTimePreserver/RightTime", 4), ("GrooveSettings/GrooveId", -1),
-                            ("PitchCoarse", 0), ("PitchFine", 0), ("SampleVolume", 1), ("TakeId", 1), ("ScaleInformation/Root", 0), ("ScaleInformation/Name", 0),
-                            ("TimeSelection/AnchorTime", 0), ("TimeSelection/OtherTime", 0), ("IsSongTempoLeader", False)):
-            val(c, path, value)
-        for path in ("Envelopes/Envelopes", "SavedWarpMarkersForStretched", "Onsets/UserOnsets", "WarpMarkers", "Notes/KeyTracks", "Notes/PerNoteEventStore/EventLists"):
-            for box in c.findall(path):
-                for el in list(box):
-                    box.remove(el)
-    ET.SubElement(audio.find("WarpMarkers"), "WarpMarker", Id="0", SecTime="0", BeatTime="0")
-    ET.SubElement(audio.find("WarpMarkers"), "WarpMarker", Id="1", SecTime="2", BeatTime="4")
+    audio, midi = plain_clip(audio), plain_clip(midi)
+    for c in (audio, midi):
+        val(c, "Color", 8)
     ref = audio.find("SampleRef/FileRef")
     for path, value in (("RelativePathType", 3), ("RelativePath", "Samples/Stem.wav"), ("Path", ""), ("Type", 1), ("LivePackName", ""), ("LivePackId", ""),
                         ("OriginalFileSize", wav.stat().st_size), ("OriginalCrc", 0), ("SourceHint", "")):

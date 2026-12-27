@@ -21,6 +21,7 @@ import json
 import math
 import os
 import platform
+import plistlib
 import queue
 import re
 import secrets
@@ -44,6 +45,7 @@ try:
     import session_cues as spoken
     import session_import as pieces
     import session_loops as sounds
+    import session_practice as made_up
     import session_scenes as scenes
     import session_sync as sync
     import session_template as tools
@@ -385,6 +387,40 @@ def peaks(path, x, count=800):
     return out
 
 
+APPS = [Path("/Applications"), Path.home() / "Applications"]
+
+
+@functools.lru_cache(1)
+def lives():
+    """[(version, name)] of each Ableton Live on this Mac, the newest last. None when I can't look."""
+    if not MAC:
+        return None
+    out = []
+    for path in [p for apps in APPS for p in apps.glob("Ableton Live*.app")]:
+        with contextlib.suppress(OSError, ValueError, KeyError, plistlib.InvalidFileException):
+            about = plistlib.loads((path / "Contents" / "Info.plist").read_bytes())
+            out.append((number(about["CFBundleShortVersionString"]), path.stem))
+    return sorted(x for x in out if x[0])
+
+
+def number(version):
+    """(12, 4) for 'Ableton Live 12.4.17', or () if there's none."""
+    found = re.search(r"\d+\.\d+", version)
+    return tuple(int(x) for x in found[0].split(".")) if found else ()
+
+
+def fits(live):
+    """Whether the Live on this Mac can open what this template makes: a set doesn't open in an older Live than it was saved in."""
+    have, need = lives(), number(live.version)
+    if have is None or not need:
+        return []
+    if not have:
+        return [["Note", "I can’t find Ableton Live in your Applications folder. You can build sets here, and open them on a Mac that has it"]]
+    if have[-1][0] < need:
+        return [["Fix", "Update Ableton Live. This template was saved by Live %d.%d, and yours is %d.%d, which can’t open it" % (*need, *have[-1][0])]]
+    return []
+
+
 def template_report(path):
     try:
         live = sb.LiveSet(path)
@@ -392,7 +428,7 @@ def template_report(path):
         return {"error": str(e)}
     names = [live.name(t) for t in live.tracks]
     flagged = lambda kind, flag: (any(sb.kind(n) == kind for n in names), any(flag in n for n in names))
-    checks = [["Ready", "STEM track with an audio clip, copied for any new stem"]]
+    checks = [*fits(live), ["Ready", "STEM track with an audio clip, copied for any new stem"]]
     checks.append(["Ready", "SECTIONS track, filled with a clip for each section"]
                   if live.sections is not None and live.midi_pattern is not None else
                   ["Fix", "Add a MIDI clip to any MIDI track, so SECTIONS can be filled"] if live.sections is not None else
@@ -428,7 +464,8 @@ def template_report(path):
     for t in sorted((t for t in live.originals if not live.is_texture(t)), key=lambda t: live.name(t).islower()):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
     return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows,
-            "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None},
+            "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}, "picks": live.picks,
+            "auto": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f, {})] if g is not None},
             "tracks": homes, "rows": rows, "loops": sounds.shown(live, path.parent)}
 
 
@@ -480,6 +517,7 @@ class Desk:
         self.last = (None, None)                     # the set read last: (what it looked like, the set)
         self.report, self.rows = (None, None), None  # the same for the template
         self.news, self.peeking = None, threading.Lock()     # what changed in it while the app was open
+        self.offered = None                          # the set you may want for a template
         with contextlib.suppress(OSError):           # sets you built before belong to this one
             if not sb.kept_templates(base / "template.als"):
                 sb.keep_template(base / "template.als")
@@ -715,6 +753,42 @@ class Desk:
                     self.rows = got["rows"]          # what it was the last time I could read it
                 self.report, self.own = (now, got), own
             return {**self.report[1], "saved": stat.st_mtime, "news": self.news}
+
+    def swap(self, ask):
+        """Another template: one you choose, or the starter. The first time it only says what's in the set you chose. Nothing changes until you `use` it."""
+        if not ask.get("use") and not ask.get("starter"):
+            self.offered = pick_set("Choose the Ableton set you use as your template")
+            return {"found": tools.look_over(self.offered)} if self.offered else {}
+        with self.lock:
+            self.busy += 1
+            try:
+                if not ask.get("starter") and not self.offered:
+                    raise Refused("Choose the set again.")
+                kept = tools.bring(self.base, None if ask.get("starter") else self.offered, bool(ask.get("empty")))
+                self.offered, self.rows = None, None
+                self.template()
+                self.news = None                     # that was the app, not you
+            finally:
+                self.busy -= 1
+        return {"backup": kept, "template": self.template(), "song template": sb.song_template(self.base / "template.als").name}
+
+    def groups(self, ask):
+        """Where you say a kind of instrument goes, in every song you build from now on. '' lets the app choose."""
+        family, group = ask["family"], plain(ask.get("group") or "", "group", 200)
+        if family not in dict(sb.FAMILIES):
+            raise Refused("I don't know that kind of instrument.")
+        with self.lock:
+            kept = {**sb.picked_groups(self.base / "template.als"), family: group}
+            write(self.base / "groups.json", json.dumps({k: v for k, v in kept.items() if v}, indent=1))
+            self.report = (None, None)
+            news, got = self.news, self.template()
+            self.news = news
+        return {"template": {**got, "news": news}}
+
+    def practice(self, _):
+        """A song to try things with, made on this computer."""
+        with self.lock:
+            return {"path": str(made_up.write(self.songs))}
 
     def loops(self, ask):
         """Every loop you can put under a song, from the template and your folders. It can change those, and what you like, first."""
@@ -1404,6 +1478,21 @@ def pick_files(prompt, many=False):
     return [Path(x) for x in out.stdout.splitlines() if x.strip()] if out.returncode == 0 else []
 
 
+def pick_set(prompt):
+    """An Ableton set you choose, or None."""
+    if FRAME:
+        found = FRAME.pick("set", prompt)
+    elif not MAC:
+        raise Refused("Choosing a set only works on a Mac so far. Save it as template.als in your folder instead.")
+    else:
+        out = subprocess.run(["osascript", "-e", "tell current application to activate", "-e",
+                              f'POSIX path of (choose file with prompt "{prompt}" of type {{"als"}})'], capture_output=True, text=True)
+        found = [out.stdout.strip()] if out.returncode == 0 else []
+    if found and not found[0].lower().endswith(".als"):
+        raise Refused("That isn't an Ableton set. Choose a file that ends in .als.")
+    return Path(found[0]) if found else None
+
+
 def keep_sound(path, folder, name):
     """A copy of a recording under a passing name, as WAV when this Mac can make one."""
     plain(name, "cue", 80)
@@ -1553,7 +1642,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
+                        "practice"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1577,7 +1667,7 @@ class Handler(BaseHTTPRequestHandler):
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
-        HERE / "session_loops.py"]
+        HERE / "session_loops.py", HERE / "session_practice.py"]
 WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
@@ -1674,6 +1764,8 @@ def inside():
     os.dup2(2, 1)                                    # anything else that prints goes to the log
     ask = json.loads(FRAME.stdout.readline())
     base = Path(ask["folder"])
+    if ask.get("new"):
+        tools.set_up(base)
     try:
         server, desk, token = make_server(base, ask.get("port") or 0, ask.get("token"))
     except OSError:

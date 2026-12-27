@@ -45,7 +45,7 @@ FILES = {     # what to get, and what it has to be
                                    "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002"),
 }
 PROGRAM = ["session_app.py", "session_builder.py", "session_sync.py", "session_scenes.py", "session_import.py", "session_template.py",
-           "session_timecode.py", "session_cues.py", "session_loops.py"]
+           "session_timecode.py", "session_cues.py", "session_loops.py", "session_practice.py"]
 SHELL = ["main.js", "preload.js", "welcome.html", "panel.html", "menubarTemplate.png", "menubarTemplate@2x.png"]
 WHY = {      # what macOS shows when it asks you
     "NSFileProviderDomainUsageDescription": "Your songs and sets are in this folder.",

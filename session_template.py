@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import session_builder as sb
+from session_loops import on_lane
 from session_sync import envelope, points_of, value, value_at
 
 CUES = "LIVE CUES"
@@ -94,6 +95,9 @@ class Template:
 
     name = staticmethod(sb.LiveSet.name)
     events = staticmethod(sb.LiveSet.events)
+    parent = staticmethod(sb.LiveSet.parent)
+    copied = sb.LiveSet.copied
+    taken_over = sb.LiveSet.taken_over
     new_id = sb.LiveSet.new_id
     first_free_id = sb.LiveSet.first_free_id
     is_tool = sb.LiveSet.is_tool
@@ -411,7 +415,7 @@ class Template:
             sb.val(send, "Manual", sb.SEND_OFF)
         return track
 
-    def save(self):
+    def save(self, keep=True):
         """Keep the old template in Backup, then replace it."""
         sb.val(self.live, "NextPointeeId", self.next_id)
         spare = self.path.with_name(f".{self.path.stem}.part.als")
@@ -419,15 +423,272 @@ class Template:
             body = ET.tostring(self.root, encoding="unicode")
             spare.write_bytes(gzip.compress(f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'.encode("utf-8")))
             sb.LiveSet(spare)                        # it still has everything a build needs
-            backup = self.path.parent / "Backup"
-            backup.mkdir(exist_ok=True)
-            kept = backup / f"{self.path.stem} [{datetime.datetime.now().strftime('%Y-%m-%d %H%M%S')}].als"
-            shutil.copy2(self.path, kept)
+            kept = None
+            if keep and self.path.exists():
+                backup = self.path.parent / "Backup"
+                backup.mkdir(exist_ok=True)
+                kept = backup / f"{self.path.stem} [{datetime.datetime.now().strftime('%Y-%m-%d %H%M%S')}].als"
+                shutil.copy2(self.path, kept)
             os.replace(spare, self.path)
         finally:
             if spare.exists():
                 spare.unlink()
         return kept
+
+
+# ------------------------------------------------------------ somebody's own set, or the one that comes with the app
+
+STARTER = Path(__file__).resolve().parent / "app" / "starter"
+
+
+SPARE = "Leave this clip here"
+
+
+def plain_clip(clip, name=SPARE):
+    """A clip to copy, without what it was used for: a bar long, at the start, playing nothing by itself."""
+    c = copy.deepcopy(clip)
+    c.set("Id", "0")
+    c.set("Time", "0")
+    for path, v in (("CurrentStart", 0), ("CurrentEnd", 4), ("Loop/LoopStart", 0), ("Loop/LoopEnd", 4), ("Loop/StartRelative", 0), ("Loop/LoopOn", False),
+                    ("Loop/OutMarker", 4), ("Loop/HiddenLoopStart", 0), ("Loop/HiddenLoopEnd", 4), ("Name", name), ("Annotation", ""),
+                    ("Disabled", c.tag == "AudioClip"), ("ScrollerTimePreserver/LeftTime", 0), ("ScrollerTimePreserver/RightTime", 4),
+                    ("TimeSelection/AnchorTime", 0), ("TimeSelection/OtherTime", 0), ("GrooveSettings/GrooveId", -1), ("IsWarped", True),
+                    ("PitchCoarse", 0), ("PitchFine", 0), ("SampleVolume", 1), ("TakeId", 1), ("ScaleInformation/Root", 0), ("ScaleInformation/Name", 0),
+                    ("IsSongTempoLeader", False), ("FollowAction/FollowActionEnabled", False)):
+        sb.val(c, path, v)
+    for path in ("Envelopes/Envelopes", "SavedWarpMarkersForStretched", "Onsets/UserOnsets", "WarpMarkers", "Notes/KeyTracks", "Notes/PerNoteEventStore/EventLists"):
+        for box in c.findall(path):
+            for el in list(box):
+                box.remove(el)
+    for box in c.findall("WarpMarkers"):
+        for i, (sec, beat) in enumerate(((0, 0), (2, 4))):
+            ET.SubElement(box, "WarpMarker", Id=str(i), SecTime=str(sec), BeatTime=str(beat))
+    return c
+
+
+def opened(path):
+    """A set as XML."""
+    try:
+        root = ET.fromstring(gzip.decompress(Path(path).read_bytes()))
+    except (OSError, EOFError, ET.ParseError):
+        raise sb.BuildError(f"'{Path(path).name}' isn't a Live set I can read.")
+    live = root.find("LiveSet")
+    if live is None or live.find("Tracks") is None or (live.find("MainTrack") is None and live.find("MasterTrack") is None):
+        raise sb.BuildError(f"'{Path(path).name}' isn't a Live set I can read.")
+    return root
+
+
+class Own(Template):
+    """A copy of somebody's set, on its way to being the template. The set itself isn't touched."""
+
+    def __init__(self, source, starter=STARTER / "template.als"):
+        super().__init__(source, opened(source))
+        self.starter, self.adds = starter, []        # and what I had to add, in words
+        self.version = self.root.get("Creator", "an unknown version of Live")
+        audio = self.tracks.findall("AudioTrack")
+        self.stem = next((t for t in audio if sb.words(self.name(t)) == ["stem"]), None)
+        self.clip = next((c for t in ([self.stem] if self.stem is not None else []) + audio for c in t.iter("AudioClip") if c.find("SampleRef/FileRef") is not None), None)
+        self.midi = next(self.tracks.iter("MidiClip"), None)
+        self.finished = any(self.is_tool(t) for t in self.tracks)      # it's a template of this app already
+
+    def lent(self):
+        """The starter template, if this set was saved by the same Live, so that they can share clips. Or None."""
+        same = lambda r: (r.get("MajorVersion"), r.get("MinorVersion"))
+        root = opened(self.starter) if Path(self.starter).is_file() else None
+        return root if root is not None and same(root) == same(self.root) else None
+
+    def loops(self, track):
+        """Whether its clips are pads and loops to play with, not parts of a song."""
+        return on_lane(self, track)
+
+    def clips(self):
+        """[(where it is, clip)] of everything that songs left in it."""
+        out = []
+        for t in self.tracks:
+            if t is self.stem or self.loops(t) or self.is_tool(t):
+                continue
+            for box in [*t.iterfind("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), *t.iterfind("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"),
+                        *t.iterfind("DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value")]:
+                out += [(box, c) for c in box if c.tag in ("AudioClip", "MidiClip") and value(c, "Name") != SPARE]
+        return out
+
+    def markers(self):
+        return list(self.live.iterfind("Locators/Locators/Locator"))
+
+    def empty(self):
+        """Take out what songs left: clips, takes, markers, fader moves and scenes. Loops stay."""
+        for box, clip in self.clips():
+            box.remove(clip)
+        for t in self.tracks:
+            if t is not self.stem and not self.loops(t):
+                for box in [*t.iterfind("TakeLanes/TakeLanes"), *t.iterfind("AutomationEnvelopes/Envelopes")]:
+                    for el in list(box):
+                        box.remove(el)
+        for box in self.live.iterfind("Locators/Locators"):
+            for el in list(box):
+                box.remove(el)
+        scenes = self.live.find("Scenes")
+        if scenes is None:
+            return
+        lists = list(self.slot_lists(len(scenes)))
+        used = [any(slots[k].find("ClipSlot/Value/*") is not None for _, slots in lists) for k in range(len(scenes))]
+        spare = [k for k, x in enumerate(used) if not x]
+        for k in reversed(spare[max(0, 8 - sum(used)):]):      # a few empty rows are nice to have, and Live needs one
+            scenes.remove(scenes[k])
+            for _, slots in lists:
+                slots.remove(slots[k])
+        for k, scene in enumerate(scenes):
+            if not any(slots[k].find("ClipSlot/Value/*") is not None for _, slots in lists):
+                for path, v in (("Name", ""), ("Annotation", ""), ("Color", -1), ("IsTempoEnabled", False), ("IsTimeSignatureEnabled", False), ("FollowAction/FollowActionEnabled", False)):
+                    sb.val(scene, path, v)
+        for _, slots in lists:
+            for k, slot in enumerate(slots):
+                slot.set("Id", str(k))
+
+    def output(self, track, target, upper, lower=""):
+        for path, v in (("Target", target), ("UpperDisplayString", upper), ("LowerDisplayString", lower)):
+            sb.val(track, f"DeviceChain/AudioOutputRouting/{path}", v)
+
+    def quiet(self, track):
+        """As Live makes a new one: 0 dB, in the middle, sent nowhere."""
+        for path, v in (("DeviceChain/Mixer/Volume/Manual", 1), ("DeviceChain/Mixer/Pan/Manual", 0), ("DeviceChain/MainSequencer/MonitoringEnum", 1),
+                        ("DeviceChain/MainSequencer/Recorder/IsArmed", False), ("TrackDelay/Value", 0)):
+            sb.val(track, path, v)
+        for send in track.iter("Send"):
+            sb.val(send, "Manual", sb.SEND_OFF)
+
+    def simplest(self, tag):
+        """The track with the least on it, to copy."""
+        devices = lambda t: sum(len(x) for x in t.iterfind("DeviceChain/DeviceChain/Devices"))
+        fit = [t for t in self.tracks.findall(tag) if value(t, "Freeze", "false") != "true" and not self.is_tool(t)]
+        return min(fit, key=lambda t: (devices(t), sb.kind(self.name(t)) != "stem", value(t, "TrackGroupId", "-1") != "-1"), default=None)
+
+    def last(self):
+        return [t for t in self.tracks if t.tag != "ReturnTrack"][-1]
+
+    def needs(self):
+        """Add what a build copies, and hasn't got."""
+        clip = self.clip
+        if clip is None and self.lent() is not None:
+            clip = self.borrowed(next(self.lent().iter("AudioClip")))
+        if self.stem is None:
+            like = self.simplest("AudioTrack")
+            if like is None:
+                raise sb.BuildError("There's no audio track in that set. Add one in Ableton, save the set, then choose it again.")
+            self.stem = self.clone(like, "STEM", self.last())
+            self.quiet(self.stem)
+            self.output(self.stem, "AudioOut/Main", "Master")
+            self.adds.append("a STEM track, which I copy whenever a song needs a new track")
+        if clip is None:
+            raise sb.BuildError("There's no audio clip in that set, and I need one to copy. Drag any audio file onto a track in Ableton, save the set, then choose it again.")
+        if self.events(self.stem).find("AudioClip") is None:
+            self.events(self.stem).append(plain_clip(clip))
+        if not any(sb.words(self.name(t)) == ["tempo"] for t in self.tracks.findall("AudioTrack")):
+            t = self.clone(self.stem, "TEMPO", self.last())
+            self.quiet(t)
+            self.output(t, "AudioOut/None", "Sends Only")
+            self.adds.append("a TEMPO track, which leads the tempo and makes no sound")
+        self.section_track()
+        for kind, flag, why in (("click", "+CLICK", "the click"), ("cues", "+GUIDE", "the guide")):
+            t = self.audio(kind)
+            if t is not None and not any(flag in self.name(x) for x in self.tracks):
+                was = self.name(t)
+                for path in ("Name/UserName", "Name/EffectiveName"):
+                    sb.val(t, path, f"{was} {flag}")
+                self.adds.append(f"{flag} on the end of “{was}”, so AbleSet knows it’s {why}")
+
+    def section_track(self):
+        track, lent = self.find_sections(), self.lent()
+        clip = self.midi if self.midi is not None else next(lent.iter("MidiClip")) if lent is not None else None
+        if clip is None:
+            return                                   # the Template page says what to do about it
+        if track is None:
+            like = self.simplest("MidiTrack")
+            if like is not None:
+                track = self.clone(like, "SECTIONS", self.last())
+            elif lent is not None:                   # a set with only audio tracks
+                track = self.taken_over(next(t for t in lent.find("LiveSet/Tracks") if self.name(t) == "SECTIONS"), sb.LiveSet)
+                self.tracks.insert(list(self.tracks).index(self.last()) + 1, track)
+            else:
+                return
+            self.quiet(track)
+            for path, v in (("Target", "MidiOut/None"), ("UpperDisplayString", "None"), ("LowerDisplayString", "")):
+                sb.val(track, f"DeviceChain/MidiOutputRouting/{path}", v)
+            self.adds.append("a SECTIONS track, with a clip for each section")
+        box = track.find("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+        if box is not None and box.find("MidiClip") is None:
+            box.append(plain_clip(clip))
+
+    def borrowed(self, clip):
+        """The starter's silent clip. Its sound comes along when it's saved."""
+        c = copy.deepcopy(clip)
+        sb.val(c, "SampleRef/FileRef/Path", "")
+        return c
+
+    def own_paths(self, base):
+        """Its samples are found by their full path, since the copy is somewhere else."""
+        home = next((p for p in self.path.resolve().parents if (p / "Ableton Project Info").is_dir()), self.path.resolve().parent)
+        for ref in self.root.iter("FileRef"):
+            kind, near, full = value(ref, "RelativePathType"), value(ref, "RelativePath", ""), value(ref, "Path", "")
+            if near == "Samples/Stem.wav" and not full:
+                here = base / "Samples" / "Stem.wav"
+                here.parent.mkdir(parents=True, exist_ok=True)
+                if not here.exists():
+                    shutil.copyfile(Path(self.starter).parent / "Samples" / "Stem.wav", here)
+                sb.val(ref, "Path", here.resolve().as_posix())
+                continue
+            if kind not in ("1", "3"):
+                continue
+            moved = home / near if kind == "3" and near else None
+            if moved is not None and moved.exists():
+                sb.val(ref, "Path", moved.resolve().as_posix())
+            elif not re.match(r"/|[A-Za-z]:", full):
+                continue
+            sb.val(ref, "RelativePathType", 0)
+            sb.val(ref, "RelativePath", "")
+
+
+def look_over(path):
+    """What's in somebody's set, and what I'd add to a copy of it to build from: {name, version, tracks, groups, clips, markers, adds, finished}."""
+    job = Own(Path(path))
+    found = {"name": Path(path).stem, "version": job.version, "tracks": sum(t.tag in ("AudioTrack", "MidiTrack") for t in job.tracks),
+             "groups": sum(t.tag == "GroupTrack" and not job.is_tool(t) for t in job.tracks), "clips": 0 if job.finished else len(job.clips()),
+             "markers": 0 if job.finished else len(job.markers()), "finished": job.finished}
+    job.needs()
+    return {**found, "adds": job.adds}
+
+
+def bring(base, source=None, empty=False):
+    """Make a copy of this set the template, or of the one that comes with the app. Returns where the one before went, or ''."""
+    base, own = Path(base), Path(source) if source else STARTER / "template.als"
+    to = base / "template.als"
+    if to.exists() and os.path.samefile(own, to):
+        raise sb.BuildError("That's the template you're using now.")
+    job = Own(own)
+    if empty and not job.finished:
+        job.empty()
+    job.needs()
+    base.mkdir(parents=True, exist_ok=True)
+    job.own_paths(base)
+    job.path = to
+    kept = job.save()
+    return str(kept.relative_to(base)) if kept else ""
+
+
+def set_up(base):
+    """A folder to work from, for somebody who's new: places for songs and setlists, and the template that comes with the app,
+    with its cues and looping clicks. What's there already stays."""
+    base = Path(base)
+    for name in ("Songs", "Setlists"):
+        (base / name).mkdir(parents=True, exist_ok=True)
+    if (base / "template.als").exists():
+        return
+    bring(base)
+    for what in ({"flows": False}, {"cues": False}):
+        try:
+            prepare(base, **what, keep=False)
+        except sb.BuildError as e:                   # this computer has no voice. The Template page offers them again
+            print(e)
 
 
 def new_clicks(base):
@@ -442,7 +703,7 @@ def new_clicks(base):
             os.replace(spare, path)
 
 
-def prepare(base, cues=True, flows=True):
+def prepare(base, cues=True, flows=True, keep=True):
     """{'cues': how many, 'flows': how many, 'backup': the old template, 'notes': [...]}"""
     sb.use_sounds(base)
     job = Template(base / "template.als")
@@ -458,4 +719,5 @@ def prepare(base, cues=True, flows=True):
            "flows": job.add_flows(base / "Samples" / "BPM Clicks") if flows else 0}
     if not out["cues"] and not out["flows"]:
         return {**out, "backup": "", "notes": job.notes}
-    return {**out, "backup": str(job.save().relative_to(base)), "notes": job.notes}
+    kept = job.save(keep)
+    return {**out, "backup": str(kept.relative_to(base)) if kept else "", "notes": job.notes}
