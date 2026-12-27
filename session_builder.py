@@ -339,11 +339,15 @@ def read_placed(text, sections, path):
     return sorted(cues, key=lambda c: c[:2]), lost
 
 
-def read_more(text, stems, path):
-    """[(name, group, whether it's MIDI)] from 'Pad > KEYS; Lead synth (MIDI)'."""
+def read_more(text, stems, path, sections=()):
+    """[(name, group, whether it's MIDI)] from 'Pad > KEYS; Lead synth (MIDI)'.
+
+    One that's only for a section, like 'Lead synth (MIDI) > SYNTH @ Verse 2', has the section's name after that.
+    """
     more, taken = [], {label.lower() for label, _ in stems}
     for part in filter(None, (x.strip() for x in text.split(";"))):
-        name, _, group = (x.strip() for x in part.partition(">"))
+        rest, at, where = part.rpartition(" @ ")
+        name, _, group = (x.strip() for x in (rest if at else part).partition(">"))
         midi = re.search(r"\s*\(midi\)$", name, re.I)
         name = name[:midi.start()].strip() if midi else name
         if not name or kind(name) != "stem":
@@ -352,8 +356,18 @@ def read_more(text, stems, path):
         if name.lower() in taken:
             raise BuildError(f"{path}: 'new tracks' has '{name}', but there's already a track called that in this song.")
         taken.add(name.lower())
-        more.append((name, group, bool(midi)))
+        spot = ()
+        with contextlib.suppress(BuildError):        # without that section, it's for the whole song
+            spot = (label_of(find_section(where, sections, path), sections),) if at else ()
+        more.append((name, group, bool(midi), *spot))
     return more
+
+
+def label_of(i, sections):
+    """What you call a section when there's more than one with its name: 'Chorus #2'."""
+    names = [s.name.lower() for s in sections[:i + 1]]
+    nth = names.count(names[i])
+    return sections[i].name + (f" #{nth}" if nth > 1 else "")
 
 
 @dataclass
@@ -654,7 +668,7 @@ def read_song(folder, overrides=None):
                 # The key it will be played in, when we know it.
                 key="" if get("transpose") else get("play in", get("key")),
                 sections=sections, tempos=sorted(tempos.items()),
-                placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path),
+                placed=placed, misplaced=misplaced, more=read_more(get("new tracks"), stems, path, room),
                 stems=stems, routes=routes, absent=list(dict.fromkeys(name for t in order for name, _ in t.out if name.lower() not in there)),
                 order=order, empty=empty, recorded_key=get("key"), left_out=get("leave out"),
                 loop=int(loops[1] or 0), loops=loops_in, lost_loops=lost_loops,
@@ -1349,6 +1363,7 @@ class LiveSet:
 
     def __init__(self, path, template=None):
         self.clips, self.section_clips = [], []     # everything placed, in order
+        self.empties = []                            # and the empty clips on your own MIDI tracks
         self.sketch = False                         # note the clips, but leave the set alone
         self.homes = {}                             # {label: track} that beat matching by name
         if not path.is_file():
@@ -1987,8 +2002,15 @@ class LiveSet:
         if not self.sketch:
             self.section_events().append(self.section_element(name, at, beats, sig))
 
-    def section_element(self, name, at, beats, sig):
-        events = self.section_events()
+    def add_empty(self, track, name, at, beats, sig):
+        """An empty clip on one of your MIDI tracks."""
+        self.empties.append((track, name, at, beats, sig))
+        if not self.sketch:
+            self.box(track).append(self.section_element(name, at, beats, sig, track))
+
+    def section_element(self, name, at, beats, sig, track=None):
+        track = self.sections if track is None else track
+        events = self.box(track)
         c = copy.deepcopy(self.midi_pattern)
         c.set("Id", str(len(events)))
         c.set("Time", f"{at:.10g}")
@@ -1998,7 +2020,7 @@ class LiveSet:
             "Loop/LoopOn": False, "Loop/OutMarker": float(beats),
             "Loop/HiddenLoopStart": 0, "Loop/HiddenLoopEnd": float(beats),
             "ScrollerTimePreserver/LeftTime": 0, "ScrollerTimePreserver/RightTime": float(beats),
-            "Name": name, "Annotation": "", "Color": self.sections.find("Color").get("Value"),
+            "Name": name, "Annotation": "", "Color": track.find("Color").get("Value"),
             "Disabled": False, "TimeSignature/TimeSignatures/RemoteableTimeSignature/Numerator": sig[0],
             "TimeSignature/TimeSignatures/RemoteableTimeSignature/Denominator": sig[1],
         }.items():
@@ -2319,14 +2341,20 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     if not overlap:
         locators.append((end + flow, "SONG END" if song.after == "continue" else "STOP"))
 
-    # Your own tracks. They have nothing on them, so there is no clip to place.
-    for name, group, midi in song.more:
+    # Your own tracks. They have nothing on them. A MIDI track for one section gets an empty clip there, to play into.
+    for name, group, midi, *where in song.more:
         if group and group.lower() != NO_GROUP and live.named_group(group) is None:
             say(f"your template has no group called {group}, so I picked a place for {name} myself.")
         if midi and live.midi_track() is None:
             say(f"your template has no MIDI track to copy, so I left out {name}.")
             continue
-        live.wanted.append(live.track(name, "", (), group, midi))
+        track = live.track(name, "", (), group, midi)
+        live.wanted.append(track)
+        if midi and where and live.midi_pattern is not None:
+            i = find_section(where[0], recorded.known, song.title)
+            for p, s, t in zip(plays, song.sections, starts):
+                if p.turn.i == i and t < handover:
+                    live.add_empty(track, f"{song.title} - {name}", t, min(s.beats, handover - t), s.sig)
 
     shelf.open(song)
     # Spoken cues: one per section, on the bar before it.

@@ -165,6 +165,17 @@ def move_cues(text, old, new, was):
     return kept, lost
 
 
+def move_tracks(text, old, new, was):
+    """The same for your own empty tracks. One whose section is gone is for the whole song."""
+    names = [[SimpleNamespace(name=n) for n in some] for some in (old, new)]
+    def moved(part):
+        track, at, where = part.rpartition(" @ ")
+        with contextlib.suppress(sb.BuildError, ValueError):
+            return f"{track.strip()} @ {sb.label_of(was.index(sb.find_section(where, names[0], '')), names[1])}" if at else part
+        return track.strip()
+    return "; ".join(moved(x.strip()) for x in text.split(";") if x.strip())
+
+
 def empties_in(lines):
     """The names of the sections that an Arrangement's lines make up: 'Break empty 4 bars'."""
     found = {}
@@ -238,6 +249,8 @@ def write_map(path, ask):
         kept, lost = move_cues(was["my cues"], old_names, names, came)
         top = [x for x in top if x.partition(":")[0].strip().lower() != "my cues"] + [f"my cues: {'; '.join(kept)}"] * bool(kept)
         gone += [lost] * bool(lost)                  # a list is cues
+    if " @ " in was.get("new tracks", ""):
+        top = [x for x in top if x.partition(":")[0].strip().lower() != "new tracks"] + [f"new tracks: {move_tracks(was['new tracks'], old_names, names, came)}"]
     if was.get("loops"):
         kept, lost = sounds.moved(was["loops"], old_names, names, came, recorded)
         top = [x for x in top if x.partition(":")[0].strip().lower() != "loops"] + [f"loops: {kept}"] * bool(kept)

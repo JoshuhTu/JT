@@ -271,6 +271,11 @@ class Now:
         return not self.guest and any((c.name, c.rel) == (piece.name, piece.rel) and abs(self.begin + c.at - piece.at) < EPS
                                       and c.at >= self.base["next"] - EPS for c in self.base["clips"])
 
+    def still_empty(self, piece):
+        """Whether it's the empty clip the app put on your own MIDI track, with nothing on it yet."""
+        return not self.guest and piece.el.tag == "MidiClip" and piece.el.find(".//MidiNoteEvent") is None \
+            and any(len(m) > 3 and piece.name.endswith(f" - {m[0]}") for m in self.base.get("more", []))
+
     @property
     def edited(self):
         return apart(self.changes) != apart(self.base["changes"])
@@ -818,10 +823,11 @@ class Sync:
 
     def sketch(self, song, overlap, joined, shelf, notes, homes=None):
         live = self.live
-        live.clips, live.section_clips, live.homes = [], [], homes or {}
+        live.clips, live.section_clips, live.empties, live.homes = [], [], [], homes or {}
         end, locators, tempos, sigs = sb.add_song(live, song, 0.0, shelf, self.cues_dir, notes, overlap, joined)
         return {"begin": 0.0, "next": end, "overlap": overlap, "joined": joined, "locators": locators,
-                "starts": song.starts, "clips": live.clips, "section clips": live.section_clips, "tempos": tempos, "sigs": sigs}
+                "starts": song.starts, "clips": live.clips, "section clips": live.section_clips, "empties": live.empties,
+                "tempos": tempos, "sigs": sigs}
 
     def prepare(self, plan):
         """Work out the app's version of the song, now and before, and which clips in the set are the app's."""
@@ -967,7 +973,8 @@ class Sync:
         for p in plan.extras:
             at = self.moved(plan, p.at - now.begin)
             if at is None or (at >= plan.length - EPS and plan is not self.plans[-1]):
-                lost.append(p.name or "a clip without a name")
+                if not now.still_empty(p):
+                    lost.append(p.name or "a clip without a name")
                 continue
             new = plan.begin + at
             self.put(p.box, new, new + p.until - p.at, p, True, moved=new - p.at)
@@ -982,6 +989,11 @@ class Sync:
                 self.fresh(plan, clip)
             else:
                 self.merge(plan, clip, used)
+        for track, name, at, beats, sig in plan.laid["empties"]:
+            box, at = self.live.box(track), plan.begin + at      # it never goes over something you recorded
+            if not any(a < at + beats - EPS and b > at + EPS for a, b, *_ in self.out.get(id(box), (box, []))[1]):
+                self.put(box, at, at + beats, None, False,
+                         lambda args=(name, at, beats, sig, track): self.live.section_element(*args))
         changed = {plan.base[k].label for k, ps in plan.got.items() if k not in used and not isinstance(k, tuple)
                    and self.touched(plan, k)}
         if changed:
@@ -1113,7 +1125,7 @@ class Sync:
             tracks = {}                              # a copy on another track is yours too
             for p in now.pieces:
                 tracks.setdefault((p.name, p.rel), []).append(id(p.track))
-            mine = {p.name or "a clip without a name" for p in now.pieces if p.track is not self.live.sections and (
+            mine = {p.name or "a clip without a name" for p in now.pieces if p.track is not self.live.sections and not now.still_empty(p) and (
                 p.lane or (p.name, p.rel) not in placed
                 or id(p.track) != max(tracks[p.name, p.rel], key=tracks[p.name, p.rel].count))}
             if mine:
@@ -1168,7 +1180,7 @@ class Sync:
             self.notes.append(f"nothing plays on {', '.join(empty.values())} any more, so you can delete "
                               f"{'that track' if len(empty) == 1 else 'those tracks'} in Ableton.")
         wanted = [list(m) for p in self.plans if p.song for m in p.song.more]
-        dropped = {(name, midi) for p in self.plans if p.now and p.song for name, group, midi in
+        dropped = {(name, midi) for p in self.plans if p.now and p.song for name, group, midi, *_ in
                    (m for m in p.now.base.get("more", []) if m not in wanted)}
         bare = [self.live.name(t) for t in self.live.tracks if (self.live.name(t), t.tag == "MidiTrack") in dropped
                 and not any(t is x for x in self.live.wanted) and not any(el.tag in ("AudioClip", "MidiClip") for el in t.iter())]

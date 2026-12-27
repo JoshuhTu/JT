@@ -88,10 +88,21 @@ class Placed(Case):
         ids = [t.get("Id") for t in root.find("LiveSet/Tracks")]
         self.assertEqual(len(ids), len(set(ids)))
 
+    def test_an_empty_track_for_one_section(self):
+        self.song("Own", self.TEXT.format("new tracks: Lead (MIDI) @ Verse; Pad @ Verse") + "\nArrangement:\nVerse\nChorus\nVerse\nVerse #2\n")
+        root = self.build(self.dir / "Songs/Own", "Own")
+        on = lambda name: [(float(c.find("CurrentStart").get("Value")), float(c.find("CurrentEnd").get("Value")), c.find("Name").get("Value"), c.find("Loop/LoopOn").get("Value"))
+                           for t in root.find("LiveSet/Tracks") if sb.LiveSet.name(t) == name for c in t.iter("MidiClip")]
+        verses = [(a, b) for a, b, name, _ in on("SECTIONS") if name == "Verse"][:2]
+        self.assertEqual(on("Lead"), [(a, b, "Own - Lead", "false") for a, b in verses])
+        self.assertEqual(on("Pad"), [])                                          # Live has no empty audio clips
+
     def test_track_names(self):
         folder = self.song("Own", self.TEXT.format(""), ("Bass.wav",))
         read = lambda text: sb.read_song(folder, {"new tracks": text}).more
         self.assertEqual(read("Pad > KEYS; Lead synth (midi) > no group ;"), [("Pad", "KEYS", False), ("Lead synth", "no group", True)])
+        self.assertEqual(read("Lead (MIDI) > KEYS @ chorus; Pad @ Verse; Harp > KEYS @ Tag"),
+                         [("Lead", "KEYS", True, "Chorus"), ("Pad", "", False, "Verse"), ("Harp", "KEYS", False)])
         for bad, says in (("Bass", "already a track"), ("Pad; pad", "already a track"), ("Click 2", "another name"), ("> KEYS", "can't read")):
             with self.assertRaisesRegex(sb.BuildError, says):
                 read(bad)
@@ -135,6 +146,37 @@ class InStep(Base):
         self.assertIn("don't use the empty track Harp any more", " ".join(got["notes"]))
 
 
+    def test_what_you_play_into_an_empty_clip_stays(self):
+        text = "Ant | new tracks: Lead (MIDI) @ {} | arrangement: {}\n"
+        als = self.make(text.format("Verse", "Intro; Verse; Chorus"))
+
+        def lead(path=als):
+            live = sb.LiveSet(path, self.template)
+            clips = lambda name: [(float(c.find("CurrentStart").get("Value")), float(c.find("CurrentEnd").get("Value")), len(list(c.iter("MidiNoteEvent"))), c.find("Name").get("Value"))
+                                  for t in live.tracks if sb.LiveSet.name(t) == name for c in t.iter("MidiClip")]
+            return [c[:3] for c in clips("Lead")], {n: (a, b) for a, b, _, n in clips("SECTIONS")}
+        clips, where = lead()
+        self.assertEqual(clips, [(*where["Verse"], 0)])
+
+        def play(root):
+            clip = next(c for t in root.iter("MidiTrack") if sb.LiveSet.name(t) == "Lead" for c in t.iter("MidiClip"))
+            notes = clip.find("Notes/KeyTracks")
+            key = ET.SubElement(notes, "KeyTrack", Id="0")
+            ET.SubElement(ET.SubElement(key, "Notes"), "MidiNoteEvent", Time="1", Duration="1", Velocity="100", NoteId="1")
+            ET.SubElement(key, "MidiKey", Value="60")
+        self.edit(als, play)
+        self.sync(als, text.format("Verse", "Intro; Chorus; Verse"))              # it goes where the section goes
+        clips, where = lead()
+        self.assertEqual(clips, [(*where["Verse"], 1)])
+        self.sync(als, text.format("Chorus", "Intro; Chorus; Verse"))             # and another section gets its own
+        clips, where = lead()
+        self.assertEqual(sorted(clips), sorted([(*where["Verse"], 1), (*where["Chorus"], 0)]))
+        got = self.sync(als, text.format("Chorus", "Intro; Verse"))              # one with nothing on it isn't a loss
+        self.assertEqual(got.get("losses", []), [])
+        got = self.sync(als, text.format("Chorus", "Intro; Chorus"))
+        self.assertIn("Ant - Lead", " ".join(got["losses"]))
+
+
 def placed_in(als):
     return placed(ET.fromstring(gzip.decompress(als.read_bytes())))
 
@@ -151,6 +193,11 @@ class InScenes(SessionView):
             self.assertNotIn("MY CUES +GUIDE", intro)
             self.assertIn("Warm Pad", [sb.LiveSet.name(t) for t in self.root.iter("AudioTrack")])
         self.assertEqual(len(placed(self.root)), 3 + 2)                          # the arrangement's and the scenes'
+        als = self.make("Ant | new tracks: Lead (MIDI) @ Verse\n")
+        for both in (False, True):
+            self.scenes(als, both)
+            self.assertEqual(self.row(2)["Lead"][:2], (0, 16))                   # an empty clip to play into
+            self.assertNotIn("Lead", self.row(3))
 
 
 class Pack(Case):

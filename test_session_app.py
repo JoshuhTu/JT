@@ -235,7 +235,7 @@ class Server(unittest.TestCase):
 
     def test_editing_a_map_keeps_your_cues(self):
         path = self.dir / "Songs/One/song.txt"
-        path.write_text("title: One\nbpm: 70\nmy cues: Go @ Verse bar 3; Up @ Verse #2 beat 2; Big @ Chorus bar 8; Gone @ Tag\nnew tracks: Pad\n\n"
+        path.write_text("title: One\nbpm: 70\nmy cues: Go @ Verse bar 3; Up @ Verse #2 beat 2; Big @ Chorus bar 8; Gone @ Tag\nnew tracks: Pad; Lead (MIDI) > KEYS @ Verse; Harp @ Tag\n\n"
                         "Sections:\nVerse 8\nChorus 8\nVerse 8\nTag 4\n\nArrangement:\nVerse\nTag\n")
         folder = str(path.parent)
         now = json.loads(self.ask("/api/map", {"folder": folder})[1])
@@ -243,7 +243,7 @@ class Server(unittest.TestCase):
         got = json.loads(self.ask("/api/save_map", change)[1])
         self.assertEqual((got["gone"], got["cues"]), (["arrangement"], ["Gone", "Big"]))
         song = app.sb.read_song(path.parent)
-        self.assertEqual((song.placed, song.misplaced, song.more), ([(0, 1, "Up"), (1, 8, "Go")], [], [("Pad", "", False)]))
+        self.assertEqual((song.placed, song.misplaced, song.more), ([(0, 1, "Up"), (1, 8, "Go")], [], [("Pad", "", False), ("Lead", "KEYS", True, "Verse 1"), ("Harp", "", False)]))
         # without word of which is which, sections are told apart by name
         now = json.loads(self.ask("/api/map", {"folder": folder})[1])
         got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Verse 1", 8, ""], ["Verse 2", 8, ""]]})[1])
