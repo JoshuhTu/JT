@@ -915,6 +915,16 @@ def family(name):
     return next((f for f, these in FAMILIES if these & found), "")
 
 
+def picked_groups(template):
+    """{family: group}: where you said each kind of instrument goes in your template. NO_GROUP is an answer too."""
+    folder = template.parent.parent if template.parent.name == "Templates" else template.parent
+    try:
+        kept = json.loads((folder / "groups.json").read_text(encoding="utf-8"))
+        return {f: kept[f] for f, _ in FAMILIES if isinstance(kept.get(f), str) and kept[f].strip()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 CLICK_WORDS, CUE_WORDS = {"click", "clicktrack", "metronome"}, {"guide", "cue", "cues"}
 
 
@@ -1517,6 +1527,7 @@ class LiveSet:
         self.empties = []                            # and the empty clips on your own MIDI tracks
         self.sketch = False                         # note the clips, but leave the set alone
         self.homes = {}                             # {label: track} that beat matching by name
+        self.picks = picked_groups(template or path)
         if not path.is_file():
             raise BuildError(f"There's no template at '{path}'. The README shows how to make one "
                              "in Live (about 2 minutes).")
@@ -1986,6 +1997,8 @@ class LiveSet:
         `taken` holds tracks this song already uses, so two stems never overlap.
         `group` is the one you asked for, if you did.
         """
+        if not group and kind(label) == "stem":
+            group = self.picks.get(family(label), "")
         asked = self.named_group(group) if group and group.lower() != NO_GROUP else None
         apart = group.lower() == NO_GROUP
         home = self.homes.get(label)
@@ -2040,10 +2053,15 @@ class LiveSet:
         mine = {w for w in words(label) if not w.isdigit()}
         return max(near, key=lambda t: len(mine & set(words(self.name(t)))), default=None)
 
-    def home_group(self, sort):
+    def home_group(self, sort, picks=None):
         """The group for this family of instruments. Lower-case groups tend to hold textures you play live, so they come last."""
         if not sort:
             return None
+        said = (self.picks if picks is None else picks).get(sort, "")
+        if said.lower() == NO_GROUP:
+            return None
+        if said and self.named_group(said) is not None:
+            return self.named_group(said)
         def members(g):
             return [t for t in self.originals if self.parent(t) == g.get("Id") and kind(self.name(t)) == "stem"]
         for small in (False, True):

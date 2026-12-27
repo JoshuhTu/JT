@@ -79,21 +79,25 @@ def lift(live):
 # ------------------------------------------------------------ changing the template
 
 class Template:
-    def __init__(self, path):
-        self.pattern = sb.LiveSet(path)              # checks it, and knows what a clip looks like
+    def __init__(self, path, root=None):
+        """`root` is a set that isn't a template yet."""
+        self.pattern = sb.LiveSet(path) if root is None else None      # checks it, and knows what a clip looks like
         self.path = path
-        self.root = ET.fromstring(gzip.decompress(path.read_bytes()))
+        self.root = ET.fromstring(gzip.decompress(path.read_bytes())) if root is None else root
         self.live = self.root.find("LiveSet")
         self.tracks = self.live.find("Tracks")
         self.main = self.live.find("MainTrack")
         if self.main is None:
             self.main = self.live.find("MasterTrack")
-        self.next_id = self.pattern.next_id
+        self.next_id = self.pattern.next_id if root is None else self.first_free_id()
         self.notes = []
 
     name = staticmethod(sb.LiveSet.name)
     events = staticmethod(sb.LiveSet.events)
     new_id = sb.LiveSet.new_id
+    first_free_id = sb.LiveSet.first_free_id
+    is_tool = sb.LiveSet.is_tool
+    find_sections = sb.LiveSet.find_sections
     set_automation = sb.LiveSet.set_automation
 
     def audio(self, kind):
@@ -124,6 +128,7 @@ class Template:
         for box in [*t.findall("AutomationEnvelopes/Envelopes"), *t.findall("TakeLanes/TakeLanes"),
                     *t.findall("DeviceChain/DeviceChain/Devices"),
                     *t.findall("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"),
+                    *t.findall("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"),
                     *t.findall("DeviceChain/MainSequencer/ClipSlotList/ClipSlot/ClipSlot/Value")]:
             for el in list(box):
                 box.remove(el)

@@ -14,3 +14,6 @@ Templates/
 Setlist Builds/
 Edits/
 mac/out/
+# The template new people start with, and the silence in it
+!app/starter/template.als
+!app/starter/Samples/Stem.wav
