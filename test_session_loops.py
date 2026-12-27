@@ -211,6 +211,39 @@ class Loops(Base):
                   for s in t.find("DeviceChain/MainSequencer/ClipSlotList") if (el := s.find("ClipSlot/Value/*")) is not None and value(el, "Name").startswith("Ant")]
         self.assertEqual(starts, [0, 8, 24])
 
+    def test_a_loop_is_heard(self):
+        def quiet(root):
+            for t in root.find("LiveSet/Tracks"):
+                if sb.LiveSet.name(t) in ("neroli", "STEM", "Stem", "sus"):
+                    mixer = t.find("DeviceChain/Mixer")
+                    mixer = ET.SubElement(t.find("DeviceChain"), "Mixer") if mixer is None else mixer
+                    for name, v in (("Volume", ".0003162277571"), ("Speaker", "false")):
+                        part = mixer.find(name)
+                        ET.SubElement(ET.SubElement(mixer, name) if part is None else part, "Manual", Value=v)
+        root = ET.fromstring(gzip.decompress(self.template.read_bytes()))
+        quiet(root)
+        self.template.write_bytes(gzip.compress(ET.tostring(root)))
+        write_wav(self.dir / "Loops/shaker 120.wav", 8)
+        text = "Ant | loops: neroli > loops @ Verse; sus > drones @ Verse; Loops/shaker 120.wav > textures @ Verse | after: stop\n"
+        songs = sb.read_setlist(None, self.dir / "Songs", text)
+        log = {}
+        als, notes = sb.build(songs, "Set", self.template, self.dir / "Cues", self.dir / "Out", log)
+        self.assertTrue(any("-12 dB: neroli, sus" in n for n in notes), notes)
+
+        def levels():
+            live = sb.LiveSet(als, self.template)
+            return {live.name(t): (value(t, "DeviceChain/Mixer/Speaker/Manual", "true"), round(float(value(t, loops.FADER, "1")), 2)) for t in live.tracks}
+        self.assertEqual([levels()[n] for n in ("neroli", "sus", "shaker")], [("true", .25), ("true", .25), ("true", levels()["shaker"][1])])
+        sync.remember(als, "Set", text, songs, log)
+
+        def pull(root):
+            for t in root.find("LiveSet/Tracks"):
+                if sb.LiveSet.name(t) == "neroli":
+                    sb.val(t, loops.FADER, .0003162277571)
+        self.edit(als, pull)
+        self.sync(als, text.replace("neroli > loops @ Verse", "neroli > loops @ Verse, Chorus"))
+        self.assertEqual(levels()["neroli"][1], 0)   # that was you
+
     # ---- syncing
 
     def both(self, als):

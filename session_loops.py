@@ -24,6 +24,8 @@ MODES = {"beats": 0, "complex": sb.COMPLEX}
 VIEWS = {"arrangement": "Only in Arrangement View", "session": "Only in Session View"}      # said on the clip itself
 LIMIT = 6000                     # files to list from one folder
 EPS = 1e-3
+DOWN, START = .0011, 10 ** (-12 / 20)      # a fader that's all the way down, and where it starts instead: -12 dB
+FADER = "DeviceChain/Mixer/Volume/Manual"
 
 
 @dataclass
@@ -60,7 +62,12 @@ def written(path, base=None):
         if root and Path(root) in Path(path).parents:
             path = start + Path(path).relative_to(root).as_posix()
             break
-    return re.sub(r"[%;|@>#]", lambda m: f"%{ord(m[0]):02X}", str(path))
+    return escaped(str(path))
+
+
+def escaped(name):
+    """'#2' stays as it is. That's how you tell two tracks with one name apart."""
+    return re.sub(r"[%;|@>]|#(?!\d+$)", lambda m: f"%{ord(m[0]):02X}", name)
 
 
 def place(what, base):
@@ -110,6 +117,37 @@ def read(text, sections, path):
         if found:
             uses.append(Use(what, group, sorted(set(found)), **how))
     return uses, lost
+
+
+def said(uses, sections):
+    """The setting that `read` reads."""
+    names, out = [s.name for s in sections], []
+    for use in uses:
+        for lone in (True, False):                   # a name with a comma in it needs a line to itself
+            at = [i for i in use.where if ("," in names[i]) == lone]
+            for some in [[i] for i in at] if lone else [at] if at else []:
+                places = ["all"] if len(some) == len(names) > 1 else [label_of(i, names) for i in some]
+                how = [use.warp] * bool(use.warp) + ["own key"] * use.stay + [f"{use.view} only"] * bool(use.view) + [f"{use.bpm:g} bpm"] * bool(use.bpm)
+                out.append(f"{escaped(use.what)}{f' > {use.group}' if use.group else ''} @ {', '.join(places)}" + (f" ({', '.join(how)})" if how else ""))
+    return "; ".join(out)
+
+
+def label_of(i, names):
+    nth = sum(n.lower() == names[i].lower() for n in names[:i + 1])
+    return names[i] + (f" #{nth}" if nth > 1 else "")
+
+
+def moved(text, old, new, was):
+    """(the setting, what has no place any more) once the sections are `new`. `was` says which of the `old` ones they were."""
+    made = [[sb.Section(n, 1, (4, 4)) for n in names] for names in (old, new)]
+    try:
+        uses, lost = read(text, made[0], "")
+    except sb.BuildError:
+        return "", [text]
+    for use in uses:
+        lost += [f"{use.name} @ {old[i]}" for i in use.where if i not in was]
+        use.where = [k for k, i in enumerate(was) if i in use.where]
+    return said([u for u in uses if u.where], made[1]), lost
 
 
 def spot(name, sections):
@@ -270,6 +308,52 @@ def markers_of(clip):
     return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iterfind("WarpMarkers/WarpMarker"))
 
 
+def seconds_at(marks, beat):
+    """Where a beat of a warped clip is in its file."""
+    a, b = next((p for p in zip(marks, marks[1:]) if beat < p[1][1]), marks[-2:])
+    return a[0] + (beat - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+
+
+def shown(live, near=None):
+    """The template's loops as the window lists them. Each one has a row for every key: what plays, and which part of it."""
+    out = []
+    level = lambda t: float(value(t, FADER, "1"))
+    groups = {g.get("Id"): g for g in live.groups()}
+    for own in live.loops():
+        rows, fader = {}, level(own.track)
+        loud = (fader if fader > DOWN else START) * level(groups[live.parent(own.track)])
+        for key, clip in own.clips.items():
+            marks, path = markers_of(clip), value(clip, "SampleRef/FileRef/Path")
+            if own.midi or len(marks) < 2 or value(clip, "Loop/LoopOn") != "true" or marks[-1][1] <= marks[-2][1]:
+                continue
+            spare = near / value(clip, "SampleRef/FileRef/RelativePath") if near and value(clip, "SampleRef/FileRef/RelativePath") else None
+            if spare is not None and not there(path) and there(spare):
+                path = os.path.normpath(spare)
+            ends = [seconds_at(marks, float(value(clip, f"Loop/{p}"))) for p in ("LoopStart", "LoopEnd")]
+            tune = float(value(clip, "PitchCoarse", "0")) + float(value(clip, "PitchFine", "0")) / 100
+            rows["" if key is None else str(key)] = [str(path), *(round(max(0.0, x), 4) for x in ends), round(pace_of(clip), 3), tune,
+                                                     round(loud * float(value(clip, "SampleVolume", "1")), 3)]
+        some = next(iter(own.clips.values()))
+        out.append({"what": escaped(own.name), "name": own.name, "group": own.group, "lane": own.lane, "midi": own.midi, "keyed": own.keyed,
+                    "keys": sorted(k for k in own.clips if k is not None), "color": int(value(own.track, "Color", "13")), "rows": rows,
+                    "warp": next((n for n, v in MODES.items() if str(v) == value(some, "WarpMode")), "")})
+    return out
+
+
+def there(path):
+    try:
+        return os.path.isfile(path)
+    except (OSError, ValueError):
+        return False
+
+
+def about(path, root, base):
+    """What the window shows of a file."""
+    inside = path.relative_to(root)
+    return {"what": written(path, base), "name": tidy(path.stem), "lane": lane_of(path.stem, *reversed(inside.parts[:-1])),
+            "bpm": tempo_of(path.stem), "key": key_of(path.stem), "in": " / ".join(inside.parts[-3:-1]), "path": str(path)}
+
+
 def pace_of(clip):
     """The tempo a warped clip was made at."""
     marks = markers_of(clip)
@@ -317,7 +401,7 @@ def guess(seconds, near):
 def lay(live, song, recorded, starts, shelf, base, taken, say):
     """Put a song's loops in, each on its own track. `starts` is where its sections go, in the order they play."""
     order = [i for i, *_ in recorded.order] or range(len(recorded.sections))
-    target, busy, here, unkeyed, switched = song_key(song), {}, [], [], False
+    target, busy, here, unkeyed, raised, switched = song_key(song), {}, [], [], [], False
     for use in song.loops:
         got = (from_file if use.file else from_template)(live, song, use, target, shelf, base, [*taken, *here], say)
         alike = {x.group.lower() for home in live.lenders() for x in home.loops() if x.name.lower() == use.name.lower()}
@@ -327,6 +411,11 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
                 unkeyed.append(use.name)
             continue
         track, clip, audio, rel = got
+        if use.label not in live.homes:              # you ride the template's faders, and a loop you picked should be heard
+            sb.val(track, "DeviceChain/Mixer/Speaker/Manual", True)
+            if float(value(track, FADER, "1")) <= DOWN:
+                sb.val(track, FADER, START)
+                raised.append(use.name)
         here.append(track)
         live.homes = {**live.homes, use.label: track}
         size = float(value(clip, "Loop/LoopEnd")) - float(value(clip, "Loop/LoopStart"))
@@ -350,6 +439,8 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
             switched = switched or use.view == "session"
     if unkeyed:
         say("I don't know this song's key, so I left these out: " + ", ".join(unkeyed) + ". Fill in its key first.")
+    if raised:
+        say("the faders of these loops are all the way down in your template, so I started them at -12 dB: " + ", ".join(raised) + ".")
     if switched:
         say("loops you want only in Session View are in the arrangement too, switched off.")
 

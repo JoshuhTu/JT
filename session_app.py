@@ -39,6 +39,7 @@ try:
     import session_builder as sb
     import session_cues as spoken
     import session_import as pieces
+    import session_loops as sounds
     import session_scenes as scenes
     import session_sync as sync
     import session_template as tools
@@ -57,7 +58,7 @@ READABLE = sb.AUDIO | {".txt"}
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
-         "my cues", "new tracks"}     # settings the app may change
+         "my cues", "new tracks", "loops"}     # settings the app may change
 
 
 class Refused(Exception):
@@ -100,7 +101,7 @@ def save_song(folder, settings, order=None):
     for name, value in settings.items():
         if name not in SAVED:
             raise Refused(f"I can't change '{name}'.")
-        value = plain(str(value), name, 5000)
+        value = plain(str(value), name, 50000 if name == "loops" else 5000)
         if name == "timecode":
             value = sb.timecode_tools().parse(value, "This song")
         hits = [i for i, x in enumerate(top)
@@ -216,6 +217,11 @@ def write_map(path, ask):
         kept, lost = move_cues(was["my cues"], old_names, names, came if told else same_rows(old_names, names))
         top = [x for x in top if x.partition(":")[0].strip().lower() != "my cues"] + [f"my cues: {'; '.join(kept)}"] * bool(kept)
         gone += [lost] * bool(lost)                  # a list is cues
+    if was.get("loops"):
+        told = any(len(r) > 3 for r in ask["rows"])
+        kept, lost = sounds.moved(was["loops"], old_names, names, came if told else same_rows(old_names, names))
+        top = [x for x in top if x.partition(":")[0].strip().lower() != "loops"] + [f"loops: {kept}"] * bool(kept)
+        gone += [lost] * bool(lost)
     head = [f"{k}: {v}".rstrip() for k, v in fresh.items()] + [x for x in top if x.strip()]
     try:
         while True:
@@ -372,7 +378,7 @@ def template_report(path):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
     return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows,
             "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None},
-            "tracks": homes, "rows": rows}
+            "tracks": homes, "rows": rows, "loops": sounds.shown(live, path.parent)}
 
 
 def track_row(live, track):
@@ -435,6 +441,11 @@ class Desk:
                           if isinstance(x.get("path"), str)]
         except (OSError, ValueError, AttributeError):
             self.added = []
+        self.own, self.labels, self.heard_of = [], {}, set()      # the template's loops, what I know of your files, and the ones to play
+        self.shelves = {"folders": [], "liked": []}
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            got = json.loads((HOME / "loops.json").read_text())
+            self.shelves = {k: [x for x in got.get(k, []) if isinstance(x, str)] for k in self.shelves}
         try:
             self.places = json.loads((HOME / "settings.json").read_text())
             self.places = {k: v for k, v in self.places.items()
@@ -491,7 +502,9 @@ class Desk:
     # and the ones joined from their Session View clips.
     def readable(self, text):
         path, joined = Path(os.path.abspath(plain(text, "path", 4000))), pieces.CACHE / "Session audio"
-        return path if joined in path.parents and path.suffix.lower() == ".wav" else self.allowed(text)
+        if joined in path.parents and path.suffix.lower() == ".wav" or str(path) in self.heard_of:
+            return path                              # the second are loops the window was told about
+        return self.allowed(text)
 
     def allowed(self, text):
         path = Path(os.path.abspath(plain(text, "path", 4000)))
@@ -532,7 +545,7 @@ class Desk:
             with contextlib.suppress(OSError, UnicodeDecodeError):
                 sets.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
         return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
-                "template": self.template()}
+                "template": self.template(), "song template": sb.song_template(self.base / "template.als").name}
 
     def template(self, ask=None):
         """The report on the template, read again only when the file has changed. The window says which one it `saved`."""
@@ -547,14 +560,77 @@ class Desk:
                 return {"same": True}
             if then != now:
                 got = template_report(path)
+                own = got.pop("loops", [])
                 if "error" in got and was and "error" not in was and time.time() - stat.st_mtime < 15:
                     return {**was, "saved": then[0] / 1e9, "news": self.news}     # Ableton is in the middle of saving it
                 if "rows" in got:
                     if self.rows:
                         self.news = {"at": stat.st_mtime, "text": what_changed(self.rows, got["rows"])}
                     self.rows = got["rows"]          # what it was the last time I could read it
-                self.report = (now, got)
+                self.report, self.own = (now, got), own
             return {**self.report[1], "saved": stat.st_mtime, "news": self.news}
+
+    def loops(self, ask):
+        """Every loop you can put under a song, from the template and your folders. It can change those, and what you like, first."""
+        kept = {k: list(v) for k, v in self.shelves.items()}
+        if ask.get("like"):
+            name = plain(ask["like"], "loop", 5000)
+            kept["liked"] = [x for x in kept["liked"] if x != name] + [name] * bool(ask.get("on"))
+        if ask.get("drop"):
+            kept["folders"] = [x for x in kept["folders"] if x != ask["drop"]]
+        if ask.get("add"):
+            picked = pick_folder("Choose a folder with loops or samples")
+            if picked and os.path.abspath(picked) not in kept["folders"]:
+                kept["folders"].append(os.path.abspath(picked))
+        if kept != self.shelves:
+            self.shelves = kept
+            HOME.mkdir(parents=True, exist_ok=True)
+            write(HOME / "loops.json", json.dumps(kept))
+        self.template()
+        own, known = [], {}
+        for x in self.own:
+            for path, *_ in x["rows"].values():
+                if path not in known:
+                    known[path] = self.on_disk(Path(path))
+            files = {path: known[path] for path, *_ in x["rows"].values()}
+            own.append({**x, "missing": bool(files) and not any(files.values()), "files": {p: f for p, f in files.items() if f}})
+        files, folders = [], []
+        for name, root, sure in self.sample_folders():
+            n = len(files)
+            for path in sounds.listing(root, sure) if root.is_dir() else []:
+                if str(path) in known or not (now := self.on_disk(path)):
+                    continue
+                known[str(path)] = now
+                files.append({**self.labelled(path, root), "from": len(folders), "size": now[0], "time": now[1], "away": now[2]})
+            folders.append({"name": name, "path": str(root), "count": len(files) - n, "there": root.is_dir(), "mine": str(root) in kept["folders"]})
+        self.heard_of = {os.path.abspath(p) for p, now in known.items() if now}
+        got = {"own": own, "files": files, "folders": folders, "liked": kept["liked"], "groups": self.lanes()}
+        got["stamp"] = hashlib.sha256(json.dumps(got).encode()).hexdigest()[:16]
+        return {"stamp": got["stamp"], "same": True} if ask.get("stamp") == got["stamp"] else got
+
+    def sample_folders(self):
+        """(name, folder, whether everything in it counts as a loop)"""
+        splice = Path.home() / "Splice"
+        yield "Splice", splice / "sounds" if (splice / "sounds").is_dir() else splice, False
+        yield "Loops folder", self.base / "Loops", True
+        for path in self.shelves["folders"]:
+            yield Path(path).name, Path(path), True
+
+    def lanes(self):
+        """The template's group for each kind of loop."""
+        names = [n for n, _ in (self.report[1] or {}).get("groups", [])]
+        return {lane: next((n for n in names if n.strip().lower() in called.split()), lane) for lane, called in sounds.CALLED.items()}
+
+    def labelled(self, path, root):
+        if (path, root) not in self.labels:          # reading thousands of names again would hold up the window
+            self.labels[path, root] = sounds.about(path, root, self.base)
+        return self.labels[path, root]
+
+    @staticmethod
+    def on_disk(path):
+        with contextlib.suppress(OSError, ValueError):
+            now = path.stat()
+            return [now.st_size, now.st_mtime, away(path, now)] if path.is_file() else None
 
     def remember(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -1075,8 +1151,8 @@ class Desk:
                 else:
                     path = Path(self.save_set(ask)["path"])
                     songs, name, out = sb.read_setlist(path, self.songs), path.stem, self.place("sets")
-                log = {}
-                als, notes = sb.build(songs, name, self.base / "template.als", self.base / "Cues", out, log)
+                log, template = {}, self.base / "template.als"
+                als, notes = sb.build(songs, name, sb.song_template(template) if ask.get("folder") else template, self.base / "Cues", out, log)
                 if not ask.get("folder"):
                     sync.remember(als, name, ask["text"], songs, log)
                 self.finished(als)
@@ -1259,7 +1335,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.work(self.desk.window, None)
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
-                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template"):
+                        "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1282,7 +1358,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
-        HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py"]
+        HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
+        HERE / "session_loops.py"]
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
 <p><strong>Session Builder was updated and is restarting.</strong></p>

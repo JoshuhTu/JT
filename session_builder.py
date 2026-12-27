@@ -1537,6 +1537,7 @@ class LiveSet:
             return found
         guide = next((t for t in self.originals + self.added if kind(self.name(t)) == "cues"), None)
         t = self.copied(self.pattern, f"{MY_CUES} +GUIDE")
+        val(t, "DeviceChain/Mixer/Speaker/Manual", True)
         val(t, "TrackGroupId", "-1")
         val(t, "Color", color("Cues"))
         after = self.last
@@ -1578,6 +1579,7 @@ class LiveSet:
             if not any(t is other for other in taken):
                 return t
         t = self.copied(self.midi_track() if midi else self.pattern, f"{label} {flag}".strip())
+        val(t, "DeviceChain/Mixer/Speaker/Manual", True)      # STEM can be muted, this one can't
         val(t, "Color", color(label))
         if asked is None and not apart and kind(label) == "stem":
             asked = self.home_group(family(label))
