@@ -197,12 +197,12 @@ class Piece:
 
     def tweaked(self, clip):
         """Changed in Live in a way that has nothing to do with where it is. `clip` is how the app made it."""
-        el, was = self.el, clip.loop or {"volume": 1, "fine": 0, "view": "", "drawn": False}
+        el, was = self.el, clip.loop if clip.turns else {"volume": 1, "fine": 0, "view": "", "drawn": False}
         number = lambda path, usual: float(value(el, path, usual))
         return (abs(number("SampleVolume", "1") - was["volume"]) > 1e-4 or abs(number("PitchFine", "0") - was["fine"]) > 1e-4
                 or (value(el, "Disabled") == "true") != (was["view"] == "session") or value(el, "IsWarped", "true") != "true"
-                or self.looped != bool(clip.loop) or value(el, "WarpMode", str(clip.warp)) != str(clip.warp)
-                or bool(clip.loop) and abs(number("Loop/LoopStart", "0") - was["from"]) + abs(number("Loop/LoopEnd", "0") - was["to"]) > EPS
+                or self.looped != clip.turns or value(el, "WarpMode", str(clip.warp)) != str(clip.warp)
+                or clip.turns and abs(number("Loop/LoopStart", "0") - was["from"]) + abs(number("Loop/LoopEnd", "0") - was["to"]) > EPS
                 or (el.find("Envelopes/Envelopes/*") is not None) != was["drawn"])
 
     def place(self, at, until):
@@ -996,7 +996,7 @@ class Sync:
         p, near = ps[0], lambda a, b: abs(a - b) < EPS
         return p.tweaked(c) or p.pitch != c.pitch or not (
             near(p.at - plan.now.begin, c.at) and near(p.until - plan.now.begin, c.until)
-            and near(p.start, sb.round_to(c.start, c.loop) if c.loop else c.start)
+            and near(p.start, sb.round_to(c.start, c.loop) if c.turns else c.start)
             and near(p.fades[0], c.fade_in) and near(p.fades[1], c.fade_out))
 
     def merge(self, plan, new, used):
@@ -1008,7 +1008,7 @@ class Sync:
             if (c.label, c.name, c.rel) != (new.label, new.name, new.rel) and not (
                     rerouted and (c.stem or c.label, c.rel) == (new.stem, new.rel)):
                 continue
-            if new.loop and (c.loop, c.pitch, [list(m) for m in c.markers]) != (new.loop, new.pitch, [list(m) for m in new.markers]):
+            if new.turns and (c.loop, c.pitch, [list(m) for m in c.markers]) != (new.loop, new.pitch, [list(m) for m in new.markers]):
                 continue                             # another key, tempo or view, so it's another clip
             for a, b, d in plan.segments:
                 if abs((c.start - c.at) - (new.start - new.at + d)) > EPS:

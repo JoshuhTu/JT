@@ -5,6 +5,11 @@ your Splice folder, the 'Loops' folder and any other folder you add. Each one ge
 template's group for it. In song.txt:
 
     loops: Altar > drones @ Verse 1, Chorus #2; ~/Splice/shaker 120.wav > perc @ Chorus bars 5-8 (beats)
+
+Your own audio goes there too, marked 'once'. It plays one time from where you put it, and may run on past the
+section's end. Like the song's stems, it follows the tempo and the key:
+
+    loops: Audio/crowd.wav @ Break (once); Audio/riser.wav > SYNTH @ Verse 2 bars 7-9 (once)
 """
 import copy
 import math
@@ -39,10 +44,15 @@ class Use:
     view: str = ""               # only in this view
     bpm: float = 0.0             # its own tempo, if its name doesn't say
     cuts: dict = field(default_factory=dict)     # {section: [(bar, beat, last bar, last beat)]} where it doesn't play through
+    once: bool = False           # your own audio, that doesn't go round
 
-    def spans(self, i, section):
-        """[(from, to)] in beats, for where it plays in that section in the arrangement."""
-        return sb.spans_of(self.cuts[i], section) if i in self.cuts else [(0.0, section.beats)]
+    def spans(self, i, section, whole=None):
+        """[(from, to)] in beats, for where it plays in that section in the arrangement. `whole` is the section at its longest."""
+        if not self.once or i not in self.cuts:
+            return sb.spans_of(self.cuts[i], section) if i in self.cuts else [(0.0, section.beats)]
+        # Every one of these starts it again. It can run on past the end of the section, but not because that got shorter.
+        full, starts = (whole or section).beats, [(sb.beats_of(cut, section.sig)) for cut in sorted(self.cuts[i])]
+        return [(a, b if b > full + EPS else min(b, section.beats)) for a, b in starts if a < section.beats - EPS]
 
     @property
     def file(self):
@@ -50,11 +60,11 @@ class Use:
 
     @property
     def name(self):
-        return tidy(Path(self.what).stem) if self.file else self.what
+        return Path(self.what).stem if self.once else tidy(Path(self.what).stem) if self.file else self.what
 
     @property
     def label(self):
-        return f"loop: {self.what} > {self.group}".lower()
+        return f"{'audio' if self.once else 'loop'}: {self.what} > {self.group}".lower()
 
 
 def is_file(what):
@@ -89,6 +99,8 @@ def options(text):
             out["warp"] = part
         elif part == "own key":
             out["stay"] = True
+        elif part == "once":
+            out["once"] = True
         elif m := re.fullmatch(r"(arrangement|session) only", part):
             out["view"] = m[1]
         elif m := re.fullmatch(r"(\d+(?:\.\d+)?) ?bpm", part):
@@ -125,7 +137,7 @@ def read(text, sections, path, sure=True, recorded=None):
             i, cut = part_of(name, sections)
             if name.strip().lower() == "all" and i is None:
                 found += range(len(sections) if recorded is None else recorded)
-            elif i is None or cut and (not 1 <= cut[0] <= cut[2] or sure and not Use(what, group, [], cuts={i: [cut]}).spans(i, sections[i])):
+            elif i is None or cut and (not 1 <= cut[0] <= cut[2] or sure and not Use(what, group, [], cuts={i: [cut]}, **how).spans(i, sections[i])):
                 lost.append(f"{Use(what, group, []).name} @ {name.strip()}")
             elif cut:
                 cuts.setdefault(i, []).append(cut)
@@ -147,7 +159,7 @@ def said(uses, sections, recorded=None):
             if len(whole) > 1 and at[:len(whole)] == whole and not use.cuts and not lone:
                 places[:len(whole)] = ["all"]
             for places in [[x] for x in places] if lone else [places] if at else []:
-                how = [use.warp] * bool(use.warp) + ["own key"] * use.stay + [f"{use.view} only"] * bool(use.view) + [f"{use.bpm:g} bpm"] * bool(use.bpm)
+                how = ["once"] * use.once + [use.warp] * bool(use.warp) + ["own key"] * use.stay + [f"{use.view} only"] * bool(use.view) + [f"{use.bpm:g} bpm"] * bool(use.bpm)
                 out.append(f"{escaped(use.what)}{f' > {use.group}' if use.group else ''} @ {', '.join(places)}" + (f" ({', '.join(how)})" if how else ""))
     return "; ".join(out)
 
@@ -182,6 +194,12 @@ def spot(name, sections):
 
 def pieces_of(name):
     return [x for x in re.split(r"[\s_()\[\],]+|(?<=[A-Za-z#])-|-(?=[A-Za-z])", re.sub(r"\[[^\]]*\d{6}[^\]]*\]", " ", name)) if x]
+
+
+def said_tempo(name):
+    """The tempo in a file's name if it says that's what it is: 'riser 80bpm', and not 'take 80'."""
+    m = re.search(r"(?<![\d.])(\d{2,3}(?:\.\d+)?)[\s_-]*bpm", name, re.I)
+    return float(m[1]) if m and 20 <= float(m[1]) <= 999 else 0.0
 
 
 def tempo_of(name):
@@ -425,10 +443,11 @@ def guess(seconds, near):
 
 # ------------------------------------------------------------ into a set
 
-def lay(live, song, order, starts, shelf, base, taken, say):
-    """Put a song's loops in, each on its own track. `order` is its sections as they play, and `starts` is where they go."""
-    target, busy, here, unkeyed, raised, switched = song_key(song), {}, [], [], [], False
-    for use in song.loops:
+def lay(live, song, known, order, starts, shelf, base, taken, say):
+    """Put a song's loops in, each on its own track. `known` is its sections, `order` is how they play, and `starts` is where they go."""
+    here = recordings(live, song, known, order, starts, shelf, base, taken, say)
+    target, busy, unkeyed, raised, switched = song_key(song), {}, [], [], False
+    for use in [x for x in song.loops if not x.once]:
         got = (from_file if use.file else from_template)(live, song, use, target, shelf, base, [*taken, *here], say)
         alike = {x.group.lower() for home in live.lenders() for x in home.loops() if x.name.lower() == use.name.lower()}
         called = f"{use.name} ({use.group})" if len(alike) > 1 else use.name
@@ -486,6 +505,44 @@ def lay(live, song, order, starts, shelf, base, taken, say):
         say("the faders of these loops are all the way down in your template, so I started them at -12 dB: " + ", ".join(raised) + ".")
     if switched:
         say("loops you want only in Session View are in the arrangement too, switched off.")
+
+
+def recordings(live, song, known, order, starts, shelf, base, taken, say):
+    """Put in your own audio, once from every place you gave it. Returns the tracks it's on."""
+    here, end, room = [], starts[-1] + order[-1].section.beats, sb.roomy(known, [p.turn for p in order])
+    for use in [x for x in song.loops if x.once]:
+        path, spots = place(use.what, base), []
+        for p, at in zip(order, starts):
+            if p.turn.i in use.where:
+                spots += [(at + a, at + b) for a, b in use.spans(p.turn.i, p.section, room[p.turn.i])]
+        if not spots:
+            continue
+        if not path.is_file():
+            say(f"I can't find {path.name}, so I left it out. It was in {path.parent}.")
+            continue
+        try:
+            audio, rel = shelf.add(path, path.name)
+        except sb.BuildError as e:
+            say(str(e))
+            continue
+        track = live.homes.get(use.label)
+        if track is None:
+            if use.group and use.group.lower() != sb.NO_GROUP and live.named_group(use.group) is None:
+                say(f"your template has no group called {use.group}, so I picked a place for {use.name} myself.")
+            track = live.track(use.name if sb.kind(use.name) == "stem" else "Your audio", "", [*taken, *here, live.tempo], use.group)
+            live.homes = {**live.homes, use.label: track}
+        here.append(track)
+        said = use.bpm or said_tempo(path.stem)      # or else it was made for this song, at the tempo of its stems
+        pace = said * times(said, song.bpm) if said else song.original_bpm
+        beats = audio.seconds * pace / 60
+        pitch = 0 if use.stay or sb.fixed_pitch(path.stem, use.name, use.group) else song.transpose
+        spots.sort()
+        for (at, until), then in zip(spots, [a for a, _ in spots[1:]] + [end]):
+            long = min(until, then, at + beats) - at
+            if long > EPS:
+                live.add_clip(track, f"{song.title} - {use.name}", audio, rel, at, 0.0, long, [(0.0, 0.0), (audio.seconds, beats)], pitch,
+                              label=use.label, loop={"warp": MODES[use.warp or "complex"]})
+    return here
 
 
 def from_template(live, song, use, target, shelf, base, taken, say):

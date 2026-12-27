@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +19,7 @@ from unittest import mock
 
 import session_app as app
 import session_builder as sb
+import session_loops as sounds
 from test_session_builder import TEMPLATE
 from test_session_loops import with_loops
 
@@ -59,6 +62,13 @@ class SaveSong(unittest.TestCase):
         with self.assertRaisesRegex(sb.BuildError, "05:00:00:00"):
             self.save(text, {"timecode": "later"})
         self.assertEqual((self.song / "song.txt").read_text(), text)      # and nothing was written
+
+    def test_your_own_audio_is_saved(self):
+        text = "bpm: 70\nSections:\nVerse 4\n"
+        got = self.save(text, {"loops": "Audio/riser.wav > SYNTH @ Verse bars 3-6 (once)"})
+        use = sb.read_song(self.song).loops[0]
+        self.assertEqual((use.what, use.group, use.once, use.cuts), ("Audio/riser.wav", "SYNTH", True, {0: [(3, 1, 6, 0)]}))
+        self.assertEqual(self.save(got, {"loops": ""}), text)
 
     def test_your_cues_and_tracks(self):
         text = "bpm: 70\nSections:\nVerse 4\n"
@@ -132,6 +142,51 @@ class Server(unittest.TestCase):
             self.assertEqual(hear(odd)[0], 404, odd)
         self.assertEqual(hear([[0, "3"]], "x")[0], 404)
         self.assertEqual(self.ask("/api/hear?cue=+")[0], 404)
+
+    def test_keeps_audio_you_drop_on_it(self):
+        def drop(name, data, **headers):
+            head = {"X-App": self.token, **headers}
+            r = urllib.request.Request(self.url + "/api/keep?" + urllib.parse.urlencode({"name": name}), data, head)
+            try:
+                with app.DIRECT.open(r, timeout=20) as got:
+                    return got.status, json.loads(got.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        tone(self.dir / "came/a.wav", 200)           # more than the window sends in any other way
+        tone(self.dir / "came/b.wav", 1)
+        a, b = ((self.dir / f"came/{x}.wav").read_bytes() for x in "ab")
+        self.assertGreater(len(a), 1000000)
+        code, got = drop("../../My; riser @ 2.WAV", a)
+        self.assertEqual((code, got["what"], got["seconds"]), (200, "Audio/My%3B riser %40 2.wav", 200))
+        path = Path(got["path"])
+        self.assertEqual((path.parent, path.read_bytes()), (self.dir / "Audio", a))
+        self.assertEqual(sounds.place(urllib.parse.unquote(got["what"]), self.dir), path)
+        self.assertEqual(drop("../../My; riser @ 2.WAV", a)[1]["path"], str(path))       # the same file again
+        self.assertEqual(Path(drop("../../My; riser @ 2.WAV", b)[1]["path"]).stem, path.stem + " 2")
+        self.assertEqual([x["seconds"] for x in json.loads(self.ask("/api/library")[1])["audio"]], [200, 1])
+        self.assertEqual(self.ask(f"/api/file?path={urllib.parse.quote(str(path))}", Range="bytes=0-3"), (206, b"RIFF"))
+        for name, data in (("notes.txt", b"hello"), ("empty.wav", b""), ("odd.wav", b"not audio at all"), (".wav", a), ("", a), ("odd.mp3", b"nope")):
+            code, got = drop(name, data)
+            self.assertEqual(code, 400, name)
+            self.assertIn("error", got)
+        self.assertEqual(drop("x.wav", b, **{"X-App": "no"})[0], 403)
+        self.assertEqual(sorted(p.name for p in (self.dir / "Audio").iterdir()), sorted([path.name, path.stem + " 2.wav"]))
+        self.assertEqual(self.desk.busy, 0)
+        if shutil.which("ffmpeg"):
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.dir / "came/b.wav"), str(self.dir / "came/b.mp3")], check=True)
+            code, got = drop("b.mp3", (self.dir / "came/b.mp3").read_bytes())
+            self.assertEqual((code, got["what"]), (200, "Audio/b.wav"))
+            self.assertAlmostEqual(got["seconds"], 1, delta=.1)
+
+    def test_a_file_that_stops_halfway(self):
+        tone(self.dir / "b.wav", 1)
+        data = (self.dir / "b.wav").read_bytes()
+        with socket.create_connection(self.server.server_address) as s:
+            s.sendall((f"POST /api/keep?name=b.wav HTTP/1.1\r\nHost: {self.url[7:]}\r\nX-App: {self.token}\r\n"
+                       f"Content-Length: {len(data)}\r\n\r\n").encode() + data[:500])
+            s.shutdown(socket.SHUT_WR)
+            self.assertIn(b"didn't come in whole", s.makefile("rb").read())
+        self.assertEqual((self.desk.busy, (self.dir / "Audio").exists()), (0, False))
 
     def test_reads_only_song_files(self):
         song = self.dir / "Songs/One/Bass.wav"

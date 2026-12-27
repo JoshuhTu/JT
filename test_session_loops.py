@@ -376,6 +376,122 @@ class Loops(Base):
         got = self.sync(als, "Bee | after: stop\nAnt | after: stop\n")
         self.assertIn("neroli", " ".join(got["losses"]))
 
+    # ---- your own audio, once
+
+    def audio(self, line, name="Ant", **more):
+        """(set, {track > group: [(from, to, where in the file, its tempo, pitch)]}) of what's marked 'once'"""
+        als = self.make(f"{name} | loops: {line} | after: stop\n", **more)
+        return als, self.mine(als)
+
+    def mine(self, als):
+        live, out = sb.LiveSet(als, self.template), {}
+        groups = {g.get("Id"): live.name(g) for g in live.tracks.findall("GroupTrack")}
+        for p in sync.pieces_in(live):
+            if p.rel and (p.rel.rsplit("/", 1)[-1] in self.files):
+                self.assertFalse(p.looped)
+                self.assertEqual(value(p.el, "WarpMode"), "4")
+                out.setdefault(f"{live.name(p.track)} > {groups.get(live.parent(p.track), '')}", []).append(
+                    (p.at, p.until, p.start, round(loops.pace_of(p.el), 3), p.pitch))
+        return {k: sorted(v) for k, v in out.items()}
+
+    files = ("riser.wav", "crowd.wav", "Drum fill.wav", "vox 60bpm.wav", "Click mix.wav")
+
+    def record(self):
+        for name, seconds in zip(self.files, (2, 60, 3, 4, 2)):
+            write_wav(self.dir / "Audio" / name, seconds)
+
+    def test_your_own_audio_plays_once(self):
+        self.record()
+        # count-in 0-4, Intro 4-12, Verse 12-28, Chorus 28-44, Outro 44-52
+        als, got = self.audio("Audio/riser.wav > loops @ Verse bar 4, Outro (once); Audio/crowd.wav @ Intro (once); Audio/Drum fill.wav > nope @ Verse bars 4-6 (once)")
+        self.assertEqual(got, {"riser > loops": [(24, 28, 0, 120, 0), (44, 48, 0, 120, 0)],     # it stops when the file does
+                               "crowd > drones": [(4, 12, 0, 120, 0)],                                # or at the end of the section
+                               "Drum fill > perc": [(24, 30, 0, 120, 0)]})                          # unless you let it run on
+        self.assertEqual(len(list(als.parent.rglob("crowd.wav"))), 1)
+        _, got = self.audio("Audio/crowd.wav @ Intro bars 1-90, Chorus bar 1.3 (once)")
+        self.assertEqual(got["crowd > drones"], [(4, 30, 0, 120, 0), (30, 32, 0, 120, 0)])            # it can't play twice at a time
+        _, got = self.audio("Audio/crowd.wav @ Chorus bars 1-90 (once)")
+        self.assertEqual(got["crowd > drones"], [(28, 52, 0, 120, 0)])                                # and stops with the song
+        _, got = self.audio("Audio/Click mix.wav @ Verse (once)")
+        self.assertEqual(got, {"Your audio > ": [(12, 16, 0, 120, 0)]})                         # never on the click's track
+
+    def test_your_own_audio_moves_like_a_stem(self):
+        self.record()
+        line = "loops: Audio/crowd.wav @ Verse{} (once{}); Audio/Drum fill.wav @ Intro (once) | after: stop\n"
+        for change, where, how, want in (("transpose: 2", "", "", (12, 28, 0, 120, 2)), ("transpose: 2", "", ", own key", (12, 28, 0, 120, 0)),
+                                         ("bpm: 100", "", "", (12, 28, 0, 120, 0)), ("bpm: 100", " bars 3-4", ", 50 bpm", (20, 28, 0, 100, 0))):
+            als = self.make(f"Ant | {change} | " + line.format(where, how))
+            got = self.mine(als)
+            self.assertEqual((got["crowd > drones"], got["Drum fill > perc"][0][-1]), ([want], 0), (change, how))
+        _, got = self.audio("Audio/vox 60bpm.wav @ Verse (once)")
+        self.assertEqual(got["vox 60bpm > "], [(12, 20, 0, 120, 0)])                            # half time fits better
+
+    def test_your_own_audio_and_the_order(self):
+        """It comes along with its section, and what runs on past the end still does when the section is shorter."""
+        self.record()
+        order = "arrangement: Chorus; Verse play 2 bars; Break empty 2 bars; Verse play 6 bars; Break"
+        for where, want in (("Verse", [(20, 28), (36, 60)]), ("Verse bars 2-4", [(24, 28), (40, 52)]), ("Verse bars 2-5", [(24, 28), (40, 56)]), ("Verse bars 2-7", [(24, 40), (40, 64)]),
+                            ("Verse bar 4", [(48, 52)]), ("Break", [(28, 36), (60, 68)]), ("Break bars 2-3", [(32, 40), (64, 68)])):
+            got = self.mine(self.make(f"Ant | {order} | loops: Audio/crowd.wav @ {where} (once) | after: stop\n"))
+            self.assertEqual([x[:2] for x in got["crowd > drones"]], want, where)
+            self.assertEqual({x[2] for x in got["crowd > drones"]}, {0})
+
+    def test_reading_your_own_audio(self):
+        song = [sb.Section("Verse", 8, (4, 4)), sb.Section("Chorus", 4, (6, 8))]
+        for text, spans in (("Verse", {0: [(0, 32)]}), ("Verse bars 7-10", {0: [(24, 40)]}), ("Chorus bars 4-5.2", {1: [(9, 13)]}),
+                            ("Verse bars 1-2, Verse bars 2-4", {0: [(0, 8), (4, 16)]}), ("Verse bars 3.2-3.4, Chorus", {0: [(9, 12)], 1: [(0, 12)]})):
+            uses, lost = loops.read(f"Audio/x.wav > SYNTH @ {text} (once, own key, 90 bpm)", song, "x")
+            self.assertEqual(({i: use.spans(i, song[i]) for use in uses for i in use.where}, lost), (spans, []), text)
+            self.assertEqual((uses[0].once, uses[0].stay, uses[0].bpm, uses[0].name), (True, True, 90, "x"))
+            self.assertEqual(loops.said(uses, song), f"Audio/x.wav > SYNTH @ {text} (once, own key, 90 bpm)")
+        self.assertEqual(loops.read("Audio/x.wav @ Verse bar 9 (once)", song, "x"), ([], ["x @ Verse bar 9"]))
+        got, lost = loops.moved("Audio/x.wav @ Verse bars 7-10, Chorus bar 1 (once)", ["Verse", "Chorus"], ["Bridge", "Verse"], [1, 0])
+        self.assertEqual((got, lost), ("Audio/x.wav @ Bridge bar 1, Verse bars 7-10 (once)", []))
+        songs = sb.read_setlist(None, self.dir / "Songs", "Ant | loops: Audio/gone.wav @ Verse (once)\n")
+        _, notes = sb.build(songs, "Set", self.template, self.dir / "Cues", self.dir / "Out")
+        self.assertTrue(any("can't find gone.wav" in n for n in notes), notes)
+
+    def test_your_own_audio_in_scenes(self):
+        """A scene waits for the bar it comes in on, and the next one goes on with it."""
+        self.record()
+        als, _ = self.audio("Audio/crowd.wav @ Verse bars 3-7 (once); Audio/riser.wav @ Verse bar 1, Verse bar 3 (once)")
+        live = sb.LiveSet(scenes.build(als, self.template)[0], self.template)
+        names, clips = [value(x, "Name") for x in live.live.iterfind("Scenes/Scene")], {}
+        for t in live.tracks:
+            for slots_ in t.iterfind("DeviceChain/MainSequencer/ClipSlotList"):
+                for name, slot in zip(names, slots_):
+                    clip = next(iter(slot.iterfind("ClipSlot/Value/*")), None)
+                    if clip is not None and value(clip, "Name") in ("Ant - crowd", "Ant - riser"):
+                        clips[value(clip, "Name")[6:], name] = [float(value(clip, f"Loop/{p}")) for p in ("LoopStart", "LoopEnd")] + [value(clip, "Loop/LoopOn")]
+        self.assertEqual({k: v for k, v in clips.items() if k[0] == "crowd"}, {("crowd", "Verse"): [-8, 8, "false"], ("crowd", "Chorus"): [8, 20, "false"]})
+        self.assertEqual([k for k in clips if k[0] == "riser"], [("riser", "Verse")])
+        self.assertEqual(clips["riser", "Verse"][:2], [0, 12])                                  # both of them, joined into one file
+
+    def test_syncing_your_own_audio(self):
+        self.record()
+        line = "Ant | loops: {} | after: stop"
+        first = line.format("Audio/crowd.wav @ Verse bars 1-3 (once); Audio/riser.wav > loops @ Chorus, Outro (once)") + "\nBee | after: stop\n"
+        als = self.make(first)
+        self.assertEqual(sync.compare(self.read(als), first, self.dir / "Songs")[0], "same")
+        for text in ("Bee | after: stop\n" + line.format("Audio/crowd.wav @ Verse bars 1-3 (once)") + "\n", line.format("Audio/crowd.wav @ Verse bars 2-3 (once)") + "\n",
+                     line.format("Audio/crowd.wav @ Verse (once)") + "\n", line.format("Audio/crowd.wav > loops @ Verse bars 1-9 (once)") + "\n",
+                     line.format("Audio/crowd.wav @ Verse, Outro (once)").replace("| after", "| transpose: 3 | after") + "\n",
+                     line.format("Audio/crowd.wav @ Verse (once)").replace("| after", "| arrangement: Verse play 3 bars; Chorus; Verse | after") + "\n",
+                     line.format("Audio/crowd.wav @ Verse (once)").replace("| after", "| bpm: 100 | after") + "\n", "Ant | after: stop\n", first):
+            got = self.sync(als, text)
+            self.assertNotIn("losses", got, text)
+            fresh = self.make(text)
+            self.assertEqual(self.mine(als), self.mine(fresh), text)
+            self.assertEqual(self.read(als).text().strip(), text.strip())
+        # What you do to it in Live stays.
+        def change(root):
+            for el in [c for c in root.iter("AudioClip") if value(c, "Name") == "Ant - crowd"]:
+                el.set("Mine", "1")
+        self.edit(als, change)
+        self.assertEqual(self.read(als).text().strip(), first.strip())
+        self.assertNotIn("losses", self.sync(als, "\n".join(first.strip().split("\n")[::-1]) + "\n"))
+        self.assertEqual([p.el.get("Mine") for p in sync.pieces_in(sb.LiveSet(als, self.template)) if p.name == "Ant - crowd"], ["1"])
+
     # ---- a small template for songs
 
     def small(self):

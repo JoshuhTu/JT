@@ -234,12 +234,18 @@ def told(cut):
     return f" bar {a}" if first == last == str(a) else f" bars {first}-{last}"
 
 
+def beats_of(cut, sig):
+    """(from, to) in beats for one of those, also when that's past the end of the section."""
+    (bar, beat, last, end), (n, d) = cut, sig
+    return ((bar - 1) * n + beat - 1) * 4 / d, ((last - 1) * n + (min(end, n) or n)) * 4 / d
+
+
 def spans_of(cuts, section):
     """[(from, to)] in beats, for these cuts in that section."""
-    beats, (n, d) = section.beats, section.sig
     out = []
-    for bar, beat, last, end in sorted(cuts):
-        a, b = ((bar - 1) * n + beat - 1) * 4 / d, min(beats, ((last - 1) * n + (min(end, n) or n)) * 4 / d)
+    for cut in sorted(cuts):
+        a, b = beats_of(cut, section.sig)
+        b = min(section.beats, b)
         if out and a <= out[-1][1] + 1e-3:
             out[-1] = (out[-1][0], max(b, out[-1][1]))
         elif b > a + 1e-3:
@@ -1317,12 +1323,17 @@ class Clip:
     track: object = None
     audio: object = None
     stem: str = ""              # the stem it plays, whatever its track is called
-    loop: dict = None           # for one of your loops: what it goes round, and how
+    loop: dict = None           # for one of your loops: what it goes round, and how. Your own audio only has a warp mode
     like: object = None         # and the clip to copy for it
 
     @property
     def until(self):
         return self.at + self.end - self.start
+
+    @property
+    def turns(self):
+        """Whether it goes round."""
+        return bool(self.loop) and "from" in self.loop
 
     @property
     def warp(self):
@@ -1887,19 +1898,19 @@ class LiveSet:
         return self.next_id - 1
 
     def add_clip(self, track, name, audio, rel_path, at, start, end, markers, pitch=0,
-                 leader=False, fades=(0.0, 0.0), label="", stem=""):
+                 leader=False, fades=(0.0, 0.0), label="", stem="", loop=None):
         """Place content beats start..end of a warped file at arrangement beat `at`."""
         # Fades can't cross, so long ones share a short clip.
         fit = min(1.0, (end - start) / (sum(fades) or 1.0))
         clip = Clip(label, name, rel_path, float(at), float(start), float(end), markers, pitch, leader,
-                    fades[0] * fit, fades[1] * fit, track, audio, stem)
+                    fades[0] * fit, fades[1] * fit, track, audio, stem, loop)
         self.clips.append(clip)
         if not self.sketch:
             self.events(track).append(self.element(clip))
 
     def element(self, clip):
         """The clip as Live writes it."""
-        if clip.loop:
+        if clip.turns:
             return self.looped(clip)
         track, audio, at, start, end = clip.track, clip.audio, clip.at, clip.start, clip.end
         c = copy.deepcopy(self.clip_pattern)
@@ -2487,7 +2498,7 @@ def add_song(live, song, begin, shelf, cues_dir, notes, overlap=0.0, joined=Fals
     if song.lost_loops:
         say("these loops have no place in the song any more: " + "; ".join(song.lost_loops) + ".")
     if song.loops:
-        loop_tools().lay(live, song, plays, starts, shelf, Path(cues_dir).parent, taken, say)
+        loop_tools().lay(live, song, recorded.known, plays, starts, shelf, Path(cues_dir).parent, taken, say)
     if live.tempo is not None:   # a copy of the click leads, whatever click you hear
         leader = leader or made_click("Tempo.wav")
         for clip in leader:

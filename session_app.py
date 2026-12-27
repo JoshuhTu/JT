@@ -11,6 +11,7 @@ session_builder.py. Needs Python 3.8+ and nothing else.
 import array
 import base64
 import contextlib
+import filecmp
 import functools
 import hashlib
 import itertools
@@ -55,6 +56,8 @@ HOME = Path(os.environ.get("SESSION_APP_HOME") or
 IDLE = 300                       # seconds without a window before the server stops
 LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
+OTHER_AUDIO = {".aac", ".aifc", ".caf"}     # these become WAV files
+MOST = 4 << 30                   # bytes of one file you drop on the window
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
@@ -464,6 +467,7 @@ class Desk:
                           if isinstance(x.get("path"), str)]
         except (OSError, ValueError, AttributeError):
             self.added = []
+        self.lengths = {}                            # of your own audio
         self.own, self.labels, self.heard_of = [], {}, set()      # the template's loops, what I know of your files, and the ones to play
         self.shelves = {"folders": [], "liked": []}
         with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
@@ -522,10 +526,10 @@ class Desk:
                    for w in ("songs", "sets")}}
 
     # Only files under the song folders can be read, whatever the window asks for,
-    # and the ones joined from their Session View clips.
+    # the ones joined from their Session View clips, and your own audio.
     def readable(self, text):
         path, joined = Path(os.path.abspath(plain(text, "path", 4000))), pieces.CACHE / "Session audio"
-        if joined in path.parents and path.suffix.lower() == ".wav" or str(path) in self.heard_of:
+        if joined in path.parents and path.suffix.lower() == ".wav" or str(path) in self.heard_of or self.base / "Audio" in path.parents:
             return path                              # the second are loops the window was told about
         return self.allowed(text)
 
@@ -568,7 +572,64 @@ class Desk:
             with contextlib.suppress(OSError, UnicodeDecodeError):
                 sets.append({"name": path.stem, "text": path.read_text(encoding="utf-8-sig")})
         return {"roots": roots, "setlists": sets, "songs": str(self.songs), "settings": self.settings({}),
-                "template": self.template(), "song template": sb.song_template(self.base / "template.als").name}
+                "template": self.template(), "song template": sb.song_template(self.base / "template.als").name,
+                "audio": self.recordings()}
+
+    def recordings(self):
+        """Your own audio, that you put on sections."""
+        root = self.base / "Audio"
+        return [self.recording(p) for p in sorted(root.rglob("*")) if p.suffix.lower() in sb.AUDIO
+                and not any(x.startswith(".") for x in p.relative_to(root).parts) and p.is_file()] if root.is_dir() else []
+
+    def recording(self, path):
+        now = path.stat()
+        gone, key = away(path, now), (path, now.st_size, now.st_mtime)
+        if key not in self.lengths and not gone:     # how long it is, from the start of the file
+            try:
+                self.lengths[key] = sb.audio_info(path).seconds
+            except (sb.BuildError, OSError):
+                self.lengths[key] = 0
+        return {"what": sounds.written(path, self.base), "path": str(path), "size": now.st_size, "time": now.st_mtime,
+                "away": gone, "seconds": self.lengths.get(key, 0)}
+
+    def keep(self, name, size, read):
+        """Put audio that you dropped on the window in the Audio folder. `read` gives the next bytes of it."""
+        name = re.sub(r"[/:\\]", " ", plain(name, "file name", 250)).strip().lstrip(". ")
+        kind, root = Path(name).suffix.lower(), self.base / "Audio"
+        with tempfile.TemporaryDirectory() as spare:
+            came = Path(spare) / "in"
+            with open(came, "wb") as f:
+                left = size
+                while left:
+                    piece = read(min(left, 1 << 20))
+                    if not piece:
+                        raise Refused(f"'{name}' didn't come in whole. Try it again.")
+                    f.write(piece)
+                    left -= len(piece)
+            if kind not in sb.AUDIO | OTHER_AUDIO or not Path(name).stem.strip():
+                raise Refused(f"'{name}' isn't audio I can use. WAV, AIFF, MP3 and M4A files work.")
+            if kind not in (".wav", ".aif", ".aiff"):          # Live and the preview both like WAV best
+                kind, ready = ".wav", Path(spare) / "out.wav"
+                try:
+                    subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI24", str(came), str(ready)] if MAC else
+                                   ["ffmpeg", "-v", "error", "-i", str(came), "-c:a", "pcm_s24le", str(ready)], capture_output=True, check=True)
+                except (OSError, subprocess.CalledProcessError):
+                    raise Refused(f"I can't read '{name}'. Save it as a WAV file and try again.") from None
+                came = ready
+            if not size or sb.audio_info(came).seconds <= 0:
+                raise Refused(f"'{name}' has no sound in it.")
+            root.mkdir(exist_ok=True)
+            with self.fetching:
+                for n in itertools.count(1):
+                    path = root / f"{Path(name).stem.strip()}{f' {n}' if n > 1 else ''}{kind}"
+                    if not path.exists():
+                        part = root / f".{path.name}.part"           # Dropbox and the window only see all of it
+                        shutil.move(str(came), str(part))
+                        os.replace(part, path)
+                        break
+                    if filecmp.cmp(came, path, shallow=False):           # you dropped it before
+                        break
+        return self.recording(path)
 
     def template(self, ask=None):
         """The report on the template, read again only when the file has changed. The window says which one it `saved`."""
@@ -1347,7 +1408,14 @@ class Handler(BaseHTTPRequestHandler):
                    [("Content-Range", f"bytes {first}-{last}/{size}")] if m else [])
 
     def do_POST(self):
-        size = int(self.headers.get("Content-Length") or 0)
+        size, url = int(self.headers.get("Content-Length") or 0), urllib.parse.urlsplit(self.path)
+        if url.path == "/api/keep" and self.trusted() and 0 <= size <= MOST:
+            self.close_connection = True             # if it stops halfway, the rest of the file isn't a new question
+            self.desk.seen, self.desk.busy = time.time(), self.desk.busy + 1
+            try:
+                return self.work(lambda name: self.desk.keep(name, size, self.rfile.read), urllib.parse.parse_qs(url.query).get("name", [""])[0])
+            finally:
+                self.desk.busy -= 1
         if not self.trusted() or not 0 <= size <= 1000000:
             self.close_connection = True
             return self.reply(403, {"error": "No."})
