@@ -569,6 +569,13 @@ class Server(unittest.TestCase):
         self.assertEqual(len(app.Desk(self.dir).library(None)["roots"]), 1)
 
 
+class Start(unittest.TestCase):
+    def test_it_never_looks_up_the_computers_name(self):         # that can take a Mac seconds
+        with tempfile.TemporaryDirectory() as d, mock.patch("socket.getfqdn", side_effect=AssertionError("looked up")):
+            server = app.make_server(Path(d))[0]
+            server.server_close()
+
+
 class MenuBar(unittest.TestCase):
     """The server's side of the menu bar icon, with a small script in place of macOS's."""
 

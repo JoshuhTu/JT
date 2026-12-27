@@ -48,8 +48,8 @@ jobs:
       - name: The builder's own tests on a Mac, all at once
         run: |
           for t in app builder cues import loops scenes sync template timecode; do
-            (perl -e 'alarm 240; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$t > $t.txt 2>&1; echo "$t: $?" >> done.txt) &
+            (r=0; perl -e 'alarm 240; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$t > $t.txt 2>&1 || r=$?; echo "$t: $r" >> done.txt) &
           done
           wait; cat done.txt
           for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
-          ! grep -v ": 0$" done.txt
+          test "$(grep -c ": 0$" done.txt)" = 9

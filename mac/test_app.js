@@ -67,8 +67,8 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   step('it opens your folder, also when you choose the one inside it');
 
   // ---- the window
-  const box = await page.evaluate(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(); return { name: at('.top h1').left, tabs: at('.tabs').top, build: at('.top .go').top, high: at('.top').height, fonts: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family), web: performance.getEntriesByType('resource').map((r) => r.name).filter((n) => !n.startsWith(location.origin)) }; });
-  assert.ok(box.name >= 72 && Math.abs(box.tabs - box.build) < 12 && box.high < 64, JSON.stringify(box));
+  const box = await page.evaluate(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(); return { first: Math.min(...[...document.querySelectorAll('.top > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => r.left)), tabs: at('.tabs').top, build: at('.top .go').top, high: at('.top').height, fonts: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family), web: performance.getEntriesByType('resource').map((r) => r.name).filter((n) => !n.startsWith(location.origin)) }; });
+  assert.ok(box.first >= 72 && Math.abs(box.tabs - box.build) < 12 && box.high < 64, JSON.stringify(box));
   assert.ok(box.fonts.some((f) => f.includes('Barlow')) && !box.web.length, JSON.stringify(box));
   if (MAC) {
     const lights = await it.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('127.0.0.1')).getWindowButtonPosition());

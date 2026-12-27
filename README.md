@@ -231,7 +231,31 @@ python3 session_builder.py build "Songs/Way Maker"
 The set appears in `Builds`, with its audio copied in. Building again makes a new
 numbered copy, so it never overwrites a set you have edited.
 
-## The app
+## Stage Session, the Mac app
+
+**Stage Session** is all of this as one Mac app, with its own window and nothing
+else to install. It needs macOS 13 or later, and there's one download for Macs with
+an Apple chip and one for Macs with an Intel processor.
+
+1. Unzip it and drag **Stage Session** to Applications.
+2. Open it. Apple doesn't know who made it yet, so your Mac says no the first time.
+   Go to **System Settings › Privacy & Security**, scroll down and press **Open Anyway**.
+3. Choose your folder: the one with `template.als` and `Songs` in it. If you've used
+   Session Builder, it suggests the same one.
+
+Your folder, songs, setlists and settings stay where they are, and Session Builder
+can still open them. **Settings › Your folder** changes the folder. The three steps in
+the menu bar open the window or the last set you built, and closing the window leaves
+the app there. **Stage Session › Quit** stops it.
+
+The app has its own copy of the `session_….py` files and of Python, so replacing the
+files in your folder doesn't change it. A new version is a new download.
+
+To make the app, on a Mac or on Linux: `python3 mac/build.py arm64` for Apple chips,
+`x64` for Intel. The zip lands in `mac/out`. `node mac/icons.js` draws its icons, and
+each push tries the app on both kinds of Mac (`.github/workflows/mac.yml`).
+
+## Session Builder, the app from before
 
 On a Mac you can do all of this in a window instead of Terminal. Keep all
 the `session_….py` files and the `app` folder together, then run this once in

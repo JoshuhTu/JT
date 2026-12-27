@@ -35,6 +35,7 @@ import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1602,11 +1603,18 @@ def whole():
     return True
 
 
+class Local(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):                           # without looking up this computer's name, which takes some Macs seconds
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
 def make_server(base=HERE, port=0, token=None):
     desk, token = Desk(base), token or secrets.token_urlsafe(24)
     handler = type("Bound", (Handler,), {"desk": desk, "token": token, "stamp": stamp()})
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
-    server.daemon_threads = True
+    server = Local(("127.0.0.1", port), handler)
     desk.url = f"http://127.0.0.1:{server.server_address[1]}/"
     return server, desk, token
 
