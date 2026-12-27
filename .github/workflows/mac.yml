@@ -34,6 +34,7 @@ jobs:
         env:
           PICS: ${{ runner.temp }}/pics
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          SESSION_TELL: "1"
         run: |
           mkdir -p "$PICS"; npm install --silent --prefix "$RUNNER_TEMP/tools" playwright@1.63.0
           NODE_PATH="$RUNNER_TEMP/tools/node_modules" node mac/test_app.js "$RUNNER_TEMP/apps/Stage Session.app/Contents/MacOS/Stage Session"

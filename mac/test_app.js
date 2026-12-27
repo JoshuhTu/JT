@@ -36,12 +36,25 @@ const start = async (home = path.join(work, 'home')) => {
 };
 let it, page;
 const snap = async (page, name) => { if (pics) await page.screenshot({ path: path.join(pics, name + '.png') }); };
-const step = (name) => console.log('ok  ' + name);
+const step = (name) => { console.log('ok  ' + name); alive(); };
+// If nothing happens for a while, say where it is and what the Mac shows, and stop.
+let doing = 'starting', watch;
+const alive = (what = 'the next step') => {
+  doing = what; clearTimeout(watch);
+  watch = setTimeout(() => {
+    console.log('FAIL stuck at: ' + doing);
+    if (MAC) for (const [cmd, ...args] of [['osascript', '-e', 'tell application "System Events" to get {name, name of every window} of every process whose visible is true'], ['pgrep', '-lf', 'Stage Session.app/Contents/MacOS|session_app.py|osascript'], ['sh', '-c', 'sample "Stage Session" 1 -mayDie 2>/dev/null | grep -E "^ +[+!:| ]*[0-9]+ " | head -45']]) {
+      try { console.log('  ', String(execFileSync(cmd, args, { stdio: 'pipe', timeout: 15000, killSignal: 'SIGKILL' })).trim()); } catch (e) { console.log('  ', cmd, String(e.message).slice(0, 200)); }
+    }
+    process.exit(1);
+  }, 150000);
+};
 // As if you chose it from the menus.
 const menu = (label) => it.evaluate(({ Menu }, label) => { const all = (m) => m.items.flatMap((x) => [x, ...(x.submenu ? all(x.submenu) : [])]), found = all(Menu.getApplicationMenu()).find((x) => x.label === label); if (!found || !found.enabled) throw Error('no ' + label); found.click(); }, label);
 const sections = () => page.evaluate(() => document.querySelectorAll('button.sec').length);
 
 (async () => {
+  alive();
   execFileSync('python3', [path.join(HERE, 'practice.py'), mine]);
 
   // ---- somebody new
@@ -110,7 +123,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await it.answer([path.join(mine, 'Songs')], 'Use “My Songs é”');
   await hello.click('text=Choose another…');
   page = await it.page('127.0.0.1');
-  page.on('dialog', () => {});                                            // the app answers those itself
+  page.on('dialog', (d) => console.log('    the page asks: ' + d.type() + ' ' + d.message()));      // the app answers those itself
   await page.waitForSelector('text=Grace');
   assert.equal((await it.asked()).length, 2);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'app.json'))).folder, mine);
@@ -198,7 +211,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await wait(800);
   assert.deepEqual(await it.asked(), ['Quit without saving?']);
   if (MAC) {
-    const keys = (say) => { try { execFileSync('osascript', ['-e', `tell application "System Events" to ${say}`], { stdio: 'pipe', timeout: 9000 }); return true; } catch (e) { console.log('--  I couldn’t press keys here: ' + String(e.stderr || e).trim().slice(0, 160)); return false; } };
+    const keys = (say) => { alive(say); if (process.env.SESSION_TELL) console.log('    ' + say); try { execFileSync('osascript', ['-e', `tell application "System Events" to ${say}`], { stdio: 'pipe', timeout: 9000, killSignal: 'SIGKILL' }); return true; } catch (e) { console.log('--  I couldn’t press keys here: ' + String(e.stderr || e).trim().slice(0, 160)); return false; } };
     await page.evaluate(() => document.activeElement.blur());
     if (keys('keystroke "z" using command down')) {
       await page.waitForSelector('.top button:has-text("Save")[disabled]');
