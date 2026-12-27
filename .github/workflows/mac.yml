@@ -49,11 +49,11 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: The builder's own tests on a Mac, all at once
+      - name: The builder's own tests on a Mac, four files at a time
         run: |
-          for t in app builder cues import loops scenes starter sync template timecode; do
-            (r=0; perl -e 'alarm 240; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$t > $t.txt 2>&1 || r=$?; echo "$t: $r" >> done.txt) &
-          done
-          wait; cat done.txt
+          try() { r=0; perl -e 'alarm 420; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$1 > $1.txt 2>&1 || r=$?; echo "$1: $r" >> done.txt; }
+          export -f try
+          printf '%s\n' loops sync app timecode cues builder starter scenes template import | xargs -P 4 -I{} bash -c 'try {}'
+          cat done.txt
           for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
           test "$(grep -c ": 0$" done.txt)" = 10
