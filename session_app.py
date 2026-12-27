@@ -1254,6 +1254,9 @@ class Desk:
     def finished(self, als):
         self.built.add(als)
         self.latest = als
+        if FRAME:                                    # the panel still knows it the next time you open the app
+            HOME.mkdir(parents=True, exist_ok=True)
+            write(HOME / "last.json", json.dumps(str(als)))
         self.tell()
 
     # ---- the menu bar icon
@@ -1668,6 +1671,9 @@ def inside():
     except OSError:
         server, desk, token = make_server(base)
     desk.menu = FRAME
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        last = Path(json.loads((HOME / "last.json").read_text()))
+        desk.latest = last if last.exists() else None
 
     def listen():
         for line in FRAME.stdout:

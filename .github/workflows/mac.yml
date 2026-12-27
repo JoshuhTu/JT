@@ -16,7 +16,7 @@ jobs:
           - { on: macos-latest, chip: arm64 }
           - { on: macos-15-intel, chip: x64 }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Build it
@@ -26,10 +26,8 @@ jobs:
           sw_vers
           mkdir -p "$RUNNER_TEMP/apps" && ditto -x -k mac/out/*.zip "$RUNNER_TEMP/apps"
           cd "$RUNNER_TEMP/apps" && codesign --verify --deep --strict --verbose=1 "Stage Session.app" && codesign -dv "Stage Session.app" 2>&1 | head -8
+          spctl --assess --verbose=2 "Stage Session.app" || echo "(as expected: Apple doesn't know who made it yet)"
           "Stage Session.app/Contents/Resources/python/bin/python3" -VV
-      - name: The builder's own tests, on the Python in the app
-        run: |
-          "$RUNNER_TEMP/apps/Stage Session.app/Contents/Resources/python/bin/python3" -B -m unittest -b 2>&1 | tail -40
       - name: Use it
         env:
           PICS: ${{ runner.temp }}/pics
@@ -41,3 +39,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures ${{ matrix.chip }}", path: "${{ runner.temp }}/pics", retention-days: 3 }
+
+  builder:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: The builder's own tests on a Mac, all at once
+        run: |
+          for t in app builder cues import loops scenes sync template timecode; do
+            (perl -e 'alarm 240; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$t > $t.txt 2>&1; echo "$t: $?" >> done.txt) &
+          done
+          wait; cat done.txt
+          for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
+          ! grep -v ": 0$" done.txt

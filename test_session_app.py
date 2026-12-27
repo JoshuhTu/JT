@@ -639,6 +639,86 @@ class MenuBar(unittest.TestCase):
             self.assertEqual(window.call_count, opened)
 
 
+class Inside(unittest.TestCase):
+    """The server's side of the Mac app: lines of JSON to it and back."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.base = self.dir / "Mine é"
+        tone(self.base / "Songs/Way/Bass.wav")
+        (self.base / "Songs/Way/song.txt").write_text("bpm: 70\nSections:\nVerse 4\n")
+        with gzip.open(self.base / "template.als", "wb") as f:
+            f.write(TEMPLATE.encode())
+
+    def start(self, **ask):
+        self.process = subprocess.Popen([sys.executable, app.__file__, "inside"], text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, env={**os.environ, "SESSION_APP_HOME": str(self.dir / "home")})
+        self.addCleanup(self.process.communicate)
+        self.addCleanup(self.process.kill)
+        self.send({"folder": str(self.base), **ask})
+        got = self.hear()
+        self.url, self.token = got["url"], got["token"]
+        return got, self.hear()
+
+    def send(self, what):
+        self.process.stdin.write((what if isinstance(what, str) else json.dumps(what)) + "\n")
+        self.process.stdin.flush()
+
+    def hear(self):
+        return json.loads(self.process.stdout.readline())
+
+    def ask(self, what, body):
+        got = urllib.request.Request(self.url + "api/" + what, json.dumps(body).encode(), {"X-App": self.token})
+        with app.DIRECT.open(got, timeout=30) as r:
+            return json.load(r)
+
+    def test_the_app_asks_you_for_folders(self):
+        self.start()
+        picked = self.dir / "Builds é"
+        picked.mkdir()
+        got = []
+        for paths, path in (([str(picked)], str(picked)), ([], str(picked))):      # the second: you changed your mind
+            thread = threading.Thread(target=lambda: got.append(self.ask("settings", {"choose": "sets"})))
+            thread.start()
+            asked = self.hear()
+            self.assertEqual((asked["what"], asked["many"], asked["prompt"]), ("folder", False, "Choose where your setlist builds go"))
+            self.send({"picked": 99, "paths": []})            # an answer to nothing changes nothing
+            self.send({"picked": asked["pick"], "paths": paths})
+            thread.join(20)
+            self.assertEqual((got[-1]["sets"]["path"], got[-1]["home"]), (path, str(self.base)))
+        self.assertEqual(self.ask("home", {}), {})
+        self.assertEqual(self.hear(), {"home": True})
+
+    def test_it_stops_with_the_app_and_goes_on_where_it_was(self):
+        first, now = self.start()
+        self.assertEqual(now, {"last": "", "unsaved": False})
+        als = Path(self.ask("build", {"folder": str(self.base / "Songs/Way")})["path"])
+        self.assertEqual(self.hear(), {"last": "Way", "unsaved": False})
+        self.process.stdin.close()                            # the app is gone
+        self.assertEqual(self.process.wait(20), 0)
+        port = int(self.url.split(":")[2].strip("/"))
+        again, now = self.start(port=port, token=self.token)
+        self.assertEqual((again, now["last"]), (first, als.stem))
+        self.send("quit")
+        self.assertEqual(self.process.wait(20), 0)
+        self.assertFalse((self.dir / "home/running.json").exists())       # that's for the other way to open it
+
+    def test_the_page_has_its_own_fonts(self):
+        self.start()
+        page = app.DIRECT.open(self.url, timeout=20).read().decode()
+        self.assertIn("window.SESSION_INSIDE = true", page)
+        self.assertNotIn("fonts.googleapis", page)
+        css = app.DIRECT.open(self.url + "fonts/fonts.css", timeout=20).read().decode()
+        names = set(re.findall(r"url\(([^)]+)\)", css))
+        self.assertGreater(len(names), 10)
+        for name in names:
+            self.assertEqual(app.DIRECT.open(self.url + "fonts/" + name, timeout=20).read(4), b"wOF2")
+        for bad in ("fonts/../index.html", "fonts/none.css", "fonts/OFL.txt"):
+            with self.assertRaises(urllib.error.HTTPError):
+                app.DIRECT.open(self.url + bad, timeout=20)
+
+
 class MacApp(unittest.TestCase):
     def test_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:

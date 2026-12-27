@@ -167,6 +167,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   it = await start();
   page = await it.page('127.0.0.1');
   await page.waitForSelector('text=Hope');
+  assert.equal(await (await it.page('panel.html')).textContent('#last'), 'Grace');
   console.log(`--  open in ${((Date.now() - it.from) / 1000).toFixed(1)} s`);
   await page.click('.tabs >> text=Settings');
   await page.getByText(samples).waitFor();
@@ -174,7 +175,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await new Promise((ok) => twice.once('exit', ok));
   it.evaluate(({ app }) => app.quit()).catch(() => {});
   await it.gone;
-  step('it remembers your folder, and opens only once');
+  step('it remembers your folder and your last set, and opens only once');
 
   fs.renameSync(other, other + ' moved');
   it = await start();

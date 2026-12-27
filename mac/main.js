@@ -37,7 +37,7 @@ function start(folder, was = {}) {
     const child = spawn(PYTHON, ['-s', '-E', '-X', 'utf8', '-X', 'pycache_prefix=' + bits, path.join(PROGRAM, 'session_app.py'), 'inside'],
       { cwd: HOME, stdio: ['pipe', 'pipe', out], env: { ...process.env, SESSION_APP_HOME: HOME } });
     fs.closeSync(out);
-    const late = setTimeout(() => { child.kill(); no(Error('It took too long.')); }, 60000);
+    const late = setTimeout(() => { child.kill(); no(Error('It took too long.')); }, 300000);      // macOS may be asking you whether it can use the folder
     child.stdin.on('error', () => {});                                    // it's gone, and 'exit' says so
     child.on('error', (e) => { clearTimeout(late); no(e); });
     child.on('exit', () => {
@@ -172,6 +172,7 @@ function open(part = '') {
   const page = win.webContents, full = () => run(`document.documentElement.classList.toggle('full', ${win.isFullScreen()})`);
   win.once('ready-to-show', () => win.show());
   win.on('enter-full-screen', full).on('leave-full-screen', full);
+  win.on('hide', () => page.setBackgroundThrottling(true)).on('show', () => page.setBackgroundThrottling(false));      // it rests while it's away
   win.on('close', (e) => {
     if (!win.isFullScreen()) keep('window.json', win.getNormalBounds());
     if (quitting || !MAC) return;
