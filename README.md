@@ -67,6 +67,7 @@ and ⌘1 to ⌘3 belong to the browser.
 | --- | --- | --- |
 | The builder | Reads a song's stems and text, and writes the Live set | `session_builder.py`, `session_scenes.py` |
 | Tools for it | Template, cues, loops, imports, syncing, timecode, the practice song | the other `session_….py` files |
+| Planning Center | Reads your service plans, and nothing else | `session_planning.py` |
 | The server | Answers the page: lists your songs, plays files, saves, builds | `session_app.py` |
 | The page | Everything you see and click | `app/index.html` |
 | The Mac app | The window, the menus, the menu bar icon and the first start | `mac/main.js`, `mac/welcome.html` |
@@ -74,7 +75,8 @@ and ⌘1 to ⌘3 belong to the browser.
 An `.als` file is text (XML) in a zip-like wrapper. The builder unpacks your template,
 adds tracks, clips and locators to that text, and packs it up as a new set. The Mac
 app starts the server, and shows the page in its window. The page asks the server for
-things at addresses such as `/api/build`. Nothing leaves your computer.
+things at addresses such as `/api/build`. Nothing leaves your computer, except the
+questions to Planning Center when you connect it.
 
 `python3 -m unittest` tries the builder and the server with made-up songs. To make the
 Mac app, on a Mac or on Linux: `python3 mac/build.py arm64` for Apple chips, `x64` for
@@ -653,6 +655,26 @@ song. **Key**, **BPM** and **Click** change the selected song.
 original keys, or into one key. Minor songs then go to its relative minor, such as Em
 for G. You hear the new keys and tempos in Live. **Play** uses the recorded ones. All of this
 only changes the setlist, and mute and solo only change what you hear in the app.
+
+### From Planning Center
+
+**Import from Planning Center…** on the Setlist tab makes a setlist from a service plan:
+its songs, in order, in the plan's keys.
+
+The first time, it asks for a key of yours. Open Planning Center's
+[token page](https://api.planningcenteronline.com/personal_access_tokens), make a new
+Personal Access Token and copy its two codes into the app. It sees what your own login
+sees. The codes stay in your Mac's Keychain, and **Settings › Planning Center** forgets
+them again. The app only reads your plans, so it can't change anything there.
+
+Then pick a plan. For each song the app picks the one in your folders with the same name,
+and asks when it isn't sure. What you choose is remembered for the next time. For a song
+you have no audio of, choose **New song with click and cues**: it gets the tempo, key and
+section order from Planning Center. A plan doesn't say how long a section is, so those get
+the usual 4 or 8 bars. Check them with **Edit map**. A minor key goes to a major song with
+the same notes: a plan in C#m plays a song in E as it is.
+
+Only songs that are linked in Planning Center come in, not items that are only text.
 
 ## Timecode for lights and video
 

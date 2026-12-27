@@ -172,6 +172,9 @@ class Server(unittest.TestCase):
             self.assertNotIn(tempfile.gettempdir(), got["error"])
         self.assertEqual(drop("x.wav", b, **{"X-App": "no"})[0], 403)
         self.assertEqual(sorted(p.name for p in (self.dir / "Audio").iterdir()), sorted([path.name, path.stem + " 2.wav"]))
+        until = time.time() + 5                      # it counts itself out just after it answers
+        while self.desk.busy and time.time() < until:
+            time.sleep(0.01)
         self.assertEqual(self.desk.busy, 0)
         if shutil.which("ffmpeg"):
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.dir / "came/b.wav"), str(self.dir / "came/b.mp3")], check=True)

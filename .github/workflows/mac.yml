@@ -30,6 +30,16 @@ jobs:
           cd "$RUNNER_TEMP/apps" && codesign --verify --deep --strict --verbose=1 "Stage Session.app" && codesign -dv "Stage Session.app" 2>&1 | head -8
           spctl --assess --verbose=2 "Stage Session.app" || echo "(as expected: Apple doesn't know who made it yet)"
           "Stage Session.app/Contents/Resources/python/bin/python3" -VV
+      - name: Check that the app's own Python knows it's really Planning Center that answers
+        run: |
+          cd "$RUNNER_TEMP/apps/Stage Session.app/Contents/Resources/program" && ../python/bin/python3 -B - <<'END'
+          import sys; sys.path.insert(0, ".")
+          import session_planning as church
+          try:
+              church.Planning(church.KeyFile("/tmp/none"), "/tmp/none.json").connect("nobodys-id", "nobodys-secret")
+          except church.Trouble as e:
+              print(e); sys.exit(not e.key)      # "that key is wrong" is the right answer here
+          END
       - name: Use it
         env:
           PICS: ${{ runner.temp }}/pics
@@ -53,7 +63,7 @@ jobs:
         run: |
           try() { r=0; perl -e 'alarm 420; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$1 > $1.txt 2>&1 || r=$?; echo "$1: $r" >> done.txt; }
           export -f try
-          printf '%s\n' loops sync app timecode cues builder starter scenes template import | xargs -P 4 -I{} bash -c 'try {}'
+          printf '%s\n' loops sync app timecode cues builder starter scenes template import planning | xargs -P 4 -I{} bash -c 'try {}'
           cat done.txt
           for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
-          test "$(grep -c ": 0$" done.txt)" = 10
+          test "$(grep -c ": 0$" done.txt)" = 11

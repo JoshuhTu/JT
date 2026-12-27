@@ -45,6 +45,7 @@ try:
     import session_cues as spoken
     import session_import as pieces
     import session_loops as sounds
+    import session_planning as church
     import session_practice as made_up
     import session_scenes as scenes
     import session_sync as sync
@@ -530,6 +531,8 @@ class Desk:
                           if isinstance(x.get("path"), str)]
         except (OSError, ValueError, AttributeError):
             self.added = []
+        self.church = church.Planning(church.Keychain() if MAC and not os.environ.get("SESSION_APP_HOME") else
+                                      church.KeyFile(HOME / "planning.key"), HOME / "planning.json")
         self.lengths = {}                            # of your own audio
         self.own, self.labels, self.heard_of = [], {}, set()      # the template's loops, what I know of your files, and the ones to play
         self.shelves = {"folders": [], "liked": []}
@@ -1215,6 +1218,32 @@ class Desk:
         write(path, text)
         return {"name": name, "path": str(path)}
 
+    # ---- Planning Center
+
+    def planning(self, ask):
+        """Your service plans. When it's the key that's wrong, `problem` says so and the window asks for it again."""
+        do = ask.get("do", "status")
+        try:
+            if do == "status":
+                return self.church.status()
+            if do == "connect":
+                return self.church.connect(plain(ask["id"], "Client ID", 400), plain(ask["secret"], "Secret", 400))
+            if do == "forget":
+                return self.church.forget()
+            if do == "plans":
+                return self.church.plans(plain(ask.get("kind", ""), "service", 40))
+            if do == "songs":
+                return self.church.songs(plain(ask["kind"], "service", 40), plain(ask["plan"], "plan", 40))
+            if do == "same":
+                for song, name in list(ask["songs"].items())[:200]:
+                    self.church.same_song(plain(song, "song", 40), plain(name, "song", 1000))
+                return self.church.status()
+        except church.Trouble as e:
+            if e.key:
+                return {**self.church.status(), "on": False, "problem": str(e)}
+            raise Refused(str(e)) from e
+        raise Refused("I don't know that one.")
+
     # ---- a setlist and the Ableton set built from it
 
     def linked(self, name):
@@ -1661,7 +1690,7 @@ class Handler(BaseHTTPRequestHandler):
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
                         "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
-                        "practice"):
+                        "practice", "planning"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1685,7 +1714,7 @@ class Handler(BaseHTTPRequestHandler):
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
-        HERE / "session_loops.py", HERE / "session_practice.py"]
+        HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py"]
 WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">
