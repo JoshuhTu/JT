@@ -1,0 +1,27 @@
+name: Mac app
+on:
+  push:
+    paths: ["mac/**", "app/**", "session_*.py", ".github/workflows/mac.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; uname -m; python3 --version; node --version
+          screencapture -x screen.png && ls -la screen.png || echo "no pictures of the screen"
+          system_profiler SPAudioDataType | head -20
+          say -v '?' | head -3
+          date > hello.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hello
+          path: |
+            hello.txt
+            screen.png
+          retention-days: 1
