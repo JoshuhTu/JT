@@ -162,6 +162,15 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await page.selectOption('#key', own); await until('it goes back to its own key', moves);
   step('it plays on in another key');
 
+  await page.click('.play'); await page.click('#mixes'); await page.waitForSelector('.mixes .tick');
+  const players = await page.locator('.mixes .ticks .tick').count(), began = Date.now(); await page.click('.mixes .go');
+  await until('the practice mixes are ready', () => page.locator('.mixes .note.news').count(), 90000);
+  const mixed = path.join(mine, 'Songs/Grace/Edits/Practice Mixes'), files = fs.readdirSync(mixed).filter((f) => !f.startsWith('.'));
+  assert.ok(players > 2 && files.length === players && files.every((f) => (!MAC || f.endsWith('.m4a')) && fs.statSync(path.join(mixed, f)).size > 50000), files.join(', '));
+  await snap(page, 'mixes'); await page.keyboard.press('Escape'); await page.waitForSelector('.mixes', { state: 'detached' });
+  console.log(`--  ${players} practice mixes in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+  step('it makes a practice mix for every player'); await page.click('.play'); await until('it plays again', moves);
+
   const shown = () => it.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('127.0.0.1')).isVisible());
   if (MAC) {
     await it.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('127.0.0.1')).close());

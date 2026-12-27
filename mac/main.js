@@ -252,7 +252,7 @@ function menus() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: NAME, submenu: [{ role: 'about', label: 'About ' + NAME }, line, { label: 'Settings…', accelerator: 'Cmd+,', enabled: up, click: DO.settings }, line,
       { role: 'hide', label: 'Hide ' + NAME }, { role: 'hideOthers' }, { role: 'unhide' }, line, { role: 'quit', label: 'Quit ' + NAME }] },
-    { label: 'File', submenu: [does('Save', 'save', 'S'), does('Build', 'build', 'B'), line, does('Setlist from Planning Center…', 'plan'), live, line, { label: 'Show My Folder in Finder', enabled: up, click: () => shell.openPath(server.folder) },
+    { label: 'File', submenu: [does('Save', 'save', 'S'), does('Build', 'build', 'B'), line, does('Setlist from Planning Center…', 'plan'), does('Practice Mixes…', 'mixes'), live, line, { label: 'Show My Folder in Finder', enabled: up, click: () => shell.openPath(server.folder) },
       { label: 'Change My Folder…', enabled: up, click: moveHome }, line, { role: 'close', label: 'Close Window' }] },
     { label: 'Edit', submenu: [does('Undo', 'undo', 'Z'), does('Redo', 'redo', 'Shift+Z'), line, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, line,
       does('Duplicate Section', 'copy', 'D'), does('Move Section Earlier', 'earlier'), does('Move Section Later', 'later'), does('Rename', 'rename', 'R'), does('Take Out', 'drop'), line, does('Search', 'find', 'F')] },

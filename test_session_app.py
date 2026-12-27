@@ -143,6 +143,30 @@ class Server(unittest.TestCase):
         self.assertEqual(hear([[0, "3"]], "x")[0], 404)
         self.assertEqual(self.ask("/api/hear?cue=+")[0], 404)
 
+    def test_practice_mixes(self):
+        folder, piece = str(self.dir / "Songs/One"), bytes(4 * 4800)
+        def step(do, **more):
+            code, got = self.ask("/api/mixes", {"do": do, **more})
+            return code, json.loads(got)
+        def pour(n, k, data, token=None):
+            r = urllib.request.Request(f"{self.url}/api/pour?n={n}&k={k}", data, {"X-App": token or self.token})
+            try:
+                with app.DIRECT.open(r, timeout=30) as got:
+                    return got.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        for begin, inside in (({"folder": folder}, f"{folder}/Edits/Practice Mixes"), ({"set": "Sun/day"}, f"{self.dir}/Setlist Builds/Practice Mixes/Sun day")):
+            n = step("begin", **begin)[1]["n"]
+            self.assertEqual(step("open", n=n, rate=48000, files=["Drums/1 A", "Keys/1 A"]), (200, {"files": 2}))
+            self.assertEqual([pour(n, 0, piece), pour(n, 1, piece), pour(n, 1, piece), pour(n, 5, piece), pour(n - 1, 0, piece), pour(n, 0, piece, "no")], [200, 200, 200, 400, 400, 403])
+            self.assertEqual(step("close", n=n)[0], 200)
+            code, got = step("finish", n=n)
+            self.assertEqual((code, got["files"], got["folder"]), (200, 2, inside))
+            self.assertTrue(got["path"].startswith(inside + "/Drums/1 A.") and Path(got["path"]) in self.desk.built)
+        self.assertEqual(step("begin", folder="/etc")[0], 400)
+        self.assertEqual(step("stop", n=99)[0], 200)
+        self.assertFalse([f for f in json.loads(self.ask("/api/state", {})[1])["songs"] for f in f["files"] if "Practice" in f[0]])
+
     def test_keeps_audio_you_drop_on_it(self):
         def drop(name, data, **headers):
             head = {"X-App": self.token, **headers}

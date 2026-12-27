@@ -45,6 +45,7 @@ try:
     import session_cues as spoken
     import session_import as pieces
     import session_loops as sounds
+    import session_mixes as mixes
     import session_planning as church
     import session_practice as made_up
     import session_scenes as scenes
@@ -64,6 +65,7 @@ LOOK = 2                         # seconds between checks for updated files
 READABLE = sb.AUDIO | {".txt"}
 OTHER_AUDIO = {".aac", ".aifc", ".caf"}     # these become WAV files
 MOST = 4 << 30                   # bytes of one file you drop on the window
+POUR = 32 << 20                  # and of one piece of a practice mix
 PARTS = ("sections:", "tempo changes:", "arrangement:")
 LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both"), "tab": ("views", "focus")}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
@@ -531,6 +533,7 @@ class Desk:
                           if isinstance(x.get("path"), str)]
         except (OSError, ValueError, AttributeError):
             self.added = []
+        self.mixer, self.mixing = mixes.Mixes(), threading.Lock()
         self.church = church.Planning(church.Keychain() if MAC and not os.environ.get("SESSION_APP_HOME") else
                                       church.KeyFile(HOME / "planning.key"), HOME / "planning.json")
         self.lengths = {}                            # of your own audio
@@ -1220,6 +1223,38 @@ class Desk:
 
     # ---- Planning Center
 
+    def mixes(self, ask):
+        """Practice mixes, a step at a time: begin, open and close for every song, finish or stop. The sound comes in through `pour`."""
+        do, n = ask.get("do"), ask.get("n")
+        with self.mixing:
+            try:
+                if do == "begin":
+                    folder = self.folder(ask["folder"]) if ask.get("folder") else None
+                    goal = self.place("songs" if folder else "sets", folder) / "Practice Mixes"
+                    return {"n": self.mixer.begin(goal if folder else goal / mixes.tidy(plain(ask["set"], "name", 200)))}
+                if do == "open":
+                    return self.mixer.open(n, ask["rate"], [plain(x, "name", 400) for x in ask["files"]])
+                if do == "close":
+                    return self.mixer.close(n)
+                if do == "finish":
+                    made = self.mixer.finish(n)
+                    self.built.update(made)
+                    return {"path": str(made[0]) if made else "", "folder": str(self.mixer.goal), "files": len(made)}
+                if do == "stop":
+                    if n == self.mixer.n:
+                        self.mixer.stop()
+                    return {}
+            except mixes.Trouble as e:
+                raise Refused(str(e)) from None
+        raise Refused("I don't know that one.")
+
+    def pour(self, n, k, data):
+        with self.mixing:
+            try:
+                return self.mixer.pour(n, k, data)
+            except mixes.Trouble as e:
+                raise Refused(str(e)) from None
+
     def planning(self, ask):
         """Your service plans. When it's the key that's wrong, `problem` says so and the window asks for it again."""
         do = ask.get("do", "status")
@@ -1676,6 +1711,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.work(lambda name: self.desk.keep(name, size, self.rfile.read), urllib.parse.parse_qs(url.query).get("name", [""])[0])
             finally:
                 self.desk.busy -= 1
+        if url.path == "/api/pour" and self.trusted() and 0 <= size <= POUR:
+            ask, self.desk.seen = urllib.parse.parse_qs(url.query), time.time()
+            data = self.rfile.read(size)
+            return self.work(lambda x: self.desk.pour(int(x["n"][0]), int(x["k"][0]), data), ask)
         if not self.trusted() or not 0 <= size <= 1000000:
             self.close_connection = True
             return self.reply(403, {"error": "No."})
@@ -1690,7 +1729,7 @@ class Handler(BaseHTTPRequestHandler):
         self.desk.seen = time.time()
         if what not in ("choose", "forget", "draft", "save", "peaks", "save_set", "build", "open", "settings",
                         "state", "adopt", "sync", "session", "views", "view", "map", "save_map", "prepare", "fetch", "sounds", "tones", "find_cues", "template", "loops", "section", "home", "swap", "groups",
-                        "practice", "planning"):
+                        "practice", "planning", "mixes"):
             return self.reply(404, {"error": "I don't know that one."})
         try:
             ask = json.loads(body or b"{}")
@@ -1714,7 +1753,7 @@ class Handler(BaseHTTPRequestHandler):
 
 CODE = [Path(__file__).resolve(), HERE / "session_builder.py", HERE / "session_sync.py", HERE / "session_scenes.py",
         HERE / "session_import.py", HERE / "session_template.py", HERE / "session_timecode.py", HERE / "session_cues.py",
-        HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py"]
+        HERE / "session_loops.py", HERE / "session_practice.py", HERE / "session_planning.py", HERE / "session_mixes.py"]
 WEB_FONTS = re.compile(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/[^"]*">')
 WAIT = b"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Session Builder</title>
 <body style="font: 15px -apple-system, sans-serif; background: #d4d4d4; padding: 40px">

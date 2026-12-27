@@ -68,6 +68,7 @@ and ⌘1 to ⌘3 belong to the browser.
 | The builder | Reads a song's stems and text, and writes the Live set | `session_builder.py`, `session_scenes.py` |
 | Tools for it | Template, cues, loops, imports, syncing, timecode, the practice song | the other `session_….py` files |
 | Planning Center | Reads your service plans, and nothing else | `session_planning.py` |
+| Practice mixes | Saves what the page mixes, one file for every player | `session_mixes.py` |
 | The server | Answers the page: lists your songs, plays files, saves, builds | `session_app.py` |
 | The page | Everything you see and click | `app/index.html` |
 | The Mac app | The window, the menus, the menu bar icon and the first start | `mac/main.js`, `mac/welcome.html` |
@@ -676,6 +677,17 @@ the usual 4 or 8 bars. Check them with **Edit map**. A minor key goes to a major
 the same notes: a plan in C#m plays a song in E as it is.
 
 Only songs that are linked in Planning Center come in, not items that are only text.
+
+## Practice mixes
+
+**Practice mixes…** makes an audio file for every player, with their own part louder, or taken
+out so they can play it themselves. On the Songs tab it's for that song, and on the Setlist tab
+for every song in the set, with a folder for each player. They're in the keys, tempos and section
+order you picked, with the click and cues if you want them.
+
+A player is a group of tracks, such as `KEYS`, or a track without a group. The files are small
+M4A files you can send to anybody. Find them in `Practice Mixes`, in the folder your sets go to.
+Make them again and they replace the ones from before, but not a file you changed yourself.
 
 ## Timecode for lights and video
 
