@@ -181,9 +181,18 @@ class SetUp(unittest.TestCase):
                 own.write_bytes(b"hello")
             with self.assertRaisesRegex(sb.BuildError, why):
                 tools.look_over(own)
-        tools.bring(self.base)
-        with self.assertRaisesRegex(sb.BuildError, "using now"):
-            tools.bring(self.base, self.base / "template.als")
+
+    def test_fixing_the_one_you_have(self):
+        """Somebody put their own set in the folder as template.als."""
+        mine = theirs(self.base / "template.als", ("STEM", "TEMPO", "SECTIONS"))
+        with self.assertRaisesRegex(sb.BuildError, "Template page can add it"):
+            sb.LiveSet(mine)
+        was, desk = mine.read_bytes(), app.Desk(self.base)
+        self.assertIn("STEM", desk.template()["error"])
+        self.assertEqual(len(desk.swap({"mine": True})["found"]["adds"]), 3)
+        got = desk.swap({"use": True})
+        self.assertNotIn("error", got["template"])
+        self.assertEqual((self.base / got["backup"]).read_bytes(), was)
 
     def test_choosing_in_the_app(self):
         tools.bring(self.base)

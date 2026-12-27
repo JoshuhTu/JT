@@ -479,16 +479,16 @@ class Server(unittest.TestCase):
 
     def test_the_window_remembers_its_look(self):
         about = lambda: json.loads(re.search(r"SESSION_LOOKS = (\{.*?\})", self.ask("/")[1].decode())[1])
-        self.assertEqual(about(), {"theme": "stage", "views": "arr"})
-        for change in ({"theme": "colour"}, {"views": "both"}):
+        self.assertEqual(about(), {"theme": "stage", "views": "arr", "tab": "views"})
+        for change in ({"theme": "colour"}, {"views": "both"}, {"tab": "focus"}):
             self.assertEqual(self.ask("/api/settings", change)[0], 200)
-        self.assertEqual(about(), {"theme": "colour", "views": "both"})
-        for change in ({"theme": "<script>"}, {"views": None}, {"theme": ["desk"]}):
+        self.assertEqual(about(), {"theme": "colour", "views": "both", "tab": "focus"})
+        for change in ({"theme": "<script>"}, {"views": None}, {"theme": ["desk"]}, {"tab": True}):
             self.assertEqual(self.ask("/api/settings", change)[0], 400)
-        self.assertEqual(app.Desk(self.dir).looks(), {"theme": "colour", "views": "both"})
+        self.assertEqual(app.Desk(self.dir).looks(), {"theme": "colour", "views": "both", "tab": "focus"})
         (app.HOME / "settings.json").write_text('{"theme": "gone", "views": [], "own": false}')
         desk = app.Desk(self.dir)
-        self.assertEqual((desk.looks(), desk.places), ({"theme": "stage", "views": "arr"}, {"own": False}))
+        self.assertEqual((desk.looks(), desk.places), ({"theme": "stage", "views": "arr", "tab": "views"}, {"own": False}))
 
     def test_timecode_is_a_setting(self):
         ask = lambda **x: json.loads(self.ask("/api/sounds", x)[1])

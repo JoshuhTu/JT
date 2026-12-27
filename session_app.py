@@ -64,7 +64,7 @@ READABLE = sb.AUDIO | {".txt"}
 OTHER_AUDIO = {".aac", ".aifc", ".caf"}     # these become WAV files
 MOST = 4 << 30                   # bytes of one file you drop on the window
 PARTS = ("sections:", "tempo changes:", "arrangement:")
-LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both")}      # the first is the usual one
+LOOKS = {"theme": ("stage", "desk", "colour"), "views": ("arr", "ses", "both"), "tab": ("views", "focus")}      # the first is the usual one
 SAVED = {"play in", "transpose", "click", "cues", "after", "leave out", "loop", "tracks", "timecode",
          "my cues", "new tracks", "loops"}     # settings the app may change
 
@@ -755,9 +755,10 @@ class Desk:
             return {**self.report[1], "saved": stat.st_mtime, "news": self.news}
 
     def swap(self, ask):
-        """Another template: one you choose, or the starter. The first time it only says what's in the set you chose. Nothing changes until you `use` it."""
+        """Another template: one you choose, or the starter. The first time it only says what's in the set you chose, or in the one
+        you have when that needs something. Nothing changes until you `use` it."""
         if not ask.get("use") and not ask.get("starter"):
-            self.offered = pick_set("Choose the Ableton set you use as your template")
+            self.offered = self.base / "template.als" if ask.get("mine") else pick_set("Choose the Ableton set you use as your template")
             return {"found": tools.look_over(self.offered)} if self.offered else {}
         with self.lock:
             self.busy += 1

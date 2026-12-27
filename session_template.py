@@ -625,8 +625,8 @@ class Own(Template):
         sb.val(c, "SampleRef/FileRef/Path", "")
         return c
 
-    def own_paths(self, base):
-        """Its samples are found by their full path, since the copy is somewhere else."""
+    def own_paths(self, base, same=False):
+        """Its samples are found by their full path, since the copy is somewhere else, unless it's the `same` one."""
         home = next((p for p in self.path.resolve().parents if (p / "Ableton Project Info").is_dir()), self.path.resolve().parent)
         for ref in self.root.iter("FileRef"):
             kind, near, full = value(ref, "RelativePathType"), value(ref, "RelativePath", ""), value(ref, "Path", "")
@@ -637,7 +637,7 @@ class Own(Template):
                     shutil.copyfile(Path(self.starter).parent / "Samples" / "Stem.wav", here)
                 sb.val(ref, "Path", here.resolve().as_posix())
                 continue
-            if kind not in ("1", "3"):
+            if same or kind not in ("1", "3"):
                 continue
             moved = home / near if kind == "3" and near else None
             if moved is not None and moved.exists():
@@ -662,14 +662,13 @@ def bring(base, source=None, empty=False):
     """Make a copy of this set the template, or of the one that comes with the app. Returns where the one before went, or ''."""
     base, own = Path(base), Path(source) if source else STARTER / "template.als"
     to = base / "template.als"
-    if to.exists() and os.path.samefile(own, to):
-        raise sb.BuildError("That's the template you're using now.")
+    same = to.exists() and own.exists() and os.path.samefile(own, to)
     job = Own(own)
     if empty and not job.finished:
         job.empty()
     job.needs()
     base.mkdir(parents=True, exist_ok=True)
-    job.own_paths(base)
+    job.own_paths(base, same)
     job.path = to
     kept = job.save()
     return str(kept.relative_to(base)) if kept else ""

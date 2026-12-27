@@ -1529,8 +1529,7 @@ class LiveSet:
         self.homes = {}                             # {label: track} that beat matching by name
         self.picks = picked_groups(template or path)
         if not path.is_file():
-            raise BuildError(f"There's no template at '{path}'. The README shows how to make one "
-                             "in Live (about 2 minutes).")
+            raise BuildError(f"There's no {path.name} in '{path.parent}'. The app's Template page can put one there.")
         try:
             self.root = ET.fromstring(gzip.decompress(path.read_bytes()))
         except (OSError, EOFError, ET.ParseError):
@@ -1556,8 +1555,8 @@ class LiveSet:
             if clip is None and self.main_template():    # a small template for songs can use the main one's
                 clip = self.main_template().clip_pattern
         if clip is None:
-            raise BuildError("The template needs an audio track named 'Stem' with one audio clip on "
-                             "it in Arrangement View. See 'Make your template' in the README.")
+            raise BuildError("The template needs an audio track named STEM with one audio clip on it in Arrangement View. "
+                             "The app's Template page can add it for you.")
         self.clip_pattern = copy.deepcopy(clip)
         events = self.events(self.pattern)
         for old in list(events):
