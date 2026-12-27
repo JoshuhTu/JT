@@ -1419,9 +1419,13 @@ class Desk:
             if do == "status":
                 return self.church.status()
             if do == "connect":
-                return self.church.connect(plain(ask["id"], "Client ID", 400), plain(ask["secret"], "Secret", 400))
+                return self.church.connect(plain(ask["id"], "Client ID", 400), plain(ask["secret"], "Secret", 400), ask.get("again"))
             if do == "forget":
-                return self.church.forget()
+                return self.church.forget(ask.get("account"))
+            if do == "use":
+                return self.church.use(ask["account"])
+            if do == "rename":
+                return self.church.rename(ask["account"], plain(ask["name"], "name", 200))
             if do == "plans":
                 return self.church.plans(plain(ask.get("kind", ""), "service", 40))
             if do == "songs":
@@ -1432,7 +1436,8 @@ class Desk:
                 return self.church.status()
         except church.Trouble as e:
             if e.key:
-                return {**self.church.status(), "on": False, "problem": str(e)}
+                now = self.church.status()           # wrong codes for a new account leave the ones you have alone
+                return {**now, "on": now["on"] and do == "connect", "problem": str(e)}
             raise Refused(str(e)) from e
         raise Refused("I don't know that one.")
 

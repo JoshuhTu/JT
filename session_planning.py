@@ -11,10 +11,12 @@ and the rest picks out what a setlist needs.
 """
 import base64
 import contextlib
+import hashlib
 import http.client
 import json
 import os
 import re
+import secrets
 import ssl
 import subprocess
 import time
@@ -53,6 +55,10 @@ class Keychain:
     def __init__(self, name=KEYCHAIN):
         self.name = name
 
+    def of(self, account):
+        """Where the key of this account is. The first one has the plain name."""
+        return Keychain(f"{self.name} {account}") if account else self
+
     def read(self):
         got = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", self.name, "-w"],
                              capture_output=True, text=True, timeout=30)
@@ -71,6 +77,9 @@ class KeyFile:
     """A file only you can read, for computers without a Keychain."""
     def __init__(self, path):
         self.path = Path(path)
+
+    def of(self, account):
+        return KeyFile(self.path.with_name(f"{self.path.stem}-{account}{self.path.suffix}")) if account else self
 
     def read(self):
         try:
@@ -109,7 +118,10 @@ def secure():
 
 
 class Planning:
-    """`keys` is where the key is kept, and `notes` a file for what isn't secret: your church, and which song is which."""
+    """`keys` is where the keys are kept, and `notes` a file for what isn't secret: your accounts, and which song is which.
+
+    You can have more than one account, such as one for each church you play at. Every account has a key of its own, and `now`
+    in the notes says which one you use."""
     def __init__(self, keys, notes):
         self.keys, self.notes = keys, Path(notes)
         self.opener = None
@@ -130,23 +142,78 @@ class Planning:
         fresh.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
         os.replace(fresh, self.notes)
 
-    def status(self):
+    def accounts(self):
+        """[{id, name, church, kind, mark}]. `mark` tells apart the Client IDs, without being one."""
         got = self.noted()
-        return {"on": bool(got.get("on")), "church": got.get("church") or "", "kind": got.get("kind") or "",
-                "songs": got.get("songs") or {}}
+        if isinstance(got.get("accounts"), list):
+            return [dict(x) for x in got["accounts"] if isinstance(x, dict) and isinstance(x.get("id"), str)]
+        return [{"id": "", "name": "", "church": got.get("church") or "", "kind": got.get("kind") or "", "mark": ""}] if got.get("on") else []       # from when there could be one
 
-    def connect(self, name, secret):
+    def now(self):
+        """The account you use, or None."""
+        every, now = self.accounts(), self.noted().get("now")
+        return next((x for x in every if x["id"] == now), every[0] if every else None)
+
+    def keep(self, accounts, now):
+        """Write down the accounts, and which one you use."""
+        rest = {k: v for k, v in self.noted().items() if k not in ("on", "church", "kind")}
+        self.note(**{**rest, "accounts": accounts, "now": now, "on": None, "church": None, "kind": None})
+
+    def called(self, account):
+        """What the window calls an account: your name for it, or its church, with a number when there are more of those."""
+        if account.get("name"):
+            return account["name"]
+        alike = [x["id"] for x in self.accounts() if not x.get("name") and x.get("church") == account.get("church")]
+        n = alike.index(account["id"]) + 1 if account["id"] in alike else 1
+        return (account.get("church") or "Planning Center") + (f" {n}" if n > 1 else "")
+
+    def status(self):
+        now = self.now() or {}
+        return {"on": bool(now), "church": self.called(now) if now else "", "kind": now.get("kind") or "", "songs": self.noted().get("songs") or {},
+                "now": now.get("id", ""), "accounts": [{"id": x["id"], "name": self.called(x), "church": x.get("church") or ""} for x in self.accounts()]}
+
+    def connect(self, name, secret, again=None):
+        """Add an account, and use it. The same Client ID, or `again` with an account that has lost its key, gives that one a new key."""
         name, secret = str(name).strip(), str(secret).strip()
         if not KEY.fullmatch(name) or not KEY.fullmatch(secret):
             raise Trouble("Copy both codes from the Planning Center page, the Client ID and the Secret, and paste them here.")
         church = self.ask("", pair=f"{name}:{secret}")["data"].get("attributes", {}).get("name") or ""
-        self.keys.write(f"{name}:{secret}")
-        self.note(on=True, church=church)
+        every, mark = self.accounts(), hashlib.sha256(name.encode()).hexdigest()[:16]
+        mine = next((x for x in every if x.get("mark") == mark or not x.get("mark") and self.keys.of(x["id"]).read().split(":")[0] == name), None) \
+            or next((x for x in every if x["id"] == again), None)
+        if mine is None:
+            mine = {"id": secrets.token_hex(4) if every or self.keys.read() else "", "name": "", "kind": ""}
+            every.append(mine)
+        elif mine.get("church") != church:           # the key is for another church now
+            mine["kind"] = ""
+        self.keys.of(mine["id"]).write(f"{name}:{secret}")
+        mine.update(church=church, mark=mark)
+        self.keep(every, mine["id"])
         return self.status()
 
-    def forget(self):
-        self.keys.drop()
-        self.note(on=False, church="")
+    def account(self, who):
+        found = next((x for x in self.accounts() if x["id"] == who), None)
+        if found is None:
+            raise Trouble("That Planning Center account isn’t connected any more.")
+        return found
+
+    def use(self, who):
+        self.keep(self.accounts(), self.account(who)["id"])
+        return self.status()
+
+    def rename(self, who, name):
+        """Your own name for an account. '' goes back to the name of its church."""
+        self.account(who)
+        self.keep([{**x, "name": " ".join(str(name).split())[:60]} if x["id"] == who else x for x in self.accounts()], self.now()["id"])
+        return self.status()
+
+    def forget(self, who=None):
+        """Disconnect an account, or the one you use."""
+        gone = self.account(who) if who is not None else self.now()
+        if gone:
+            self.keys.of(gone["id"]).drop()
+            left, now = [x for x in self.accounts() if x["id"] != gone["id"]], self.now()["id"]
+            self.keep(left, now if now != gone["id"] else left[0]["id"] if left else "")
         return self.status()
 
     def same_song(self, song, folder):
@@ -157,9 +224,10 @@ class Planning:
 
     # ---- the questions
 
-    def ask(self, path, pair=None, **query):
-        """One question. `path` comes after /services/v2, and the answer is what the JSON says."""
-        pair = pair or self.keys.read()
+    def ask(self, path, pair=None, who=None, **query):
+        """One question. `path` comes after /services/v2, and the answer is what the JSON says. `who` is the account that asks."""
+        who = who or self.now()
+        pair = pair or (self.keys.of(who["id"]).read() if who else "")
         if not pair:
             raise Trouble("Connect Planning Center first.", key=True)
         url = f"{HOST}/services/v2{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
@@ -201,17 +269,18 @@ class Planning:
 
     def plans(self, kind=""):
         """Your services, and the plans that are coming up or just were, soonest first."""
-        kinds = [{"id": str(x["id"]), "name": (x["attributes"].get("name") or "Service").strip()} for x in self.every("/service_types", order="sequence")
+        who = self.now()                             # you can go on to another account before this is done
+        kinds = [{"id": str(x["id"]), "name": (x["attributes"].get("name") or "Service").strip()} for x in self.every("/service_types", who=who, order="sequence")
                  if not x["attributes"].get("archived_at") and not x["attributes"].get("deleted_at")]
         ids = [x["id"] for x in kinds]
         kind = kind if kind in ids else ""
-        if kind != self.noted().get("kind", ""):
-            self.note(kind=kind)
+        if kind != (who.get("kind") or ""):
+            self.keep([{**x, "kind": kind} if x["id"] == who["id"] else x for x in self.accounts()], (self.now() or who)["id"])
         look = [kind] if kind else ids if len(ids) <= MANY else []
         jobs = [(k, *how) for k in look for how in (("future", "sort_date", 25 if kind else 8), ("past", "-sort_date", 25 if kind else 4))]
         def one(job):
             k, when, order, most = job
-            return [plan_row(k, x) for x in self.ask(f"/service_types/{k}/plans", filter=when, order=order, per_page=most).get("data") or []]
+            return [plan_row(k, x) for x in self.ask(f"/service_types/{k}/plans", who=who, filter=when, order=order, per_page=most).get("data") or []]
         with ThreadPoolExecutor(AT_ONCE) as pool:
             rows = {x["id"]: x for part in pool.map(one, jobs) for x in part}
         today = datetime.now().strftime("%Y-%m-%d")

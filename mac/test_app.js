@@ -182,7 +182,10 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   } else await page.click('.play');
 
   await page.click('.top .go');
-  const built = await until('the set', () => fs.readdirSync(mine, { recursive: true }).find((f) => f.endsWith('.als') && f !== 'template.als' && !f.includes('Templates')), 40000);
+  const built = await until('the set', () => {
+    try { return fs.readdirSync(mine, { recursive: true }).find((f) => f.endsWith('.als') && f !== 'template.als' && !f.includes('Templates') && !f.includes('.building')); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }      // it's moving the new project into place right now
+  }, 40000);
   await until('the panel knows', async () => (await (await it.page('panel.html')).textContent('#last')) !== 'Nothing built yet');
   step('it builds a set: ' + built);
   const under = (job) => it.evaluate(({ BrowserWindow }, how) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('panel.html')); if (how !== 'say') w[how](); return w.isVisible(); }, job);

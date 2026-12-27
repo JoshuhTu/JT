@@ -51,6 +51,7 @@ class Pretend(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Answer)
         self.asked, self.busy, self.broken = [], 0, 0
+        self.keys = {":".join(PAIR): "Grace Church"}
         kind = lambda n, name, **more: {"type": "ServiceType", "id": str(n), "attributes": {"name": name, "archived_at": None, "deleted_at": None, **more}}
         self.kinds = [kind(1, "Chapel"), kind(2, "Team Night "), kind(3, "Old", archived_at=AT(-900))]
         self.plans = {"1": [plan(11, 3, "First Chapel"), plan(12, 10), plan(13, -4, "Last week"), plan(14, None)], "2": [plan(21, 1), plan(22, -30)]}
@@ -71,11 +72,12 @@ class Answer(BaseHTTPRequestHandler):
             return self.say(429, {}, {"Retry-After": "0"})
         if s.broken:
             return self.say(s.broken, {}, {"Location": "http://example.com/"})
-        if self.headers.get("Authorization") != "Basic " + base64.b64encode(":".join(PAIR).encode()).decode():
+        s.who = s.keys.get(base64.b64decode((self.headers.get("Authorization") or "Basic ").split(" ")[1]).decode())
+        if s.who is None:
             return self.say(401, {"errors": []})
         part = url.path.split("/")[3:]
         if part in ([], [""]):
-            return self.say(200, {"data": {"type": "Organization", "id": "1", "attributes": {"name": "Grace Church"}}})
+            return self.say(200, {"data": {"type": "Organization", "id": "1", "attributes": {"name": s.who}}})
         if part == ["service_types"]:
             at, most = int(ask.get("offset", 0)), min(int(ask["per_page"]), 2)       # it can answer with less than you ask for
             page = {"data": s.kinds[at:at + most], "meta": {"total_count": len(s.kinds)}}
@@ -155,6 +157,98 @@ class Connecting(Base):
             self.assertTrue(self.trouble(self.here.connect, *PAIR).key)
 
 
+class Accounts(Base):
+    OTHER = ("pco_app_654321", "pco_pat_other")
+
+    def setUp(self):
+        super().setUp()
+        self.there.keys[":".join(self.OTHER)] = "Hope Church"
+        self.key = lambda who: self.here.keys.of(who).read()
+        self.names = lambda: [x["name"] for x in self.here.status()["accounts"]]
+
+    def two(self):
+        self.here.connect(*PAIR)
+        got = self.here.connect(*self.OTHER)
+        return [x["id"] for x in got["accounts"]]
+
+    def test_each_account_has_its_own_key(self):
+        one, two = self.two()
+        self.assertEqual((self.names(), self.here.status()["now"], self.here.status()["church"]), (["Grace Church", "Hope Church"], two, "Hope Church"))
+        self.assertEqual((self.key(one), self.key(two)), (":".join(PAIR), ":".join(self.OTHER)))
+        keys = sorted((self.dir / "home").glob("*.key"))
+        self.assertEqual([k.stat().st_mode & 0o777 for k in keys], [0o600, 0o600])
+        notes = (self.dir / "home/planning.json").read_text()
+        for secret in (*PAIR, *self.OTHER):
+            self.assertNotIn(secret, notes)
+
+    def test_the_one_you_pick_is_the_one_that_asks(self):
+        one, two = self.two()
+        def asks():
+            self.there.asked.clear()
+            self.here.plans()
+            return {base64.b64decode(h["Authorization"].split(" ")[1]).decode() for _, _, h in self.there.asked}
+        self.assertEqual(asks(), {":".join(self.OTHER)})
+        self.assertEqual(self.here.use(one)["church"], "Grace Church")
+        self.assertEqual(asks(), {":".join(PAIR)})
+        self.assertIn("isn’t connected", str(self.trouble(self.here.use, "nobody")))
+        self.assertEqual(self.here.status()["now"], one)
+
+    def test_each_remembers_its_own_service(self):
+        one, two = self.two()
+        self.here.plans("2")
+        self.assertEqual(self.here.use(one)["kind"], "")
+        self.here.plans("1")
+        self.assertEqual((self.here.use(two)["kind"], self.here.use(one)["kind"]), ("2", "1"))
+
+    def test_disconnecting_one_keeps_the_other(self):
+        one, two = self.two()
+        self.here.same_song("5", "Amazing")
+        got = self.here.forget(one)                  # not the one in use
+        self.assertEqual((self.names(), got["now"], self.key(one), self.key(two)), (["Hope Church"], two, "", ":".join(self.OTHER)))
+        back = self.here.connect(*PAIR)
+        self.assertEqual((self.names(), back["church"]), (["Hope Church", "Grace Church"], "Grace Church"))
+        self.assertEqual(self.key(two), ":".join(self.OTHER))
+        got = self.here.forget()                     # the one in use, so the other takes over
+        self.assertEqual((got["on"], got["now"], got["songs"]), (True, two, {"5": "Amazing"}))
+        self.assertEqual((self.here.forget(two)["on"], self.here.status()["accounts"]), (False, []))
+        self.assertEqual(list((self.dir / "home").glob("*.key")), [])
+
+    def test_the_same_codes_are_the_same_account(self):
+        one, two = self.two()
+        self.here.rename(one, "  Sunday   team ")
+        self.there.keys[f"{PAIR[0]}:pco_pat_newer"] = "Grace Church"
+        got = self.here.connect(PAIR[0], "pco_pat_newer")
+        self.assertEqual((self.names(), got["now"], self.key(one)), (["Sunday team", "Hope Church"], one, f"{PAIR[0]}:pco_pat_newer"))
+
+    def test_an_account_whose_key_stopped_gets_a_new_one(self):
+        one, two = self.two()
+        self.there.keys = {"pco_app_fresh1:pco_pat_fresh": "Hope Church"}
+        self.assertTrue(self.trouble(self.here.plans).key)
+        got = self.here.connect("pco_app_fresh1", "pco_pat_fresh", again=two)
+        self.assertEqual(([x["id"] for x in got["accounts"]], got["now"], self.key(two)), ([one, two], two, "pco_app_fresh1:pco_pat_fresh"))
+
+    def test_names_that_tell_them_apart(self):
+        self.there.keys[":".join(self.OTHER)] = "Grace Church"
+        one, two = self.two()
+        self.assertEqual(self.names(), ["Grace Church", "Grace Church 2"])
+        self.here.rename(two, "Youth")
+        self.assertEqual(self.names(), ["Grace Church", "Youth"])
+        self.here.rename(two, "")
+        self.assertEqual(self.names(), ["Grace Church", "Grace Church 2"])
+
+    def test_the_account_from_before_goes_on(self):
+        self.here.notes.parent.mkdir(parents=True, exist_ok=True)      # what the app kept when there could be only one
+        self.here.keys.write(":".join(PAIR))
+        self.here.notes.write_text(json.dumps({"on": True, "church": "Grace Church", "kind": "2", "songs": {"5": "Amazing"}}))
+        got = self.here.status()
+        self.assertEqual((got["on"], got["church"], got["kind"], got["songs"], got["now"]), (True, "Grace Church", "2", {"5": "Amazing"}, ""))
+        self.assertEqual([p["id"] for p in self.here.plans("2")["coming"]], ["21"])
+        self.assertEqual(len(self.here.connect(*PAIR)["accounts"]), 1)               # its own codes again
+        got = self.here.connect(*self.OTHER)
+        self.assertEqual((self.names(), got["songs"], self.key("")), (["Grace Church", "Hope Church"], {"5": "Amazing"}, ":".join(PAIR)))
+        self.assertEqual(self.here.use("")["kind"], "2")
+
+
 class Reading(Base):
     def setUp(self):
         super().setUp()
@@ -225,9 +319,24 @@ class InTheApp(Base):
         self.assertEqual(ask("same", songs={"5": "Amazing-Ab-145bpm"})["songs"], {"5": "Amazing-Ab-145bpm"})
         with self.assertRaises(app.Refused):
             ask("songs", kind="1", plan="12")
+        got = ask("connect", id=PAIR[0], secret="not-this-one")                      # wrong codes for another account
+        self.assertEqual((got["on"], "didn’t accept" in got["problem"], ask("status")["on"]), (True, True, True))
         self.here.keys.write("gone:gone1234")
         got = ask("plans")
-        self.assertEqual((got["on"], "didn’t accept" in got["problem"]), (False, True))
+        self.assertEqual((got["on"], "didn’t accept" in got["problem"], len(got["accounts"])), (False, True, 1))
+
+    def test_accounts_from_the_window(self):
+        with mock.patch.object(app, "HOME", self.dir / "app"):
+            desk = app.Desk(self.dir)
+        desk.church, self.there.keys["other-id-1:other-secret"] = self.here, "Hope Church"
+        ask = lambda do, **more: desk.planning({"do": do, **more})
+        ask("connect", id=PAIR[0], secret=PAIR[1])
+        two = ask("connect", id="other-id-1", secret="other-secret")["now"]
+        self.assertEqual(ask("use", account="")["church"], "Grace Church")
+        self.assertEqual([x["name"] for x in ask("rename", account=two, name="Youth")["accounts"]], ["Grace Church", "Youth"])
+        with self.assertRaises(app.Refused):
+            ask("use", account="nobody")
+        self.assertEqual([x["id"] for x in ask("forget", account="")["accounts"]], [two])
 
 
 if __name__ == "__main__":

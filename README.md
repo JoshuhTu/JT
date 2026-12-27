@@ -770,6 +770,11 @@ Personal Access Token and copy its two codes into the app. It sees what your own
 sees. The codes stay in your Mac's Keychain, and **Settings › Planning Center** forgets
 them again. The app only reads your plans, so it can't change anything there.
 
+You can connect more than one account, such as one for each church you play at.
+**Settings › Planning Center › Add another account…** takes a Client ID and Secret for each
+one. There you can also name them, import a plan from one, or disconnect one. In the import
+window, **Account** at the top switches between them, and each remembers its own service.
+
 Then pick a plan. For each song the app picks the one in your folders with the same name,
 and asks when it isn't sure. What you choose is remembered for the next time. For a song
 you have no audio of, choose **New song with click and cues**: it gets the tempo, key and

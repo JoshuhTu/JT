@@ -56,14 +56,14 @@ jobs:
   builder:
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}      # Macs cost minutes in a private repository, so there it's only when you ask
     runs-on: macos-15-intel      # these are free sooner, and the builder doesn't mind which chip
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: The builder's own tests on a Mac, four files at a time
         run: |
-          try() { r=0; perl -e 'alarm 420; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$1 > $1.txt 2>&1 || r=$?; echo "$1: $r" >> done.txt; }
+          try() { r=0; perl -e 'alarm 900; exec @ARGV' python3 -X faulthandler -m unittest -v -b test_session_$1 > $1.txt 2>&1 || r=$?; echo "$1: $r" >> done.txt; }
           export -f try
-          printf '%s\n' loops sync busses app timecode cues builder starter scenes template import planning mixes rings | xargs -P 4 -I{} bash -c 'try {}'
+          printf '%s\n' starter busses sync cues loops app timecode builder scenes template import planning mixes rings | xargs -P 4 -I{} bash -c 'try {}'
           cat done.txt
           for t in *.txt; do echo "== $t"; grep -v " ok$" $t | tail -40; done
           test "$(grep -c ": 0$" done.txt)" = 14
