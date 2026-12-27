@@ -254,6 +254,79 @@ class Loops(Base):
         return {k: [(a, b, value(el, "Name"), value(el, "PitchCoarse"), value(el, "Loop/StartRelative"), value(el, "SampleVolume")) for a, b, el in sorted(v, key=lambda x: x[0])]
                 for k, v in self.here(als).items()}
 
+    def test_part_of_a_section(self):
+        """'Verse bars 2-3' plays the loop's second bar first, where it was anyway, and a scene still has the whole section."""
+        _, got = self.set("RIMS > perc @ Verse bars 2-3, Chorus; Altar > drones @ Verse bar 4, Chorus bars 1-2.2; neroli > loops @ Verse bar 1, Verse bars 3.2-4")
+        at = lambda name: [(a, b, sb.round_to(p.start, {"from": 0, "to": 8}) if name[0] != "A" else p.start)
+                           for a, b, el in got[name] for p in [sync.Piece(None, None, el)]]
+        self.assertEqual(at("RIMS > perc"), [(16, 24, 4), (28, 44, 0)])
+        self.assertEqual(at("Altar > drones"), [(24, 34, 12)])             # 'bar 4' goes on into the chorus
+        self.assertEqual(at("neroli > loops"), [(12, 16, 0), (21, 28, 1)])
+
+    def test_going_on_in_one_view(self):
+        """What only the arrangement has is a clip of its own, and it takes over without a gap, a fade or a jump in the loop."""
+        for one, two in ((" (arrangement only)", ""), ("", " (arrangement only)")):
+            _, got = self.set(f"Altar > drones @ Verse bars 2-4{one}; Altar > drones @ Chorus bars 1-2{two}; RIMS > perc @ Verse{one}; RIMS > perc @ Chorus bars 2-3{two}")
+            there = [(a, b, round(p.start - a, 3) % 32, tuple(p.fades)) for a, b, el in got["Altar > drones"] for p in [sync.Piece(None, None, el)]]
+            self.assertEqual([x[:2] for x in there], [(16, 28), (28, 36)])
+            self.assertEqual(there[0][2], there[1][2])
+            self.assertEqual([x[3] for x in there], [(1, 0), (0, 1)])
+            self.assertEqual([(a, b) for a, b, _ in got["RIMS > perc"]], [(12, 28), (32, 40)])
+        _, got = self.set("Altar > drones @ Verse; Altar > drones @ Chorus (session only)")
+        self.assertEqual([tuple(sync.Piece(None, None, el).fades) for *_, el in got["Altar > drones"]], [(1, 1), (1, 1)])
+
+    def test_a_scene_has_the_whole_section(self):
+        als, _ = self.set("RIMS > perc @ Verse bars 2-3; neroli > loops @ Verse bar 1, Verse bars 3-4, Chorus; p2 > drones @ Verse bar 1 (arrangement only); Altar > drones @ Verse bar 3")
+        for both in ((), (True,)):
+            live = sb.LiveSet(scenes.build(als, self.template, *both)[0], self.template)
+            names = [value(x, "Name") for x in live.live.iterfind("Scenes/Scene")]
+            row, clips = names.index("Verse"), {}
+            for t in live.tracks:
+                for slots_ in t.iterfind("DeviceChain/MainSequencer/ClipSlotList"):
+                    clip = next(iter(slots_[row].iterfind("ClipSlot/Value/*")), None)
+                    if clip is not None and value(clip, "Name").startswith("Ant - "):
+                        clips[value(clip, "Name")] = [value(clip, p) for p in ("Loop/StartRelative", "Loop/LoopOn", "Disabled")]
+            self.assertEqual({k: v for k, v in clips.items() if k in ("Ant - RIMS", "Ant - neroli", "Ant - p2 (drones)", "Ant - Altar")},
+                             {"Ant - RIMS": ["0", "true", "false"], "Ant - neroli": ["0", "true", "false"], "Ant - Altar": ["-40", "true", "false"]})
+
+    def test_reading_part_of_a_section(self):
+        song = [sb.Section("Verse", 8, (4, 4)), sb.Section("Chorus", 4, (6, 8)), sb.Section("Verse", 8, (4, 4)), sb.Section("Tag bar 2", 2, (4, 4))]
+        for text, spans in (("Verse bars 3-6", {0: [(8, 24)]}), ("Verse bar 1", {0: [(0, 4)]}), ("Verse #2 bars 2.3-4.1", {2: [(6, 13)]}),
+                            ("Chorus bars 2-3.4", {1: [(3, 8)]}), ("Verse bar 1, Verse bars 6-8", {0: [(0, 4), (20, 32)]}),
+                            ("Verse bars 7-99", {0: [(24, 32)]}), ("Verse, Verse bar 2", {0: [(0, 32)]}), ("Tag bar 2", {3: [(0, 8)]}),
+                            ("Tag bar 2 bar 2", {3: [(4, 8)]}), ("Verse bars 1-2, Verse bars 2-4", {0: [(0, 16)]})):
+            uses, lost = loops.read(f"RIMS > perc @ {text} (beats)", song, "x")
+            self.assertEqual(({i: use.spans(i, song[i]) for use in uses for i in use.where}, lost, uses[0].warp), (spans, [], "beats"), text)
+            again, _ = loops.read(loops.said(uses, song), song, "x")
+            self.assertEqual({i: use.spans(i, song[i]) for use in again for i in use.where}, spans, loops.said(uses, song))
+        for text in ("Verse bar 9", "Verse bar 0", "Verse bars 4-2", "Nope bar 1"):
+            self.assertEqual(loops.read(f"RIMS > perc @ {text}", song, "x"), ([], [f"RIMS @ {text}"]), text)
+
+    def test_moving_part_of_a_section(self):
+        text = "RIMS > perc @ Verse bars 3-6, Chorus; neroli > loops @ Verse #2 bar 1"
+        got, lost = loops.moved(text, ["Verse", "Chorus", "Verse"], ["Verse", "Verse", "Refrain"], [2, 0, 1])
+        self.assertEqual((got, lost), ("RIMS > perc @ Verse #2 bars 3-6, Refrain; neroli > loops @ Verse bar 1", []))
+
+    def test_syncing_a_new_length(self):
+        """Another length in the app moves the end of the clip, and what you did to it in Live stays."""
+        line = "Ant | loops: RIMS > perc @ {} | after: stop\n"
+        als = self.make(line.format("Verse"))
+
+        def louder(root):
+            for t in root.iter("AudioTrack"):
+                if sb.LiveSet.name(t) == "RIMS":
+                    ET.SubElement(ET.SubElement(ET.SubElement(t.find("DeviceChain"), "Mixer"), "Volume"), "Manual", Value="0.5")
+        self.edit(als, louder)
+        for places, want in (("Verse bars 1-3", [(12, 24)]), ("Verse bars 2-3", [(16, 24)]), ("Verse bars 2-4, Chorus bars 1-2", [(16, 36)]),
+                             ("Verse bar 1, Verse bar 4", [(12, 16), (24, 28)]), ("Verse", [(12, 28)])):
+            self.sync(als, line.format(places))
+            got = self.here(als)["RIMS > perc"]
+            self.assertEqual([x[:2] for x in got], want, places)
+            for at, _, el in got:                    # the beats stay on their bars
+                self.assertEqual(sb.round_to(sync.Piece(None, None, el).start, {"from": 0, "to": 8}), (at - 12) % 8, places)
+            track = next(t for t in sb.LiveSet(als, self.template).tracks if sb.LiveSet.name(t) == "RIMS")
+            self.assertEqual(value(track, loops.FADER), "0.5", places)
+
     def test_syncing_loops(self):
         write_wav(self.dir / "Loops/shaker 120.wav", 8)
         lines = ["Ant | loops: neroli > loops @ Verse; Altar > drones @ all; sus > drones @ Chorus; Loops/shaker 120.wav > perc @ Chorus | after: stop",

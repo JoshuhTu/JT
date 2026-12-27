@@ -191,6 +191,15 @@ Loops are warped to the song's tempo, perc in Beats and the rest in Complex, and
 to its key. Click a loop to change either. Press play on a sound to hear it that way.
 MIDI loops play an instrument in Live, so you can only hear those there.
 
+In Arrangement you can also drag either end of a loop's block to make it shorter or
+longer. Perc and loops repeat to fill the space, with a small mark where they start over,
+and drones and textures keep going. It moves a bar at a time, or a beat while you hold
+Command. The rest stays where it is in the music, like cropping a clip in Live. Click
+an end and the arrow keys move it by a bar, or by a beat with Shift. A scene in Session View always has the whole section.
+
+A loop that doesn't fit a section a whole number of times starts over at the next one, to
+stay in step with it. Live shows that as one clip after another.
+
 A loop goes in the view you're looking at: Arrangement, Session, or Both. **Send to
 Session** and **Send to Arrangement** copy them over. New loop tracks from a sample, or
 with their fader all the way down in the template, start at -12 dB. After that, syncing
@@ -201,6 +210,9 @@ In `song.txt` or on a setlist line it's `loops`:
 ```text
 loops: neroli > loops @ Verse 1, Chorus #2; Loops/shaker 72bpm.wav > perc @ all (beats); Altar > drones @ Bridge (session only)
 ```
+
+`Verse 1 bars 3-6` is only part of a section, `Verse 1 bar 3` is one bar, and `Verse 1 bars
+3.2-6.1` goes from beat 2 of bar 3 to the end of beat 1 of bar 6.
 
 In the brackets you can put `beats` or `complex`, `own key`, a tempo such as `72 bpm`, and
 `arrangement only` or `session only`.

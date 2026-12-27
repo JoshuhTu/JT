@@ -235,6 +235,12 @@ def write_map(path, ask):
                 song = sb.read_song(path.parent)
                 if fresh["key"]:
                     sb.key_number(fresh["key"])
+                if song.lost_loops:                  # they only played in bars their section doesn't have any more
+                    kept = sounds.said(song.loops, song.sections)
+                    head = [x for x in head if not x.startswith("loops:")] + [f"loops: {kept}"] * bool(kept)
+                    gone.append(tuple(song.lost_loops))
+                    song.lost_loops = []
+                    write(path, "\n".join([*head, "", "Sections:", *text[text.index("Sections:") + 1:]]) + "\n")
                 if song.misplaced:                   # their section is shorter now
                     kept = [x.strip() for x in settings_in("\n".join(text)).get("my cues", "").split(";") if x.strip() not in song.misplaced]
                     head = [x for x in head if not x.startswith("my cues:")] + [f"my cues: {'; '.join(kept)}"] * bool(kept)

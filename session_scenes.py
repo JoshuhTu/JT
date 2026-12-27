@@ -209,9 +209,14 @@ class Session:
         """The Session clip that plays what these clips play during the scene."""
         a, b = scene.at, scene.until
         parts = [(max(p.at, a), min(p.until, b), p) for p in pieces]
-        if len(parts) > 1 and all(p.el.tag == "MidiClip" for p in pieces):
-            return self.midi(parts, a)
         lo, hi, p = parts[0]
+        # One of your loops plays the whole section here, also where you cut it short in the arrangement.
+        around = {"from": float(value(p.el, "Loop/LoopStart", "0")), "to": float(value(p.el, "Loop/LoopEnd", "0"))}
+        whole = all(x.looped for x in pieces) and around["to"] > around["from"] and sb.loop_tools().on_lane(self.live, p.track)
+        if whole:
+            parts, lo = parts[:1], a
+        elif len(parts) > 1 and all(p.el.tag == "MidiClip" for p in pieces):
+            return self.midi(parts, a)
         faded = any(f > 1 + EPS and (lo < p.at + f - EPS if side == 0 else hi > p.until - f + EPS)
                     for lo, hi, p in parts for side, f in enumerate(p.fades))
         early = lo - a > EPS and p.el.tag == "AudioClip" and (
@@ -226,7 +231,10 @@ class Session:
         copied = sync.Piece(p.track, None, el)
         if p.looped:                                 # it keeps looping what it loops
             around = {"from": float(value(el, "Loop/LoopStart", "0")), "to": float(value(el, "Loop/LoopEnd", "0"))}
-            start = sb.round_to(p.start + lo - p.at, around)
+            start = p.start + lo - p.at
+            if whole and start < around["from"] - EPS <= p.start and abs(start) > EPS:       # it had gone round by then
+                start = around["from"] + (start - around["from"]) % (around["to"] - around["from"])
+            start = sb.round_to(start, around)
             for path, v in (("Loop/StartRelative", start - around["from"]), ("CurrentStart", 0.0), ("CurrentEnd", around["to"] - start)):
                 sb.val(el, path, float(v))
             if value(el, "Annotation") in sb.loop_tools().VIEWS.values():

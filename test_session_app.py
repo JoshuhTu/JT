@@ -269,6 +269,19 @@ class Server(unittest.TestCase):
         got = json.loads(self.ask("/api/save_map", {**now, "folder": folder, "rows": [["Verse 1", 2, "", 0], ["Verse 2", 2, "", 2]]})[1])
         self.assertEqual((got.get("gone"), got.get("cues"), got.get("loops")), ([], [], ["RIMS @ Chorus"]), got)
         self.assertIn("loops: p2 > drones @ all\n", path.read_text())
+        # a section that gets shorter can lose the only bars a loop had
+        text = "p2 > drones @ Verse 1 bars 2-6, Verse 2; RIMS > perc @ Verse 1 bars 5-6"
+        rows = lambda bars: {**json.loads(self.ask("/api/map", {"folder": folder})[1]), "folder": folder, "rows": [["Verse 1", bars, "", 0], ["Verse 2", 2, "", 1]]}
+        self.ask("/api/save_map", rows(8))
+        self.assertEqual(self.ask("/api/save", {"folder": folder, "settings": {"loops": text}})[0], 200)
+        got = json.loads(self.ask("/api/save_map", rows(6))[1])
+        self.assertEqual(got.get("loops"), [], got)
+        self.assertIn(f"loops: {text}\n", path.read_text())
+        got = json.loads(self.ask("/api/save_map", rows(4))[1])
+        self.assertEqual(got.get("loops"), ["RIMS @ Verse 1 bars 5-6"], got)
+        self.assertIn("loops: p2 > drones @ Verse 1 bars 2-", path.read_text())
+        self.assertNotIn("RIMS", path.read_text())
+        self.assertEqual(json.loads(self.ask("/api/map", {"folder": folder})[1])["rows"][0][1], 4)
 
     def test_a_template_for_single_songs(self):
         main = self.dir / "template.als"

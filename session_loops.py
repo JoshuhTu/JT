@@ -4,7 +4,7 @@ They come from the template's own tracks, which have a Session View clip for eve
 your Splice folder, the 'Loops' folder and any other folder you add. Each one gets a track of its own, in the
 template's group for it. In song.txt:
 
-    loops: Altar > drones @ Verse 1, Chorus #2; ~/Splice/shaker 120.wav > perc @ Chorus (beats)
+    loops: Altar > drones @ Verse 1, Chorus #2; ~/Splice/shaker 120.wav > perc @ Chorus bars 5-8 (beats)
 """
 import copy
 import math
@@ -38,6 +38,21 @@ class Use:
     stay: bool = False           # in its own key
     view: str = ""               # only in this view
     bpm: float = 0.0             # its own tempo, if its name doesn't say
+    cuts: dict = field(default_factory=dict)     # {section: [(bar, beat, last bar, last beat)]} where it doesn't play through
+
+    def spans(self, i, section):
+        """[(from, to)] in beats, for where it plays in that section in the arrangement."""
+        beats, (n, d) = section.beats, section.sig
+        if i not in self.cuts:
+            return [(0.0, beats)]
+        out = []
+        for bar, beat, last, end in sorted(self.cuts[i]):
+            a, b = ((bar - 1) * n + beat - 1) * 4 / d, min(beats, ((last - 1) * n + (min(end, n) or n)) * 4 / d)
+            if out and a <= out[-1][1] + EPS:
+                out[-1] = (out[-1][0], max(b, out[-1][1]))
+            elif b > a + EPS:
+                out.append((a, b))
+        return out
 
     @property
     def file(self):
@@ -93,8 +108,28 @@ def options(text):
     return out
 
 
-def read(text, sections, path):
-    """(loops, places that aren't there any more) from the setting."""
+PART = re.compile(r"(?P<name>.*\S)\s+bars?\s+(?P<a>\d+)(?:\.(?P<b>\d+))?(?:\s*-\s*(?P<c>\d+)(?:\.(?P<d>\d+))?)?", re.I)
+
+
+def part_of(text, sections):
+    """(section, what `Use.cuts` holds) for 'Verse 1 bars 3-6'. The last bar and beat still play, so '3.2-6.1' goes from beat 2 to the end of beat 1."""
+    i = spot(text, sections)
+    m = PART.fullmatch(text.strip()) if i is None else None
+    if m is None:
+        return i, None
+    a, b, c, d = (int(m[k] or 0) for k in "abcd")
+    return spot(m["name"], sections), (a, b or 1, c or a, d)
+
+
+def told(cut):
+    """The other way round."""
+    a, b, c, d = cut
+    first, last = f"{a}.{b}" if b > 1 else f"{a}", f"{c}.{d}" if d else f"{c}"
+    return f" bar {a}" if first == last == str(a) else f" bars {first}-{last}"
+
+
+def read(text, sections, path, sure=True):
+    """(loops, places that aren't there any more) from the setting. Not `sure`: `sections` only has their names right."""
     uses, lost = [], []
     for part in filter(None, (x.strip() for x in text.split(";"))):
         what, at, where = part.rpartition(" @ ")
@@ -105,17 +140,19 @@ def read(text, sections, path):
             where, how = m[1], options(m[2])
         if not at or not what or not 0 <= how.get("bpm", 60) <= 999:
             raise sb.BuildError(f"{path}: I can't read '{part}' in 'loops'. Write it like 'Altar > drones @ Verse 1, Chorus #2'.")
-        found = []
-        for name in [where] if spot(where, sections) is not None else where.split(","):
-            i = spot(name, sections)
+        found, cuts = [], {}
+        for name in [where] if part_of(where, sections)[0] is not None else where.split(","):
+            i, cut = part_of(name, sections)
             if name.strip().lower() == "all" and i is None:
                 found += range(len(sections))
-            elif i is None:
+            elif i is None or cut and (not 1 <= cut[0] <= cut[2] or sure and not Use(what, group, [], cuts={i: [cut]}).spans(i, sections[i])):
                 lost.append(f"{Use(what, group, []).name} @ {name.strip()}")
+            elif cut:
+                cuts.setdefault(i, []).append(cut)
             else:
                 found.append(i)
-        if found:
-            uses.append(Use(what, group, sorted(set(found)), **how))
+        if found or cuts:
+            uses.append(Use(what, group, sorted({*found, *cuts}), **how, cuts={i: c for i, c in cuts.items() if i not in found}))
     return uses, lost
 
 
@@ -125,8 +162,10 @@ def said(uses, sections):
     for use in uses:
         for lone in (True, False):                   # a name with a comma in it needs a line to itself
             at = [i for i in use.where if ("," in names[i]) == lone]
-            for some in [[i] for i in at] if lone else [at] if at else []:
-                places = ["all"] if len(some) == len(names) > 1 else [label_of(i, names) for i in some]
+            places = [label_of(i, names) + end for i in at for end in ([told(c) for c in use.cuts[i]] if i in use.cuts else [""])]
+            if len(at) == len(names) > 1 and not use.cuts and not lone:
+                places = ["all"]
+            for places in [[x] for x in places] if lone else [places] if at else []:
                 how = [use.warp] * bool(use.warp) + ["own key"] * use.stay + [f"{use.view} only"] * bool(use.view) + [f"{use.bpm:g} bpm"] * bool(use.bpm)
                 out.append(f"{escaped(use.what)}{f' > {use.group}' if use.group else ''} @ {', '.join(places)}" + (f" ({', '.join(how)})" if how else ""))
     return "; ".join(out)
@@ -141,12 +180,12 @@ def moved(text, old, new, was):
     """(the setting, what has no place any more) once the sections are `new`. `was` says which of the `old` ones they were."""
     made = [[sb.Section(n, 1, (4, 4)) for n in names] for names in (old, new)]
     try:
-        uses, lost = read(text, made[0], "")
+        uses, lost = read(text, made[0], "", False)
     except sb.BuildError:
         return "", [text]
     for use in uses:
         lost += [f"{use.name} @ {old[i]}" for i in use.where if i not in was]
-        use.where = [k for k, i in enumerate(was) if i in use.where]
+        use.where, use.cuts = [k for k, i in enumerate(was) if i in use.where], {k: use.cuts[i] for k, i in enumerate(was) if i in use.cuts}
     return said([u for u in uses if u.where], made[1]), lost
 
 
@@ -304,6 +343,12 @@ def own_loops(live):
     return out
 
 
+def on_lane(live, track):
+    """Whether a track is in one of the groups for loops."""
+    group = next((g for g in live.tracks.findall("GroupTrack") if g.get("Id") == live.parent(track)), None)
+    return group is not None and any(live.name(group).strip().lower() in names.split() for names in CALLED.values())
+
+
 def markers_of(clip):
     return sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in clip.iterfind("WarpMarkers/WarpMarker"))
 
@@ -420,23 +465,39 @@ def lay(live, song, recorded, starts, shelf, base, taken, say):
         here.append(track)
         live.homes = {**live.homes, use.label: track}
         size = float(value(clip, "Loop/LoopEnd")) - float(value(clip, "Loop/LoopStart"))
-        still, runs = use.group.strip().lower() in " ".join(CALLED[x] for x in STILL).split(), []
+        still, runs, plays = use.group.strip().lower() in " ".join(CALLED[x] for x in STILL).split(), [], []
+        # Sections that go on in only one view have a clip of their own, and it takes over where the other one is by then.
+        alike = [use] if use.view == "session" else [x for x in song.loops if x.view != "session" and x.label in (use.label, f"loop: {use.what} > ".lower())
+                                                    and (x.warp, x.stay, x.bpm) == (use.warp, use.stay, use.bpm)]
+        edges = [set(), set()]                       # where one of them starts, and where one stops
         for i, at in zip(order, starts):
-            if i not in use.where:
-                continue
             beats = recorded.sections[i].beats
+            for x in alike:
+                for a, b in x.spans(i, recorded.sections[i]) if i in x.where else ():
+                    edges[0].add(round(at + a, 4))
+                    edges[1].add(round(at + b, 4))
+            if not any(i in x.where for x in alike):
+                continue
             # Carry on into the next section, unless a beat would come out of step with its bars.
             if runs and abs(runs[-1][1] - at) < EPS and (still or abs((at - runs[-1][0]) / size - round((at - runs[-1][0]) / size)) < EPS):
                 runs[-1][1] += beats
             else:
                 runs.append([at, at + beats])
+            if i not in use.where:
+                continue
+            for a, b in use.spans(i, recorded.sections[i]):      # where you cut it short, the rest stays where it was
+                if plays and plays[-1][0] == runs[-1][0] and abs(plays[-1][2] - at - a) < EPS:
+                    plays[-1][2] = at + b
+                else:
+                    plays.append([runs[-1][0], at + a, at + b])
         mine = busy.setdefault(id(track), [])
-        for at, until in runs:
+        for begins, at, until in plays:
             if any(a < until - EPS and b > at + EPS for a, b in mine):
                 say(f"{use.name} is in the same place twice, so I put it in once.")
                 continue
             mine.append((at, until))
-            live.add_loop(track, use.label, f"{song.title} - {called}", clip, at, until, audio, rel, use.view, still)
+            live.add_loop(track, use.label, f"{song.title} - {called}", clip, at, until, audio, rel, use.view,
+                          [still and round(t, 4) not in met for t, met in ((at, edges[1]), (until, edges[0]))], at - begins)
             switched = switched or use.view == "session"
     if unkeyed:
         say("I don't know this song's key, so I left these out: " + ", ".join(unkeyed) + ". Fill in its key first.")

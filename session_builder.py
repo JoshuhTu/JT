@@ -1268,16 +1268,16 @@ class LiveSet:
         taken = [*taken, *(x.track for x in self.loops())]
         return self.track(name, "", taken, group if self.named_group(group) is not None else NO_GROUP)
 
-    def add_loop(self, track, label, name, like, at, until, audio, rel, view, soft):
-        """Have a clip go round from beat `at` to `until`."""
+    def add_loop(self, track, label, name, like, at, until, audio, rel, view, soft, into=0.0):
+        """Have a clip go round from beat `at` to `until`. It's `into` beats on by then. `soft`: whether it fades in, and out."""
         value = lambda path, default="": getattr(like.find(path), "attrib", {}).get("Value", default)
         first, last = float(value("Loop/LoopStart", "0")), float(value("Loop/LoopEnd", "0"))
-        start, fade = first + float(value("Loop/StartRelative", "0")), 1.0 if soft and until - at >= 4 and like.tag == "AudioClip" else 0.0
+        start, fade = first + float(value("Loop/StartRelative", "0")) + into, 1.0 if until - at >= 4 and like.tag == "AudioClip" else 0.0
         about = {"from": first, "to": last, "warp": int(value("WarpMode", "0")), "volume": float(value("SampleVolume", "1")),
                  "fine": float(value("PitchFine", "0")), "view": view, "drawn": like.find("Envelopes/Envelopes/*") is not None}
         marks = sorted((float(m.get("SecTime")), float(m.get("BeatTime"))) for m in like.iterfind("WarpMarkers/WarpMarker"))
         clip = Clip(label, name, rel, float(at), start, start + until - at, marks, int(float(value("PitchCoarse", "0"))), False,
-                    fade, fade, track, audio, "", about, like)
+                    fade * soft[0], fade * soft[1], track, audio, "", about, like)
         self.clips.append(clip)
         if not self.sketch:
             self.box(track).append(self.element(clip))
