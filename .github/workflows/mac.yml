@@ -45,7 +45,7 @@ jobs:
 
   builder:
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}      # Macs cost minutes in a private repository, so there it's only when you ask
-    runs-on: macos-latest
+    runs-on: macos-15-intel      # these are free sooner, and the builder doesn't mind which chip
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
