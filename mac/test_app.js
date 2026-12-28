@@ -162,7 +162,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await page.selectOption('#key', own); await until('it goes back to its own key', moves);
   step('it plays on in another key');
 
-  await page.click('.play'); await page.click('#mixes'); await page.waitForSelector('.mixes .tick');
+  await page.click('.play'); await page.click('#songmore'); await page.click('#menu >> text=Practice mixes'); await page.waitForSelector('.mixes .tick');
   const players = await page.locator('.mixes .ticks .tick').count(), began = Date.now(); await page.click('.mixes .go');
   await until('the practice mixes are ready', () => page.locator('.mixes .note.news').count(), 90000);
   const mixed = path.join(mine, 'Songs/Grace/Edits/Practice Mixes'), files = fs.readdirSync(mixed).filter((f) => !f.startsWith('.'));
@@ -192,6 +192,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await under('show');
   await snap(await it.page('panel.html'), 'panel');
   await (await it.page('panel.html')).click('#settings');
+  await page.click('.parts >> text=Your sets');
   await page.waitForSelector('h2:has-text("Your folder")');
   assert.equal(await under('say'), false);
   await page.click('.tabs >> text=Songs');
@@ -226,7 +227,8 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   // ---- quitting
   await page.click('text=Hope');
   await page.waitForSelector('.disp:has-text("Hope")');
-  await page.click('button:has-text("Duplicate")');
+  assert.equal(await page.locator('button:has-text("Duplicate")').count(), 0, 'its panel waits for a section');
+  await page.click('#strip button.sec >> nth=2'); await page.click('button:has-text("Duplicate")');
   await page.waitForSelector('.top button:has-text("Save"):not([disabled])');
   await it.asked();
   await it.answer('Cancel');
@@ -278,7 +280,7 @@ a.HERE = a.Path(${JSON.stringify(mine)}); s, d, t = a.make_server(a.HERE); a.HOM
   await page.waitForSelector('text=Hope');
   assert.equal(await (await it.page('panel.html')).textContent('#last'), 'Grace');
   console.log(`--  open in ${((Date.now() - it.from) / 1000).toFixed(1)} s`);
-  await page.click('.tabs >> text=Settings');
+  await page.click('.tabs >> text=Settings'); await page.click('.parts >> text=Your sets');
   await page.getByText(samples).waitFor();
   const twice = spawn(program, [...(source ? [path.resolve(source)] : []), ...(MAC ? [] : ['--no-sandbox'])], { env: { ...process.env, SESSION_APP_HOME: home } });
   await new Promise((ok) => twice.once('exit', ok));

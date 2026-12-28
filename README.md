@@ -30,7 +30,7 @@ Standard or Suite.
    **I already have a folder…**. If you've used Session Builder, it suggests that one.
 4. Open a song folder, or press **Make a practice song** to try everything first.
 
-Everything stays in that folder as ordinary files. **Settings › Your folder** changes
+Everything stays in that folder as ordinary files. **Settings › Your sets** changes
 the folder, or makes a new one. The three steps in the menu bar open the window or the
 last set you built, and closing the window leaves the app there. **Stage Session ›
 Quit** stops it.
@@ -53,12 +53,26 @@ They work like Ableton's where the app does the same thing. Press `?` for the li
 | +, − | Zoom |
 | C | Add a cue at the playhead |
 | ⌘D, ⌘I, ⌘T | Duplicate the section, add an empty one, add a track |
+| ⌘C, ⌘X, ⌘V | Copy, cut and paste a clip in Session View. ⌥ and drag copies it too |
 | ⌘R, Delete | Rename, or take out, what you selected |
 | ⌘Z, ⇧⌘Z | Undo, redo |
+| R, Esc | Busses and routing, put away what you selected |
 | ⌘S, ⌘B, ⌘F | Save, build, search |
 | ⌘1, ⌘2, ⌘3, ⌘, | Songs, Setlist, Template, Settings |
 
-**Settings › Keyboard** gives Tab back to moving between buttons. In a browser, ⌘T, ⌘R
+### Where things are
+
+The panel under a song or a setlist only opens when you pick a section, a track or a
+clip. Esc puts it away again.
+
+- **Add** has cues, tracks, audio and sections. **More** has the song map, practice mixes
+  and the text, and on the Setlist tab your other setlists and Planning Center.
+- **Click, cues and ending** opens the settings you don't need all the time.
+- **Right-click** a section, scene, clip, track, group, cue or song to see what you can do
+  with it.
+- **M** and **S** show up on a track when you point at it, and stay when they're on.
+
+**Settings › Look and keys** gives Tab back to moving between buttons. In a browser, ⌘T, ⌘R
 and ⌘1 to ⌘3 belong to the browser.
 
 ## How it fits together
@@ -111,8 +125,8 @@ what suits it, and you can change any of it:
 - **Busses**: see below.
 
 **Use another set…** takes a copy of a set of yours: it says what's missing and adds it,
-and can take out clips and locators that songs left in it. **Where your stems go** shows
-which group each kind of stem ends up in, and you can change that.
+and can take out clips and locators that songs left in it. **Routing** shows which group
+each kind of stem ends up in, and you can drag it to another one.
 
 To make one by hand:
 
@@ -222,7 +236,7 @@ change to what the song has. **Find it on MultiTracks.com** searches for the
 song's page in your browser. The app doesn't read that site itself.
 
 It works like any other song, with markers, a click and cues. Put stems in its
-folder later and they're used too. **Edit map** changes the sections of any song.
+folder later and they're used too. **More › Edit map** changes the sections of any song.
 Cues you placed stay with their section when you move or rename it. If their
 section or bar is gone, they go too, and the app says which.
 
@@ -230,7 +244,7 @@ section or bar is gone, they go too, and the app says which.
 
 The **Cues** lane under the sections shows what is said and when. The section cues
 are on top, the counts and your own cues are below. Click in the lane to add one
-there, or use **Add cue** to add some at the playhead. Type what to say, or pick
+there, or press C to add one at the playhead. Type what to say, or pick
 counts and names, as many as you like. They go one after the other, so `Chorus` and
 `2 3 4` become Chorus, 2, 3, 4. The arrows move one by a beat, and the section, bar
 and beat move them all. **Count into** adds the count for the next section to the bar
@@ -256,7 +270,7 @@ Session View. They use the same voice and recordings as the other cues.
 
 ### New empty tracks
 
-**Add track** makes an empty audio or MIDI track to record or play on, in the
+**Add › Track…** makes an empty audio or MIDI track to record or play on, in the
 group you pick. In `song.txt` or on a setlist line it's `new tracks`:
 
 ```text
@@ -460,20 +474,23 @@ Under it you choose which bus each group goes to. Your click and guide keep a bu
 their own. When you change the way, a bus takes its effects, fader and output along,
 and the template from before goes into `Backup`.
 
-**Settings** has all of it in one place, under **Busses and routing**:
+**Routing**, on the Songs, Setlist and Template tabs, or the R key, opens all of it as a
+board. Stems sit in their group, and groups sit in the bus they play into:
 
-- **Busses**: rename one by typing over its name, add one, and choose where it plays,
-  Main or a pair of outputs. **Remove** is there when nothing plays into it.
-- **Groups**: rename and add those too, and pick the bus for each. The groups for
-  loops you play live keep their names, because the app finds them by name.
-- **Stems**: which group each kind of stem goes to, and any stem by its own name,
-  such as `Aux Perc` to `BRASS`.
+- **Drag** a stem to another group, or a group to another bus. Or click it and pick from the
+  list. A stem you drag there goes there in every song from now on.
+- **Click a bus** to rename it, set its level, and choose where it plays: Main, one output
+  or a pair, from 1 to 64. Groups have the same.
+- **Right-click** anything for the rest. **Remove** is there when nothing plays into it.
+- The groups for loops you play live keep their names, because the app finds them by name.
+
+Nothing changes until you press **Save**, and ⌘Z takes back one step at a time.
 
 This changes `template.als`, so close it in Ableton first. Songs that ask for a group
 by the name it had before still find it. What you said about stems and names is kept
 in `groups.json`, next to your template.
 
-A setlist can have other busses than your template: choose them next to **In Ableton**
+A setlist can have other busses than your template: choose them under **In Ableton**
 on the **Setlist** tab before you build.
 
 ## Live cues and BPM clicks in the template
@@ -660,9 +677,36 @@ section.
 here**, from -24 to +12 dB. In a file that's `Chorus with Drums -6 dB, Bass +2 dB`, before any
 `without`.
 
+## Clips in Session View
+
+In Session View each square is what one track plays in one section. You can move them around
+like in Ableton:
+
+- **Copy and paste**: click a clip, press ⌘C, click the square in another section and press ⌘V.
+  Drag a clip to move it, or hold ⌥ while you drag to copy it.
+- **Delete** takes it out of that section only.
+- **Right-click** for the same, and for **Play another section here…**. **Put its own part
+  back** undoes that.
+- Click a group's name to see each of its tracks.
+
+A clip you paste shows the section it comes from. If that section is shorter, it repeats until
+the new one is full. It works for stems, loops and your own audio, on both tabs. Stems stay in
+their own song: to use one from another song, add that section with **Section from a song…**. Session
+and Arrangement show the same song, so it changes in both.
+
+In a file, write the section after `from`:
+
+```text
+Arrangement:
+Verse 1
+Verse 2 with Drums from Chorus #2, Bass -2 dB without Keys
+```
+
+If a track or a section has `from` in its name, write that space as `%20`: `Gift from%20God`.
+
 ## Sections from other songs
 
-**From a song…**, next to **Add section**, shows the sections of any song in your `Songs` folder.
+**Section from a song…**, under **Add**, shows the sections of any song in your `Songs` folder.
 Click one to add it after the section you picked, or drag it to where you want it. The arrow plays
 it the way it will sound here. On the Setlist tab you can also drag a section from one song onto
 another. It's copied, so the first song stays as it was.
@@ -673,8 +717,8 @@ the two keys and tempos are, the better it sounds, and the app says when the tem
 loops, cues and empty tracks come along, and you can change all of them without changing the song it
 came from.
 
-**Save section** keeps a section with everything in it, under a name you pick. You find it again
-under **From a song…**, in **Saved sections**. Each one is a small text file in the `Sections` folder
+**Save section…**, when you right-click one, keeps it with everything in it, under a name you
+pick. You find it again under **Section from a song…**, in **Saved sections**. Each one is a small text file in the `Sections` folder
 that points to the song it came from, so keep that song. One you remove goes to `Sections/Removed`.
 
 In a file, write the song's folder after `from`:
@@ -747,7 +791,7 @@ the setlist. Click a section to change it, or drag it to another place in its so
 **Tracks** opens the tracks under the steps. Click a group to open it and mute or solo
 single tracks. Click a track, then **Remove** it from the selected song or from every
 song. **Key**, **BPM** and **Click** change the selected song.
-**Whole set in…** moves the whole setlist: up or down a half step, back to the
+**More › Whole set in…** moves the whole setlist: up or down a half step, back to the
 original keys, or into one key. Minor songs then go to its relative minor, such as Em
 for G. **Play** uses the new keys and tempos too, and when you change one while it plays, it
 carries on from there. That's quick maths, so Live sounds cleaner than the app, most of all far from the
@@ -798,14 +842,14 @@ Then pick a plan. For each song the app picks the one in your folders with the s
 and asks when it isn't sure. What you choose is remembered for the next time. For a song
 you have no audio of, choose **New song with click and cues**: it gets the tempo, key and
 section order from Planning Center. A plan doesn't say how long a section is, so those get
-the usual 4 or 8 bars. Check them with **Edit map**. A minor key goes to a major song with
+the usual 4 or 8 bars. Check them with **More › Edit map**. A minor key goes to a major song with
 the same notes: a plan in C#m plays a song in E as it is.
 
 Only songs that are linked in Planning Center come in, not items that are only text.
 
 ## Practice mixes
 
-**Practice mixes…** makes an audio file for every player, with their own part louder, or taken
+**More › Practice mixes…** makes an audio file for every player, with their own part louder, or taken
 out so they can play it themselves. On the Songs tab it's for that song, and on the Setlist tab
 for every song in the set, with a folder for each player. They're in the keys, tempos and section
 order you picked, with the click and cues if you want them.
@@ -877,9 +921,10 @@ don't hear both.
 
 ### The clicks and cues folder
 
-Settings has one folder for all of this. Pick it once, anywhere on your Mac, and every
-folder you work in uses it: your packs, your own recordings, your own click and what
-you cut. Inside it are two folders for what's yours:
+**Settings › Clicks and cues** has one folder for all of this. Pick it once, anywhere on
+your Mac, and every folder you work in uses it. The folder with all your MultiTracks songs
+is fine too: the app finds the clicks and guides in there. It holds your packs, your own
+recordings, your own click and what you cut. Inside it are two folders for what's yours:
 
 - `My Cues` has your recordings, named after what they say: `Verse 1.wav`, `Selah.wav`,
   or `1.wav` for the counts.

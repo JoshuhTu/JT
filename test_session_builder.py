@@ -584,7 +584,7 @@ class BuildTests(Case):
         folder = self.song("One", SIMPLE + "Arrangement:\nVerse 1 with Drums from Chorus, bass +6 dB\nChorus\nBreak empty 2 bars with Bass from Verse 1, Bass -6 dB, Drums -3 dB without Drums, Bass bar 1\nChorus with Bass from Chorus without Drums\n",
                            ("Drums.wav", "Bass.wav"), seconds=40)
         song = sb.read_song(folder)
-        self.assertEqual([t.swaps for t in song.order], [(("Drums", 1),), (), (("Bass", 0),), (("Bass", 1),)])
+        self.assertEqual([t.swaps for t in song.order], [(("Drums", 1),), (), (("Bass", 0),), ()])     # its own section is no change
         self.assertEqual((song.order[2].levels, song.order[2].out, song.absent), ((("Bass", -6.0),), (("Bass", (1, 1, 1, 0)),), []))     # Drums has nothing there
         where = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value")), float(c.find("Loop/LoopStart").get("Value")), round(float(c.find("SampleVolume").get("Value")), 3))
                            for c in self.tracks(self.root)[t].iter("AudioClip")]
