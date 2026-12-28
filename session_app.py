@@ -242,8 +242,8 @@ def extras_in(lines, own=()):
             fade, loud, less = sb.FADE.search(x), sb.WITH.fullmatch(x), sb.WITHOUT.fullmatch(x)
             if fade:
                 x = x[:fade.start()]
-            elif loud and sb.levels_in(loud["levels"], "") or less and x.lower() not in own:
-                x = (loud if loud and sb.levels_in(loud["levels"], "") else less)["name"]
+            elif loud and sb.changes_in(loud["levels"], "") or less and x.lower() not in own:
+                x = (loud if loud and sb.changes_in(loud["levels"], "") else less)["name"]
             else:
                 break
         m = sb.EMPTY.fullmatch(x)

@@ -181,6 +181,12 @@ class SessionView(Base):
         samples = sound.read(0, sound.frames)
         self.assertEqual([samples[int((bar * 4 + 2) * 4000)] for bar in range(4)], [16000, 0, 16000, 16000])
 
+    def test_a_clip_from_another_section(self):
+        als = self.make("Ant | arrangement: Intro; Verse with Bass from Intro, Drums -6 dB without Keys; Break empty 2 bars with Bass from Verse | after: stop\n")
+        self.scenes(als)
+        self.assertEqual([[n in self.row(k) for n in ("Bass", "Keys", "Drums")] for k in (1, 2, 3)], [[True] * 3, [True, False, True], [True, False, False]])
+        self.assertEqual([self.row(k)["Bass"][1] - self.row(k)["Bass"][0] for k in (1, 2, 3)], [8, 16, 8])
+
     def test_one_tempo_each(self):
         (self.dir / "Songs/Ant/song.txt").write_text("bpm: 120\nSections:\nVerse 2\nEnd 2\nTempo changes:\nbar 4 @60\n")
         _, rows = self.scenes(self.make("Ant\n"))

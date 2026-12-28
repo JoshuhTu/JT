@@ -127,6 +127,10 @@ LENT = ["Verse; Chorus from {}; Chorus", "Chorus from {} play 6 bars without Dru
         "Break empty 2 bars; Chorus from {}; Chorus; Chorus from {} play 2 bars; Verse from {} play 8 bars ring out"]
 
 
+SWAPPED = ["Verse with Bass from Chorus; Chorus; Break empty 2 bars with Drums from Verse", "Chorus with Drums from Verse, Bass -3 dB; Verse with Bass from Chorus without Bass bar 2; Chorus",
+           "Break empty 3 bars with Bass from Chorus, Bass +2 dB; Verse play 6 bars with Drums from Chorus; Chorus from {} with Bass from Verse; Verse"]
+
+
 def random_line(rng):
     name = rng.choice(list(SONGS))
     parts = [name]
@@ -140,7 +144,7 @@ def random_line(rng):
         parts.append("start at: Chorus")
     elif rng.random() < .4:
         other = rng.choice([x for x in SONGS if x != name])
-        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"] + LONGER + 2 * [x.replace("{}", other) for x in LENT]))
+        parts.append("arrangement: " + rng.choice(["Chorus; Verse; Chorus", "Verse; Chorus fade out 2 beats; Verse", "Chorus"] + LONGER + 2 * [x.replace("{}", other) for x in LENT + SWAPPED]))
     if rng.random() < .3:
         parts.append("count-in: " + rng.choice(["0", "1", "2"]))
     if rng.random() < .2:
@@ -393,6 +397,22 @@ class Edited(Base):
         for order in ("Intro; Chorus without Drums; Verse without Bass; Outro", "Intro; Chorus; Verse; Outro"):
             self.assertIn("notes", self.sync(als, line.format(order), sure=True))
             self.assertEqual(stems(als), stems(self.make(line.format(order))))
+            self.assertEqual(sync.compare(self.read(als), line.format(order), self.dir / "Songs")[0], "same")
+
+    def test_a_clip_from_another_section_goes_along_too(self):
+        line = "Ant | arrangement: {} | after: stop\n"
+        text = line.format("Intro; Verse with Bass from Chorus, Keys -6 dB; Chorus; Outro with Drums from Verse")
+        als = self.make(text)
+        self.assertEqual(sync.compare(self.read(als), text, self.dir / "Songs")[0], "same")
+        self.edit(als, lambda root: shift(root, [0, 12, 28, 44, 52], [0, 28, 12, 44, 52]))
+        who, theirs, _, _ = sync.compare(self.read(als), text, self.dir / "Songs")
+        self.assertEqual((who, theirs), ("theirs", line.format("Intro; Chorus; Verse with Bass from Chorus, Keys -6 dB; Outro with Drums from Verse")))
+        self.assertIn("notes", self.sync(als, theirs))
+        stems = lambda als: {k: v for k, v in self.heard(als).items() if k in ("Bass", "Keys", "Drums")}
+        self.assertEqual(stems(als), stems(self.make(theirs)))
+        for order in ("Intro; Chorus with Keys from Verse; Verse; Outro", "Intro; Chorus; Verse with Bass from Chorus; Break empty 2 bars with Bass from Verse; Outro", "Intro; Chorus; Verse; Outro"):
+            self.assertIn("notes", self.sync(als, line.format(order), sure=True))
+            self.assertEqual(stems(als), stems(self.make(line.format(order))), order)
             self.assertEqual(sync.compare(self.read(als), line.format(order), self.dir / "Songs")[0], "same")
 
     def test_a_section_from_another_song_moved_in_live(self):

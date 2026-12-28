@@ -580,6 +580,32 @@ class BuildTests(Case):
                 read(bad)
         self.assertEqual(sb.levels_in(sb.levels_said((("Kit with sticks, 2", -4.5), ("Bass", 3.0)))[6:], ""), (("Kit with sticks, 2", -4.5), ("Bass", 3.0)))
 
+    def test_a_stem_from_another_section(self):
+        folder = self.song("One", SIMPLE + "Arrangement:\nVerse 1 with Drums from Chorus, bass +6 dB\nChorus\nBreak empty 2 bars with Bass from Verse 1, Bass -6 dB, Drums -3 dB without Drums, Bass bar 1\nChorus with Bass from Chorus without Drums\n",
+                           ("Drums.wav", "Bass.wav"), seconds=40)
+        song = sb.read_song(folder)
+        self.assertEqual([t.swaps for t in song.order], [(("Drums", 1),), (), (("Bass", 0),), (("Bass", 1),)])
+        self.assertEqual((song.order[2].levels, song.order[2].out, song.absent), ((("Bass", -6.0),), (("Bass", (1, 1, 1, 0)),), []))     # Drums has nothing there
+        where = lambda t: [(float(c.get("Time")), float(c.find("CurrentEnd").get("Value")), float(c.find("Loop/LoopStart").get("Value")), round(float(c.find("SampleVolume").get("Value")), 3))
+                           for c in self.tracks(self.root)[t].iter("AudioClip")]
+        self.root = self.build(folder, "One")
+        # Verse 1 is 4 bars at 0, the Chorus 4 more at 16. Drums plays the Chorus twice, and Bass its second bar of the Verse in the Break.
+        self.assertEqual(where("Drums"), [(4, 20, 16, 1), (20, 44, 16, 1)])     # the end of the song rings on into the Break
+        self.assertEqual(where("Bass"), [(4, 20, 0, 1.995), (20, 36, 16, 1), (40, 44, 4, 0.501), (44, 60, 16, 1)])
+        read = lambda line: sb.read_order("x", [(1, line)], [*song.sections, sb.Section("Chorus", 2, (4, 4)), sb.Section("Tag with Love from Verse 1", 1, (4, 4))], [])[0]
+        for line, i, swaps in (("Chorus #2 play 5 with Drums from Verse 1", 2, (("Drums", 0),)), ("Verse 1 with Kit from%20home from Chorus #2, Bass from Chorus", 0, (("Kit from home", 2), ("Bass", 1))),
+                               ("Tag with Love from Verse 1", 3, ())):
+            self.assertEqual((read(line).i, read(line).swaps), (i, swaps), line)
+        for bad in ("Chorus with Drums from Bridge", "Chorus with Drums from Verse 1, Bass"):
+            with self.assertRaises(sb.BuildError):
+                read(bad)
+        self.assertEqual(sb.changes_in(sb.levels_said((("Bass", 3.0),), (("Kit from, 2", "Chorus #2"),))[6:], ""), ((("Bass", 3.0),), [("Kit from, 2", "Chorus #2")]))
+        # A shorter section goes round until the other one is full, and one from another song has its own.
+        other = self.song("Two", "bpm: 120\nstem lead-in: 1 bar\nSections:\nIntro 1\nVerse 3\nArrangement:\nVerse with Drums from Intro\nVerse 1 from One with Bass from Chorus\n", ("Drums.wav",), seconds=40)
+        self.root = self.build(other, "Two")
+        self.assertEqual(where("Drums")[:3], [(0, 8, 0, 1), (8, 12, 4, 1), (12, 16, 4, 1)])     # after a bar of lead-in
+        self.assertEqual(where("Bass"), [(16, 32, 16, 1)])
+
     def test_a_setlist_can_change_the_lengths(self):
         folder = self.song("Own", "bpm: 120\nmy cues: Go @ Break\nSections:\nA 2\nB 2\nArrangement:\nA\nBreak empty 3 bars\nB\n")
         (self.dir / "set.txt").write_text("Own | arrangement: A play 4 bars; Out empty 2 bars\nOwn | arrangement: B; Break empty 1 bar\n")

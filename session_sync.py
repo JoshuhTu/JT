@@ -133,10 +133,17 @@ def describe(name, changes, song, laid):
     flow = ends if len(ends) == 2 else None
     count = song.count_in * sb.bar_beats(plays[0].section.sig)
     at, sections = count, []
+
+    def swaps(s, t):                                 # [[the stem, the section it plays, where that starts in its recording]]
+        whose = song.guests[s.song.lower()] if s.song else song
+        lead, begins = sb.lead_in(whose, whose.original_bpm / whose.bpm)[1], sb.begins_of(whose)
+        return [[name, sb.label_of(i, whose.sections), begins[i] + lead] for name, i in t.swaps]
+
     for p in plays:
         s, t = p.section, p.turn
         sections.append({"name": s.name, "at": at, "beats": s.beats, "i": t.i, "in": t.fade_in, "out": t.fade_out,
-                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again, "without": [list(x) for x in t.out], "levels": [list(x) for x in t.levels]})
+                         "sig": list(s.sig), "bars": t.bars, "fill": t.fill, "again": t.again, "without": [list(x) for x in t.out], "levels": [list(x) for x in t.levels],
+                         "swaps": swaps(s, t)})
         at += s.beats
     song_end = at
     if flow:                                         # the looping click counts as its last section
@@ -443,9 +450,20 @@ class Ableton:
         lent = {k: x[5] for k, x in enumerate(recorded) if len(x) > 5}
         begins = [(i, lent[i]["song"], lent[i]["source"] + lent[i]["lead"]) if i in lent else (i, "", source + b["lead"])
                   for i, (_, source, *_) in enumerate(recorded) if source is not None or i in lent]
+        called = {c.rel: {x.lower() for x in (c.stem, c.label, Path(c.rel).name, Path(c.rel).stem) if x} for c in b["clips"] if not ours(c)}
         stems = [(p, p.at - now.begin, p.until - now.begin, whose[p.rel]) for p in now.pieces if p.rel in whose and not p.lane]
-        return lambda t: Counter(i for p, at, until, song in stems if at <= t + EPS < until
-                                 for i, theirs, begin in begins if song == theirs and abs(p.start + t - at - begin) < 0.02)
+        # A stem that plays another section's part in it says as much about where that is.
+        swaps = {(s["i"], lent[s["i"]]["song"] if s["i"] in lent else "", name.lower(), begin) for s in b["sections"] for name, _, begin in s.get("swaps", [])}
+
+        def heard(t):
+            votes = Counter()
+            for p, at, until, song in stems:
+                if at <= t + EPS < until:
+                    begin = p.start + t - at
+                    votes.update({i for i, theirs, x in begins if song == theirs and abs(begin - x) < 0.02}
+                                 | {i for i, theirs, name, x in swaps if song == theirs and name in called[p.rel] and abs(begin - x) < 0.02})
+            return votes
+        return heard
 
     def rearranged(self, now, spots, ends, crossing):
         """Sections were moved, repeated or removed in Live: say so as an Arrangement, or leave the song alone."""
@@ -461,7 +479,7 @@ class Ableton:
             votes = heard(t)
             names = [i for i, (n, *_) in enumerate(recorded) if n.lower() == name.lower()]
             follows = order[-1] + 1 if order else 0
-            i = votes.most_common(1)[0][0] if votes else follows if follows in names else names[0] if names else None
+            i = max(votes, key=lambda x: (votes[x], x in names)) if votes else follows if follows in names else names[0] if names else None
             known = [] if i is None else [s["beats"] for s in base_sections[k:k + 1] + base_sections if s["i"] == i] + [recorded[i][2]]
             long = next((x for x in known if until is None or abs(until - t - x) < EPS), None)
             if long is None:
@@ -540,8 +558,8 @@ class Ableton:
         for side in ("in", "out"):
             if was and was[side] is not None:
                 text += f" fade {side} {was[side] * was['sig'][1] / 4:g} beats"
-        mine = was if was and (source is not None or lent) else {}
-        return text + sb.levels_said(mine.get("levels")) + sb.outs_said(mine.get("without"))
+        mine = was if was and (source is not None or lent or was.get("swaps")) else {}
+        return text + sb.levels_said(mine.get("levels"), mine.get("swaps")) + sb.outs_said(mine.get("without"))
 
     def sound(self, now):
         """Tempo, key and missing tracks."""
