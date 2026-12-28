@@ -2505,9 +2505,18 @@ class Component extends DCLogic {
     if (this.tuning) return; this.tuning = true; this.setState({ sounding: true, saysIn });
     try {
       const got = await api('sounds', change); KEPT.rings = got.rings !== false; this.player.tones = new Map([['', got.tones]]); this.player.ticks = null; this.player.said = new Map(); this.learn((this.state.cues || []).filter((c) => c.say).flatMap((c) => runOf(c.say, sigOf(this.state.song, c.s)).map((q) => q[1])));
-      this.setState((st) => ({ sounds: got, staleCues: st.staleCues || (got.changed && !!this.lib.template.cues), soundSays: '' })); if (this.state.view === 'set') this.check();
+      this.setState((st) => ({ sounds: got, staleCues: st.staleCues || (got.changed && !!this.lib.template.cues), soundSays: got.found ? 'I found your clicks and guides next to your songs, so I use them now. ' + this.soundsLike(got) : '', saysIn: got.found ? 'shelf' : st.saysIn })); if (this.state.view === 'set') this.check();
     } catch (e) { this.setState({ soundSays: e.message }); }
     this.tuning = false; this.setState({ sounding: false });
+  }
+  // Which voice and click you have now, in words.
+  soundsLike(x) {
+    const voice = (x.packs.voices.find((v) => v[0] === x.pack) || [])[1], click = (x.packs.clicks.find((c) => c[0] === x.click) || [])[1];
+    return voice || click ? [voice && voice + ' speaks your cues and counts', click && click + ' is your click'].filter(Boolean).join(', and ') + '. You can change them below.' : '';
+  }
+  async pickShelf() {
+    const was = this.state.sounds; await this.tune({ library: 'choose' }, 'shelf'); const got = this.state.sounds;
+    if (got !== was && !this.state.soundSays && got.library.path) this.setState({ soundSays: this.soundsLike(got) });
   }
   // The folder for clicks and cues, in Settings. What went wrong or right shows in its own card.
   async shelfDo(change, done = '') { await this.tune(change, 'shelf'); if (done && !this.state.soundSays) this.setState({ soundSays: done }); }
@@ -2562,8 +2571,8 @@ class Component extends DCLogic {
     const x = st.sounds; if (!APP || !x) return { on: false, files: [] };
     const q = x.library, on = !!q.path, some = (n, one) => n + ' ' + one + (n === 1 ? '' : 's'), files = st.shelfAll ? q.loose : q.loose.slice(0, 5), names = (list) => list.length > 4 ? list.slice(0, 3).join(', ') + ' and ' + (list.length - 3) + ' more' : listed(list);
     const has = [q.voices.length && some(q.voices.length, 'guide voice') + ' (' + names(q.voices) + ')', q.clicks.length && some(q.clicks.length, 'click sound') + ' (' + names(q.clicks) + ')', q.mine && some(q.mine, 'recording') + ' of your own'].filter(Boolean);
-    return { on, lost: !q.there, path: on ? q.path : 'Not chosen yet', choose: () => this.shelfDo({ library: 'choose' }), chooseLabel: on ? 'Change folder…' : 'Choose folder…', show: () => api('open', { library: true }).catch((e) => this.setState({ saysIn: 'shelf', soundSays: e.message })), scan: () => this.shelfDo({}, 'Scanned just now.'), stop: () => this.shelfDo({ library: 'none' }, 'Your folder and everything in it is still there. I just don’t look in it any more.'),
-      says: !on ? 'Pick the folder your MultiTracks clicks and guides are in, or make a new one. I add two folders inside it, My Cues and My Clicks, for what’s yours.' : !q.there ? 'I can’t find this folder. Connect its drive, or choose it again.' : has.length ? listed(has) + '.' : 'Nothing I can use yet. Put your MultiTracks clicks and guides in it, then press Scan again.', news: st.saysIn === 'shelf' ? st.soundSays : '',
+    return { on, lost: !q.there, path: on ? q.path : 'Not chosen yet', choose: () => this.pickShelf(), chooseLabel: on ? 'Change folder…' : 'Choose folder…', show: () => api('open', { library: true }).catch((e) => this.setState({ saysIn: 'shelf', soundSays: e.message })), scan: () => this.shelfDo({}, 'Scanned just now.'), stop: () => this.shelfDo({ library: 'none' }, 'Your folder and everything in it is still there. I just don’t look in it any more.'),
+      says: !on ? 'Pick the folder your MultiTracks clicks and guides are in. The folder with all your songs is fine too: I find them in there. Or make a new one for your own.' : !q.there ? 'I can’t find this folder. Connect its drive, or choose it again.' : has.length ? listed(has) + '.' : 'Nothing I can use yet. Put your MultiTracks clicks and guides in it, then press Scan again.', news: st.saysIn === 'shelf' ? st.soundSays : '',
       some: q.loose.length > 0, looseSays: some(q.loose.length, 'other file') + (q.loose.length > 99 ? ' or more' : '') + ' in there. If one has cues or counts in it, I can cut them out.', more: q.loose.length > 5, showAll: () => this.setState({ shelfAll: !st.shelfAll }), allLabel: st.shelfAll ? 'Show fewer' : 'Show all ' + q.loose.length,
       files: files.map((f) => ({ name: f.name, long: f.seconds ? clockText(f.seconds) : '', hear: () => this.hear({ file: f.path }, 'shelf'), cut: () => this.findCues({ file: f.path }), hearAria: 'Listen to ' + f.name, cutAria: 'Find the cues in ' + f.name })) };
   }

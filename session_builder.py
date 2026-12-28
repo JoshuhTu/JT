@@ -1306,6 +1306,41 @@ def find_packs(base, whole=False, skip=None, rest=None):
     return found
 
 
+def pack_homes(found, sure=False):
+    """{the folder of each pack: how much is in it}. With `sure` a voice has to count, or be called a guide, since
+    a song can be cut into files like 'Verse 1.wav' and 'Chorus.wav' as well."""
+    homes = {}
+    for id, (_, files) in found["voices"].items():
+        if not sure or re.search(r"guide|cue", id, re.I) or {"1", "2", "3", "4"} <= {squash(n) for n in files}:
+            some = [p.parent for p in files.values()]
+            home = next((q for p in some for q in (p, p.parent) if "/".join(q.parts[-2:]) == id), some[0])
+            homes[home] = homes.get(home, 0) + len(files)
+    for _, files in found["clicks"].values():
+        home = next(iter(files.values())).parent
+        if not sure or len(files) > 2 or re.search(r"click|metronome", str(home.name), re.I):
+            homes[home] = homes.get(home, 0) + 1
+    return homes
+
+
+def pack_spot(path, songs=False):
+    """The folder with the clicks and cues when you point at this one, or None if it has none. With `songs` there are
+    songs in it too, so only the folder of the pack itself will do."""
+    homes = pack_homes(find_packs(path, True), songs)
+    if not homes:
+        return None
+    if not songs:
+        return path
+    top = Path(os.path.commonpath(homes))
+    if top == path:                                  # more than one, next to each other: the one with the most in it
+        most = {}
+        for home, n in homes.items():
+            if home != path:
+                first = path / home.relative_to(path).parts[0]
+                most[first] = most.get(first, 0) + n
+        top = max(most, key=most.get) if most else None
+    return top
+
+
 def packs():
     if sounds.get("found") is None:
         spot, rest = library(), []

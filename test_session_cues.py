@@ -7,6 +7,7 @@ import random
 import shutil
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -355,16 +356,79 @@ class Library(Pack):
 
     def test_a_pack_can_be_the_folder_itself(self):
         desk, pack = app.Desk(self.dir), self.far / "Click and Guide Samples"
-        for spot, voices, clicks in ((pack, ["English"], ["Wood"]), (pack / "English Guides", ["English"], []), (pack / "Click Tracks/Wood", [], ["Wood"])):
-            with mock.patch.object(app, "pick_folder", return_value=str(spot)):
-                got = desk.sounds({"library": "choose"})["library"]
-            self.assertEqual((got["voices"], got["clicks"], got["loose"]), (voices, clicks, []), spot)
+        for spot in (pack, pack / "English Guides", pack / "Click Tracks/Wood", pack / "Click Tracks"):      # a step too deep is fine
+            got = self.point(desk, spot)["library"]
+            self.assertEqual((Path(got["path"]), got["voices"], got["clicks"], got["loose"]), (pack, ["English"], ["Wood"], []), spot)
+
+    def point(self, desk, spot):
+        with mock.patch.object(app, "pick_folder", return_value=str(spot)):
+            return desk.sounds({"library": "choose"})
+
+    def with_songs(self, known=True):
+        """The pack next to the songs in one folder, as MultiTracks' own app leaves them."""
+        for name in ("Center-We Must Respond-G-66.00bpm", "Room-Room-Ab-65.00bpm"):
+            for stem in ("Click Track", "Guide", "Bass", "Shaker Eighths"):
+                save(self.far / name / f"{stem}.wav", voice(3, .05))
+        if known:
+            (self.dir / "home").mkdir(exist_ok=True)
+            (self.dir / "home/folders.json").write_text(json.dumps([{"path": str(self.far), "master": True}]))
+        return app.Desk(self.dir), self.far / "Click and Guide Samples"
+
+    def test_the_folder_with_all_your_songs_will_do(self):
+        for known in (False, True):
+            desk, pack = self.with_songs(known)
+            got = self.point(desk, self.far)
+            self.assertEqual((Path(got["library"]["path"]), got["library"]["voices"], got["library"]["clicks"], got["library"]["loose"]), (pack, ["English"], ["Wood"], []))
+            self.assertEqual((got["pack"].split("/")[-1], got["click"].split("/")[-1]), ("English Guides", "Wood"))
+            self.assertEqual(self.names(self.far), ["Center-We Must Respond-G-66.00bpm", "Click and Guide Samples", "Room-Room-Ab-65.00bpm"])
+        listed = {f[0].split("/")[0] for r in desk.library({})["roots"] for f in r["files"]}
+        self.assertEqual(listed, {"Center-We Must Respond-G-66.00bpm", "Room-Room-Ab-65.00bpm"})        # the pack isn't a song
+        got = self.point(desk, pack / "English Guides")                          # and in a folder of songs the pack itself will do
+        self.assertEqual(Path(got["library"]["path"]), pack)
+        with self.assertRaisesRegex(app.Refused, "no clicks or cues in 'Room-Room"):
+            self.point(desk, self.far / "Room-Room-Ab-65.00bpm")
+        new = self.far / "Mine"
+        new.mkdir()
+        self.assertEqual(Path(self.point(desk, new)["library"]["path"]), new)
+
+    def test_it_finds_the_pack_next_to_your_songs_by_itself(self):
+        desk, pack = self.with_songs()
+        got = desk.sounds({})
+        self.assertEqual((Path(got["found"]), got["changed"], got["pack"].split("/")[-1], got["click"].split("/")[-1]), (pack, True, "English Guides", "Wood"))
+        self.assertEqual(self.names(pack), ["Click Tracks", "English Guides"])   # nothing goes in there without asking
+        self.assertEqual(desk.sounds({})["found"], "")
+        desk.sounds({"library": "none"})                                         # and it doesn't come back when you don't want it
+        self.assertEqual((desk.sounds({})["library"]["path"], app.Desk(self.dir).sounds({})["library"]["path"]), ("", ""))
+
+    def test_a_voice_you_picked_stays(self):
+        desk, _ = self.with_songs()
+        save_json = self.dir / "Sounds/sounds.json"
+        save_json.parent.mkdir(exist_ok=True)
+        save_json.write_text(json.dumps({"voice": "Karen", "pack": "", "click": "wood"}))
+        got = desk.sounds({})
+        self.assertEqual((bool(got["found"]), got["voice"], got["pack"], got["click"]), (True, "Karen", "", "wood"))
+        got = self.point(desk, self.far)                                         # pointing at it yourself is asking for it
+        self.assertEqual((got["pack"].split("/")[-1], got["click"]), ("English Guides", "wood"))
+
+    def test_a_song_in_pieces_is_no_voice(self):
+        for name in ("Intro", "Verse 1", "Chorus 1", "Bridge", "Outro", "Tag"):
+            save(self.far / "Cut up-Eb-70bpm" / f"{name}.wav", voice(3, .05))
+        shutil.rmtree(self.far / "Click and Guide Samples")
+        (self.dir / "home").mkdir(exist_ok=True)
+        (self.dir / "home/folders.json").write_text(json.dumps([{"path": str(self.far), "master": True}]))
+        desk = app.Desk(self.dir)
+        self.assertEqual((desk.sounds({})["library"]["path"], len(desk.library({})["roots"][1]["files"])), ("", 6))
+
+    def test_a_folder_macos_keeps_shut(self):
+        desk = app.Desk(self.dir)
+        with mock.patch.object(app.os, "scandir", side_effect=PermissionError(13, "Operation not permitted", str(self.far))), self.assertRaises(PermissionError):
+            desk.sounds({"library": "choose"})
 
     def test_when_it_is_gone_or_wrong(self):
         desk = app.Desk(self.dir)
-        for wrong in (self.dir, self.dir.parent, self.dir / "Songs/In here"):
-            with mock.patch.object(app, "pick_folder", return_value=str(wrong)), self.assertRaisesRegex(app.Refused, "only for clicks and cues"):
-                desk.sounds({"library": "choose"})
+        for wrong, says in ((self.dir, "no clicks or cues"), (Path.home(), "too much"), (Path("/"), "too much")):
+            with self.assertRaisesRegex(app.Refused, says):
+                self.point(desk, wrong)
         with mock.patch.object(app, "pick_folder", return_value=""):
             self.assertEqual(desk.sounds({"library": "choose"})["library"]["path"], "")
         desk.sounds({"library": "choose"})

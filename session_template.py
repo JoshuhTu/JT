@@ -1055,12 +1055,18 @@ def set_busses(base, kind, want=None):
     return str(kept.relative_to(base)) if kept else ""
 
 
-def pick_guide(base):
-    """The name of the guide pack that speaks your cues, like MultiTracks' English one. It picks one when you haven't picked any voice."""
+def pick_guide(base, sure=False, want="", click=False):
+    """The name of the guide pack that speaks your cues, like MultiTracks' English one. It picks one when you haven't picked any voice.
+
+    `sure` is for when you just pointed at a pack: then it speaks, unless another one already does. `want` is the voice
+    you pointed at. With `click` its click plays too, if you still have the one the app comes with."""
     sb.use_sounds(base)
-    found = sb.packs()["voices"]
-    if found and not sb.sounds["pack"] and not sb.sounds["voice"]:
-        first = min(found, key=lambda k: ("english" not in k.lower(), -len(found[k][1]), k))
+    found, clicks, picks = sb.packs()["voices"], sb.packs()["clicks"], {}
+    if found and (want in found or (sb.sounds["pack"] not in found if sure else not sb.sounds["pack"] and not sb.sounds["voice"])):
+        picks["pack"] = want if want in found else min(found, key=lambda k: ("english" not in k.lower(), -len(found[k][1]), k))
+    if click and clicks and sb.sounds["click"] == sb.PLAIN["click"]:
+        picks["click"] = min(clicks, key=lambda k: (clicks[k][0].lower() != "classic", clicks[k][0].lower(), k))
+    if picks:
         (base / "Sounds").mkdir(exist_ok=True)
         path = base / "Sounds" / "sounds.json"
         try:
@@ -1068,10 +1074,12 @@ def pick_guide(base):
         except (OSError, ValueError):
             was = {}
         spare = path.with_name(".sounds.part.json")
-        spare.write_text(json.dumps({**(was if isinstance(was, dict) else {}), "pack": first}, indent=1), encoding="utf-8")
+        spare.write_text(json.dumps({**(was if isinstance(was, dict) else {}), **picks}, indent=1), encoding="utf-8")
         os.replace(spare, path)
         sb.use_sounds(base)
         found = sb.packs()["voices"]
+    if "click" in picks:
+        new_clicks(base)
     return found.get(sb.sounds["pack"], ("",))[0]
 
 

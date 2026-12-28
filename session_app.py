@@ -611,6 +611,7 @@ class Desk:
         self.church = church.Planning(church.Keychain() if MAC and not os.environ.get("SESSION_APP_HOME") else
                                       church.KeyFile(HOME / "planning.key"), HOME / "planning.json")
         self.lengths = {}                            # of your own audio
+        self.sought = set()                          # the folders of songs where I looked for clicks and cues
         self.own, self.labels, self.heard_of = [], {}, set()      # the template's loops, what I know of your files, and the ones to play
         self.shelves = {"folders": [], "liked": []}
         with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
@@ -697,10 +698,10 @@ class Desk:
         return path
 
     def listing(self, root, master):
-        files = []
+        files, not_songs = [], {sb.library(), sb.pack_spot(root, True) if master else None}
         for here, folders, names in os.walk(root):
             folders[:] = sorted(d for d in folders if not d.startswith(".") and d.lower() not in
-                          ("builds", "backup", "setlist builds", sb.EDITS.lower()))
+                          ("builds", "backup", "setlist builds", sb.EDITS.lower()) and Path(here) / d not in not_songs)
             for name in sorted(names):
                 path = Path(here) / name
                 if name.startswith(".") or path.suffix.lower() not in sb.AUDIO | {".txt", ".als"}:
@@ -715,6 +716,7 @@ class Desk:
 
     def library(self, _):
         self.songs.mkdir(exist_ok=True)
+        self.sought.clear()
         roots = [self.listing(self.songs, True)]
         roots += [self.listing(Path(x["path"]), bool(x.get("master"))) for x in self.added if Path(x["path"]).is_dir()]
         sets = []
@@ -1113,17 +1115,77 @@ class Desk:
             return sb.library() / what
         return self.base / ("Cues" if what == sb.OWN_CUES else "Sounds")
 
+    def roots(self):
+        return [self.songs] + [Path(x["path"]) for x in self.added]
+
+    def settle(self, path):
+        """(the folder for clicks and cues when you point at this one, the voice you pointed at or '').
+
+        You can point at the pack, at anything in it, or at the folder with all your songs when the pack is in there."""
+        with os.scandir(path) as there:              # says so when macOS keeps it shut. Looking for packs doesn't
+            next(there, None)
+        shared = lambda p: p == self.base or p in self.base.parents or any(p == r or p in r.parents for r in self.roots())
+        if path in (Path.home(), Path(path.anchor)) or path.parent == Path("/Users"):
+            raise Refused("That's too much to look through. Point me at the folder with your clicks and cues.")
+        rest, much = [], lambda found: (sum(map(bool, found.values())), max((len(f) for _, f in found["voices"].values()), default=0))
+        here = sb.find_packs(path, True, rest=rest)
+        full, own = shared(path) or self.has_songs(rest), any(r in path.parents for r in self.roots())
+        spot = sb.pack_spot(path, full)
+        if not spot and (full or own and rest and not re.search(r"cue|click|section|count|guide|sound", path.name, re.I)):
+            raise Refused(f"I found no clicks or cues in '{path.name}'. Point me at the folder your MultiTracks pack is in, "
+                          "usually called 'Click and Guide Samples', or make a new folder for your own.")
+        spot, want = spot or path, ""
+        if not full and (spot != path or rest or any(here.values())):     # you may be a step too deep in it
+            best = much(here)
+            for up in path.parents[:3]:
+                if shared(up) or up == Path.home() or not re.search(r"guide|cue|click|sound|sample", up.name, re.I):
+                    break
+                more = sb.find_packs(up, True)
+                if much(more) > best:
+                    best, spot = much(more), up
+            said = [k for k, (_, files) in sb.find_packs(spot, True)["voices"].items() if any(path in p.parents for p in files.values())]
+            want = said[0] if len(said) == 1 else ""
+        return spot, want
+
+    def has_songs(self, files):
+        """Whether these loose files are the stems of songs."""
+        by = {}
+        for p in files:
+            by.setdefault(p.parent, set()).add(sb.kind(p.stem))
+        return any({"click", "cues", "stem"} <= kinds or (kinds and re.search(r"\d\s*bpm\b", str(folder), re.I)) for folder, kinds in by.items())
+
+    def seek(self):
+        """Find the pack that's next to your songs, when you haven't picked a folder for clicks and cues. Says where, or ''."""
+        kept = {}
+        with contextlib.suppress(OSError, ValueError):
+            kept = json.loads((self.base / "Sounds" / "sounds.json").read_text(encoding="utf-8"))
+        new = not isinstance(kept, dict) or "pack" not in kept
+        if "library" in self.places or sb.packs()["voices"]:
+            if new and sb.packs()["voices"]:
+                tools.pick_guide(self.base, click=True)
+            return ""
+        for root in (Path(x["path"]) for x in self.added if x.get("master")):
+            spot = sb.pack_spot(root, True) if root.is_dir() and root not in self.sought else None
+            self.sought.add(root)
+            if spot:
+                self.keep_places({**self.places, "library": self.short(spot)})
+                lend_sounds(self.base, self.places)
+                tools.pick_guide(self.base, click=new)
+                return self.short(spot)
+        return ""
+
+    def short(self, path):
+        return f"~/{path.relative_to(Path.home()).as_posix()}" if Path.home() in path.parents else str(path)
+
     def collect(self, how):
         """Pick the folder for clicks and cues, or stop using it. Every folder you work in has what's in there. Returns whether a cue sounds different now."""
-        spot = ""
+        spot = want = ""
         if how == "choose":
             picked = pick_folder("Choose the folder for your clicks and cues")
             if not picked:
                 return False
-            path = Path(os.path.abspath(picked))
-            if path == self.base or path in self.base.parents or any(path == r or r in path.parents for r in [self.songs] + [Path(x["path"]) for x in self.added]):
-                raise Refused("Pick a folder that's only for clicks and cues, outside your songs. It can be a new one.")
-            spot = f"~/{path.relative_to(Path.home()).as_posix()}" if Path.home() in path.parents else str(path)
+            path, want = self.settle(Path(os.path.abspath(picked)))
+            spot = self.short(path)
         sizes = lambda: {n: p.stat().st_size for n in self.cue_names() for p in [sb.recording(n, self.base / "Cues")[0]] if p}
         was, click = sizes(), [sb.own_click(n) for n in (1, 2)]
         if how == "choose":
@@ -1137,7 +1199,7 @@ class Desk:
         lend_sounds(self.base, self.places)
         sb.use_sounds(self.base)
         if spot:
-            tools.pick_guide(self.base)
+            tools.pick_guide(self.base, True, want, True)
         return was != sizes()
 
     def shelf(self):
@@ -1167,9 +1229,12 @@ class Desk:
         with self.lock:
             sb.use_sounds(self.base)
             changed, clicked, folder = False, False, self.base / "Sounds"
+            before = {k: sb.sounds[k] for k in ("click", "pack", "voice")}
             if ask.get("library") in ("choose", "none"):
-                before = {k: sb.sounds[k] for k in ("click", "pack", "voice")}
-                changed = self.collect(ask["library"]) or before != {k: sb.sounds[k] for k in before}
+                changed, news = self.collect(ask["library"]), ""
+            else:
+                news = self.seek()
+            changed = changed or before != {k: sb.sounds[k] for k in before}
             now = {k: sb.sounds[k] for k in sb.PLAIN}
             if self.is_click(ask.get("click")) and ask["click"] != now["click"]:
                 if ask["click"] == "own" and not sb.own_click(1):
@@ -1234,7 +1299,7 @@ class Desk:
                     "packs": {"voices": listed("voices"), "clicks": listed("clicks")},
                     "voices": voices(), "cues": [[n, p.name if p else "", p in self.exact(n),
                                                   self.voice()[0] if not p and sb.pack_cue(n) else ""] for n, p in mine],
-                    "tones": self.tones({}), "changed": changed, "timecode": now["timecode"], "output": now["output"], "rings": now["rings"]}
+                    "tones": self.tones({}), "changed": changed, "found": news, "timecode": now["timecode"], "output": now["output"], "rings": now["rings"]}
 
     def find_cues(self, ask):
         """The cues in a song's guide or any recording, and whether you have each one already. They're cut when you save them."""
