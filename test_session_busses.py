@@ -186,8 +186,56 @@ class Routing(Checks):
             self.assertEqual(out(self.now()[1])["VOX"], "5/6")
             _, got = self.edit(bus="VOX", out="Main")
             self.assertEqual((out(got)["VOX"], value(got.find("VOX"), f"{OUT}/Target")), ("Main", "AudioOut/GroupTrack" if other == "audio" else "AudioOut/Main"))
-            for bad in ("2/3", "5/7", "99/100", "", "Mars"):
+            for bad in ("2/3", "5/7", "65/66", "", "Mars", "0", "65", "01/2 "):
                 self.refused("output", bus="VOX", out=bad)
+            for n in (1, 2, 33, 63, 64):             # one output, and a pair of them, up to 64
+                both = [(str(n), f"M{n - 1}")] + ([(f"{n}/{n + 1}", f"S{n // 2}")] if n % 2 else [])
+                for say, target in both:
+                    _, got = self.edit(bus="CLICK" if n == 2 else "VOX", out=say)
+                    bus = got.find("CLICK" if n == 2 else "VOX")
+                    self.assertEqual((value(bus, f"{OUT}/Target"), got.out_of(bus), value(bus, f"{OUT}/LowerDisplayString")), (f"AudioOut/External/{target}", say, say))
+
+    def test_a_group_that_plays_straight_out(self):
+        self.start("group")
+        _, got = self.edit(group="BASS", out="3")
+        self.assertEqual((got.kind(), {r["name"]: r["out"] for r in got.rows()}["BASS"], value(got.group("BASS"), f"{OUT}/Target")), ("group", "3", "AudioOut/External/M2"))
+        self.edit(group="DRUMS", out="63/64")
+        folder = self.song("Own", "bpm: 120\nSections:\nVerse 1 4\n", stems=("Bass", "Drums"))
+        self.assertEqual(self.run_cli("build", folder)[0], 0)
+        root = ET.fromstring(gzip.decompress((self.dir / "Builds/Own Project/Own.als").read_bytes()))
+        outs = {value(g, "Name/EffectiveName"): value(g, f"{OUT}/Target") for g in root.iter("GroupTrack")}
+        self.assertEqual((outs["BASS"], outs["DRUMS"]), ("AudioOut/External/M2", "AudioOut/External/S31"))      # and a set you build does too
+        self.assertEqual(self.edit(group="BASS", out="Main")[1].out_of(self.now()[1].group("BASS")), "Main")
+        self.start("returns")
+        self.refused("plays through a bus", group="BASS", out="3")
+
+    def test_how_loud_it_is(self):
+        self.start("audio")
+        _, got = self.edit(bus="VOX", level=-3.5)
+        _, got = self.edit(group="BASS", level=None)
+        self.assertEqual(({x["name"]: x["level"] for x in got.shown()}["VOX"], {x["name"]: x["level"] for x in got.rows()}["BASS"]), (-3.5, None))
+        self.assertEqual(self.edit(bus="VOX", level=6)[1].level(self.now()[1].find("VOX")), 6.0)
+        for bad in (7, -80, "loud", True):
+            self.refused("up to 6 dB", bus="VOX", level=bad)
+
+    def test_a_lot_at_once(self):
+        """What the board sends when you save it: one new version of the template, whatever you moved."""
+        self.start("group")
+        steps = [{"kind": "returns"}, {"bus": "BAND", "add": True}, {"of": {"BASS": "BAND", "DRUMS": "BAND"}}, {"bus": "BAND", "rename": "Whole band"},
+                 {"bus": "Whole band", "out": "7"}, {"bus": "Whole band", "level": -2}, {"group": "Horns", "add": True, "to": "Whole band"},
+                 {"stem": "Aux Perc", "to": "Horns"}, {"group": "ACOUSTIC", "rename": "Team"}, {"group": "Team", "rename": "Team B"}, {"family": "electric", "to": "Team B"}]
+        backup = tools.edit_routing(self.dir, steps)
+        job, got = self.now()
+        self.assertEqual(len(list((self.dir / "Backup").glob("*.als"))), 1, backup)
+        row = next(x for x in got.shown() if x["name"] == "Whole band")
+        self.assertEqual((sorted(row["feeds"]), row["out"], row["level"]), (["BASS", "DRUMS", "Horns"], "7", -2.0))
+        self.assertEqual([self.home(x) for x in ("Aux Perc", "Acoustic 7", "EG 7")], ["Horns", "Team B", "Team B"])
+        before = self.path.read_bytes(), (self.dir / "groups.json").read_text()
+        with self.assertRaises(sb.BuildError):       # all of it, or nothing
+            tools.edit_routing(self.dir, [{"stem": "Wide", "to": "BASS"}, {"bus": "Whole band", "level": 0}, {"bus": "Nobody", "out": "Main"}])
+        self.assertEqual((self.path.read_bytes(), (self.dir / "groups.json").read_text()), before)
+        tools.edit_routing(self.dir, [{"stem": "Aux Perc", "to": ""}])           # that isn't in the template, so it stays the same file
+        self.assertEqual((self.path.read_bytes(), self.home("Aux Perc")), (before[0], "DRUMS"))
 
     def test_a_group_gets_another_name(self):
         self.start()
@@ -279,6 +327,11 @@ class Routing(Checks):
         self.assertEqual(got["stems"], {"aux perc": "BASS"})
         got = desk.groups({"stem": "Aux Perc", "group": ""})["template"]
         self.assertEqual((got["stems"], got["picks"]["bass"], got["renamed"]), ({}, "AG", {"acoustic": "AG"}))
+        got = desk.templates({"do": "routing", "steps": [{"bus": "STRINGS", "out": "12", "level": -1.5}, {"bus": "STRINGS", "level": -1.5}, {"stem": "Pad 7", "to": "BASS"}, {"family": "bass", "to": ""}]})["template"]
+        self.assertEqual((got["stems"], "bass" in got["picks"], next(x["level"] for x in got["busses"]["list"] if x["name"] == "STRINGS")), ({"Pad 7": "BASS"}, False, -1.5))
+        for steps in ([], [{"bus": "STRINGS", "level": "loud"}], [{"stem": "Click", "to": "BASS"}], "no"):
+            with self.assertRaises((app.Refused, sb.BuildError)):
+                desk.templates({"do": "routing", "steps": steps})
         for ask in ({"stem": "Click", "group": "BASS"}, {"stem": "...", "group": "BASS"}, {"family": "kazoo", "group": "BASS"}):
             with self.assertRaises(app.Refused):
                 desk.groups(ask)

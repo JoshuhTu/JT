@@ -523,7 +523,7 @@ def template_report(path):
         homes.setdefault(" ".join(sb.track_key(live.name(t))), inside.get(live.parent(t), ""))
     called, kept = (lambda g: live.name(found) if (found := live.named_group(g)) is not None else g), sb.kept_groups(path)
     return {"version": live.version, "checks": checks, "groups": groups, "cues": cues, "flows": flows, "scenes": scenes, "missing": lanes, "more": tools.missing_lanes(live, sounds.MORE),
-            "busses": {"kind": bus.kind(), "of": bus.now(), "names": bus.names(), "list": bus.shown(),
+            "busses": {"kind": bus.kind(), "of": bus.now(), "names": bus.names(), "list": bus.shown(), "groups": bus.rows(),
                        "lanes": [live.name(g) for g in bus.groups() if sounds.lane_in(live.name(g))], "spare": [live.name(g) for g in bus.groups() if tools.spare_group(live, g)]},
             "stems": {name: called(g) for name, g in kept.get("stems", {}).items()}, "renamed": {old.lower(): called(old) for old in kept.get("renamed", {})},
             "homes": {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}, "picks": {f: called(g) for f, g in live.picks.items()},
@@ -893,10 +893,11 @@ class Desk:
                     of = ask.get("of") or {}
                     got["backup"] = tools.set_busses(self.base, ask["kind"], {plain(k, "group", 200): plain(v, "bus", 60) for k, v in of.items()})
                 elif do == "routing":
-                    what = "bus" if "bus" in ask else "group"
-                    change = {what: plain(ask[what], what, 200), **{k: True for k in ("add", "remove") if ask.get(k)},
-                              **{k: plain(ask[k], "name", 200) for k in ("rename", "out", "to") if isinstance(ask.get(k), str)}}
-                    got["backup"] = tools.edit_routing(self.base, change)
+                    steps = ask.get("steps", [ask])
+                    if not isinstance(steps, list) or not 0 < len(steps) <= 500:
+                        raise Refused("There's nothing to change.")
+                    got["backup"] = tools.edit_routing(self.base, [self.step(x) for x in steps])
+                    self.report = (None, None)       # where your stems go isn't in the template itself
                 else:
                     raise Refused("I don't know that one.")
                 self.mine_now()
@@ -904,20 +905,34 @@ class Desk:
                 self.busy -= 1
         return {**got, **self.which()}
 
-    def groups(self, ask):
-        """Where you say a kind of instrument goes, in every song you build from now on, or a stem of one name. '' lets the app choose."""
+    def step(self, ask):
+        """One change to your routing, with only what I know in it."""
+        if ask.get("kind") in busses.KINDS:
+            return {"kind": ask["kind"]}
+        if isinstance(ask.get("of"), dict):
+            return {"of": {plain(k, "group", 200): plain(v, "bus", 60) for k, v in ask["of"].items()}}
+        if "stem" in ask or "family" in ask:
+            stem, family, group = self.stem_ask({**ask, "group": ask.get("to")})
+            return {**({"stem": stem} if stem else {"family": family}), "to": group}
+        what = "bus" if "bus" in ask else "group"
+        return {what: plain(ask[what], what, 200), **{k: True for k in ("add", "remove") if ask.get(k)}, **({"level": ask["level"]} if "level" in ask else {}),
+                **{k: plain(ask[k], "name", 200) for k in ("rename", "out", "to") if isinstance(ask.get(k), str)}}
+
+    def stem_ask(self, ask):
+        """(stem, kind of instrument, group) that you say something about."""
         stem, family, group = plain(ask.get("stem") or "", "name", 100), ask.get("family"), plain(ask.get("group") or "", "group", 200)
         if stem and (sb.kind(stem) != "stem" or not sb.words(stem)):
             raise Refused("Your click and your cues have places of their own." if sb.words(stem) else "Use letters or numbers in the name.")
         if not stem and family not in dict(sb.FAMILIES):
             raise Refused("I don't know that kind of instrument.")
+        return stem, family, group
+
+    def groups(self, ask):
+        """Where you say a kind of instrument goes, in every song you build from now on, or a stem of one name. '' lets the app choose."""
+        stem, family, group = self.stem_ask(ask)
         with self.lock:
             kept = sb.kept_groups(self.base / "template.als")
-            if stem:
-                others = {k: v for k, v in kept.get("stems", {}).items() if sb.track_key(k) != sb.track_key(stem)}
-                kept["stems"] = {**others, **({stem: group} if group else {})}
-            else:
-                kept[family] = group
+            tools.send_stems(kept, group, stem, family)
             write(self.base / "groups.json", json.dumps({k: v for k, v in kept.items() if v}, indent=1))
             self.report = (None, None)
             news, got = self.news, self.template()

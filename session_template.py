@@ -1090,41 +1090,73 @@ def spare_group(live, group):
         and not any(t.findall("DeviceChain/DeviceChain/Devices/*") for t in [group, *inside])
 
 
-def edit_routing(base, ask):
-    """One change to the busses or the groups of your template. Returns where the old one went.
+def send_stems(kept, group, stem="", family=""):
+    """Note in `kept`, from groups.json, the group for one stem or for a kind of instrument. '' lets the app choose."""
+    if stem:
+        others = {k: v for k, v in kept.get("stems", {}).items() if sb.track_key(k) != sb.track_key(stem)}
+        kept["stems"] = {**others, **({stem: group} if group else {})}
+    else:
+        kept[family] = group
 
-    {"bus": name, ...} or {"group": name, ...}, with one of "rename": new name, "add": True, "remove": True, and for a bus "out".
-    A new group can have a "to": the bus it plays into."""
+
+def edit_routing(base, asks):
+    """Change the busses and the groups of your template, all at once. Returns where the old one went.
+
+    Each ask is one of these, and they happen in this order:
+    {"kind": one of session_busses.KINDS}, {"of": {group: bus}},
+    {"bus": name, ...} or {"group": name, ...}, with one of "rename": new name, "add": True, "remove": True, "out" or "level" in dB
+    (a new group can have a "to": the bus it plays into), {"stem": name, "to": group} and {"family": name, "to": group}."""
+    asks = asks if isinstance(asks, list) else [asks]
     base, path = Path(base), Path(base) / "template.als"
     job, homes = Template(path), lambda live: {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}
     busses, before, kept = session_busses.Busses(job), homes(job.pattern), sb.kept_groups(path)
-    if "bus" in ask:
-        name = str(ask["bus"])
-        if ask.get("rename") is not None:
-            busses.rename(name, ask["rename"])
+    was, called, touched = json.dumps(kept, sort_keys=True), {}, False
+    for ask in asks:
+        if "stem" in ask or "family" in ask:
+            send_stems(kept, str(ask.get("to") or ""), ask.get("stem", ""), ask.get("family", ""))
+            continue
+        touched = True
+        if "kind" in ask:
+            busses.change(ask["kind"])
+        elif "of" in ask:
+            if busses.kind() not in ("returns", "audio"):
+                raise sb.BuildError("Pick return tracks or audio tracks first, so there's a bus to send it to.")
+            busses.change(busses.kind(), ask["of"])
+        elif "bus" in ask:
+            name = str(ask["bus"])
+            if ask.get("rename") is not None:
+                busses.rename(name, ask["rename"])
+            elif ask.get("add"):
+                busses.add(name)
+            elif ask.get("remove"):
+                busses.remove(name)
+            elif "level" in ask:
+                busses.set_level(busses.find(name), ask["level"])
+            else:
+                busses.send_out(busses.find(name), ask.get("out"))
         elif ask.get("add"):
-            busses.add(name)
-        elif ask.get("remove"):
-            busses.remove(name)
+            job.add_group(ask["group"], str(ask.get("to") or ""))
         else:
-            busses.send_out(name, ask.get("out"))
-    elif ask.get("add"):
-        job.add_group(ask["group"], str(ask.get("to") or ""))
-    else:
-        group = next((g for g in busses.groups() if job.name(g) == ask["group"]), None)
-        if group is None:
-            raise sb.BuildError(f"There's no group called {ask['group']} in your template any more.")
-        if ask.get("remove"):
-            job.remove_group(group)
-        else:
-            job.rename_group(group, ask.get("rename") or "")
-            old, new = ask["group"].strip(), job.name(group)
-            others = {k: v for k, v in kept.get("renamed", {}).items() if k.lower() != new.lower()}
-            kept["renamed"] = {**others, **({old: new} if old.lower() != new.lower() else {})}
-    saved = job.save()
-    if ask.get("rename") is not None and "group" in ask:
+            group = busses.group(ask["group"])
+            if ask.get("remove"):
+                job.remove_group(group)
+            elif "level" in ask:
+                busses.set_level(group, ask["level"])
+            elif "out" in ask:
+                if busses.kind() != "group":
+                    raise sb.BuildError("This group plays through a bus. Change where the bus plays.")
+                busses.send_out(group, ask["out"])
+            else:
+                job.rename_group(group, ask.get("rename") or "")
+                old, new = ask["group"].strip(), job.name(group)
+                others = {k: v for k, v in kept.get("renamed", {}).items() if k.lower() != new.lower()}
+                kept["renamed"] = {**others, **({old: new} if old.lower() != new.lower() else {})}
+                called = {**{k: new if v == ask["group"] else v for k, v in called.items()}, **({} if ask["group"] in called.values() else {ask["group"]: new})}
+    saved = job.save() if touched else None
+    if called:
         after = homes(sb.LiveSet(path))              # what it was for stays its job, whatever it's called now
-        kept.update({f: new for f, g in before.items() if g == ask["group"] and after.get(f) != new and f not in kept})
+        kept.update({f: called[g] for f, g in before.items() if g in called and after.get(f) != called[g] and f not in kept})
+    if json.dumps(kept, sort_keys=True) != was:
         spare = base / ".groups.part.json"
         spare.write_text(json.dumps({k: v for k, v in kept.items() if v}, indent=1), encoding="utf-8")
         os.replace(spare, base / "groups.json")

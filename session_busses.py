@@ -5,6 +5,7 @@ With return tracks every group is sent to its bus. With audio tracks the group p
 together in a group called BUSSES. `change` turns a template from any of the three into any other.
 """
 import copy
+import math
 import re
 
 import session_builder as sb
@@ -22,7 +23,7 @@ OUT = "DeviceChain/AudioOutputRouting"
 SENDS = "DeviceChain/Mixer/Sends"
 LETTERS = "ABCDEFGHIJKL"            # Live has room for twelve return tracks
 FULL = 0.7                          # a send this far up is how a track gets to its bus, and not a bit of reverb
-OUTPUTS = 32                        # as many as the page lets you pick from
+OUTPUTS = 64                        # as many as the page lets you pick from, one by one or as a pair
 MIXER = ("DeviceChain/Mixer/Volume/Manual", "DeviceChain/Mixer/Pan/Manual", "DeviceChain/Mixer/Speaker/Manual")
 
 
@@ -86,7 +87,7 @@ class Busses:
 
     def kind(self):
         """Which of the three it is now. '' when it's a mix of your own."""
-        found = {"group" if value(g, f"{OUT}/Target") in ("AudioOut/Main", "AudioOut/Master") else
+        found = {"group" if re.match(r"AudioOut/(Main$|Master$|External/)", value(g, f"{OUT}/Target")) else
                  (lambda bus: "" if bus is None else "returns" if bus.tag == "ReturnTrack" else "audio")(self.bus_of(g)) for g in self.groups()}
         return found.pop() if len(found) == 1 else ""
 
@@ -101,9 +102,13 @@ class Busses:
     def shown(self):
         """The busses as the window lists them: [{name, kind, feeds, tools, out, spare}]."""
         at = [(self.job.name(t), self.bus_of(t), tool) for some, tool in ((self.groups(), False), (self.tools(), True)) for t in some]
-        return [{"name": self.called(b), "kind": "returns" if b.tag == "ReturnTrack" else "audio", "out": self.out_of(b), "color": int(value(b, "Color") or 13),
+        return [{"name": self.called(b), "kind": "returns" if b.tag == "ReturnTrack" else "audio", "out": self.out_of(b), "color": int(value(b, "Color") or 13), "level": self.level(b),
                  "feeds": [n for n, to, tool in at if to is b and not tool], "tools": [n for n, to, tool in at if to is b and tool], "spare": self.spare(b)}
                 for b in self.every()]
+
+    def rows(self):
+        """The groups as the window lists them: [{name, out, level}]. `out` only says something when they play straight out."""
+        return [{"name": self.job.name(g), "out": self.out_of(g), "level": self.level(g)} for g in self.groups()]
 
     def names(self):
         """The busses to pick from: the ones you have, and the usual ones."""
@@ -191,20 +196,43 @@ class Busses:
         self.clear([bus])
 
     def out_of(self, bus):
-        """Where a bus plays: 'Main', a pair of outputs like '3/4', or what Live calls the place."""
+        """Where a bus plays: 'Main', one output like '3', a pair of them like '3/4', or what Live calls the place."""
         target = value(bus, f"{OUT}/Target")
-        pair = re.fullmatch(r"AudioOut/External/S(\d+)", target)
-        return "Main" if target in ("AudioOut/Main", "AudioOut/Master", "AudioOut/GroupTrack") else f"{int(pair[1]) * 2 + 1}/{int(pair[1]) * 2 + 2}" if pair else \
+        own = re.fullmatch(r"AudioOut/External/([MS])(\d+)", target)
+        if own:
+            n = int(own[2])
+            return str(n + 1) if own[1] == "M" else f"{n * 2 + 1}/{n * 2 + 2}"
+        return "Main" if target in ("AudioOut/Main", "AudioOut/Master", "AudioOut/GroupTrack") else \
             " ".join(filter(None, (value(bus, f"{OUT}/{x}") for x in ("UpperDisplayString", "LowerDisplayString")))) or "Nowhere"
 
-    def send_out(self, name, out):
-        bus, pair = self.find(name), re.fullmatch(r"(\d{1,2})/(\d{1,2})", str(out))
+    def send_out(self, bus, out):
+        """Have a bus, or a group that plays straight out, play to 'Main', to one output or to a pair of them."""
+        own = re.fullmatch(r"(\d{1,2})(?:/(\d{1,2}))?", str(out))
+        one, two = (int(own[1]), int(own[2] or 0)) if own else (0, 0)
         if out == "Main":
-            self.output(bus, *(("AudioOut/Main", "Master") if bus.tag == "ReturnTrack" else ("AudioOut/GroupTrack", "Group")))
-        elif pair and int(pair[1]) % 2 and int(pair[2]) == int(pair[1]) + 1 <= OUTPUTS:
-            self.output(bus, f"AudioOut/External/S{int(pair[1]) // 2}", "Ext. Out", str(out))
+            self.output(bus, *(("AudioOut/GroupTrack", "Group") if self.job.parent(bus) != "-1" else ("AudioOut/Main", "Master")))
+        elif own and not two and 1 <= one <= OUTPUTS:
+            self.output(bus, f"AudioOut/External/M{one - 1}", "Ext. Out", str(one))
+        elif own and one % 2 and two == one + 1 <= OUTPUTS:
+            self.output(bus, f"AudioOut/External/S{one // 2}", "Ext. Out", f"{one}/{two}")
         else:
             raise sb.BuildError("I don't know that output.")
+
+    def level(self, track):
+        """How loud a track is, in dB. None when its fader is all the way down."""
+        at = float(value(track, MIXER[0]) or 1)
+        return round(20 * math.log10(at), 1) if at > .0004 else None
+
+    def set_level(self, track, db):
+        if db is not None and (isinstance(db, bool) or not isinstance(db, (int, float)) or not -70 <= db <= 6):
+            raise sb.BuildError("A fader goes from silent up to 6 dB.")
+        sb.val(track, MIXER[0], sb.SEND_OFF if db is None or db <= -68 else round(10 ** (db / 20), 7))
+
+    def group(self, name):
+        found = next((g for g in self.groups() if self.job.name(g) == name), None)
+        if found is None:
+            raise sb.BuildError(f"There's no group called {name} in your template any more.")
+        return found
 
     def output(self, track, target, upper, lower=""):
         for path, v in (("Target", target), ("UpperDisplayString", upper), ("LowerDisplayString", lower)):
