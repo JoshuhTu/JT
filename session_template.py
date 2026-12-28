@@ -503,8 +503,8 @@ class Template:
             raise sb.BuildError(f"There's already a group called {name}.")
         return name
 
-    def add_group(self, name, bus=""):
-        """A group for stems, with one empty track in it. It plays into the bus you say."""
+    def add_group(self, name, bus=None):
+        """A group for stems, with one empty track in it. It plays into the bus you say, straight out with '', or else into its usual one."""
         name, busses = self.new_group_name(name), session_busses.Busses(self)
         kind, groups = busses.kind(), busses.groups()
         like = ([g for g in groups if not lane_in(self.name(g))] or groups)[-1:]
@@ -521,8 +521,8 @@ class Template:
         self.quiet(track)
         for path, v in (("Color", color), ("TrackGroupId", group.get("Id")), ("DeviceChain/Mixer/Speaker/Manual", True)):
             sb.val(track, path, v)
-        if kind in ("returns", "audio"):
-            busses.change(kind, {name: bus or session_busses.usual(name)})
+        if bus or kind in ("returns", "audio"):
+            busses.send({name: session_busses.usual(name) if bus is None else bus})
 
     def rename_group(self, group, name):
         name = self.new_group_name(name, group)
@@ -1103,9 +1103,9 @@ def edit_routing(base, asks):
     """Change the busses and the groups of your template, all at once. Returns where the old one went.
 
     Each ask is one of these, and they happen in this order:
-    {"kind": one of session_busses.KINDS}, {"of": {group: bus}},
+    {"kind": one of session_busses.KINDS}, {"of": {group: bus, or "" for straight out}}, or both in one,
     {"bus": name, ...} or {"group": name, ...}, with one of "rename": new name, "add": True, "remove": True, "out" or "level" in dB
-    (a new group can have a "to": the bus it plays into), {"stem": name, "to": group} and {"family": name, "to": group}."""
+    (a new group can have a "to": the bus it plays into, or "" for straight out), {"stem": name, "to": group} and {"family": name, "to": group}."""
     asks = asks if isinstance(asks, list) else [asks]
     base, path = Path(base), Path(base) / "template.als"
     job, homes = Template(path), lambda live: {f: live.name(g) for f, _ in sb.FAMILIES for g in [live.home_group(f)] if g is not None}
@@ -1117,11 +1117,9 @@ def edit_routing(base, asks):
             continue
         touched = True
         if "kind" in ask:
-            busses.change(ask["kind"])
+            busses.change(ask["kind"], ask.get("of"))
         elif "of" in ask:
-            if busses.kind() not in ("returns", "audio"):
-                raise sb.BuildError("Pick return tracks or audio tracks first, so there's a bus to send it to.")
-            busses.change(busses.kind(), ask["of"])
+            busses.send(ask["of"])
         elif "bus" in ask:
             name = str(ask["bus"])
             if ask.get("rename") is not None:
@@ -1135,7 +1133,7 @@ def edit_routing(base, asks):
             else:
                 busses.send_out(busses.find(name), ask.get("out"))
         elif ask.get("add"):
-            job.add_group(ask["group"], str(ask.get("to") or ""))
+            job.add_group(ask["group"], ask.get("to"))
         else:
             group = busses.group(ask["group"])
             if ask.get("remove"):
@@ -1143,7 +1141,7 @@ def edit_routing(base, asks):
             elif "level" in ask:
                 busses.set_level(group, ask["level"])
             elif "out" in ask:
-                if busses.kind() != "group":
+                if not busses.straight(group):
                     raise sb.BuildError("This group plays through a bus. Change where the bus plays.")
                 busses.send_out(group, ask["out"])
             else:

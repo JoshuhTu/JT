@@ -209,6 +209,34 @@ class Routing(Checks):
         self.start("returns")
         self.refused("plays through a bus", group="BASS", out="3")
 
+    def test_one_straight_out_and_the_rest_on_busses(self):
+        for kind in ("returns", "audio"):
+            self.start(kind)
+            _, got = self.edit(of={"BASS": ""})
+            on = {r["name"]: r["bus"] for r in got.rows()}
+            self.assertEqual((got.kind(), on["BASS"], on["DRUMS"], got.out_of(got.group("BASS"))), (kind, "", "DRUMS", "Main"))
+            self.edit(group="BASS", out="9/10")
+            _, got = self.edit(of={"DRUMS": "VOX"})      # moving another one leaves it alone
+            on = {r["name"]: r["bus"] for r in got.rows()}
+            self.assertEqual((on["BASS"], on["DRUMS"], got.out_of(got.group("BASS"))), ("", "VOX", "9/10"))
+            _, got = self.edit(group="Horns", add=True)
+            self.assertEqual((got.kind(), {r["name"]: r["bus"] for r in got.rows()}["BASS"]), (kind, ""))
+            _, got = self.edit(kind="audio" if kind == "returns" else "returns")
+            self.assertEqual({r["name"]: r["bus"] for r in got.rows()}["BASS"], "")
+            _, got = self.edit(of={"BASS": "GUITARS"})
+            self.assertEqual({r["name"]: r["bus"] for r in got.rows()}["BASS"], "GUITARS")
+        self.start("group")                              # and one bus for one group, while the others play straight out
+        tools.edit_routing(self.dir, [{"group": "KEYS", "out": "5"}, {"bus": "BAND", "add": True}, {"of": {"BASS": "BAND"}}])
+        _, got = self.now()
+        self.assertEqual(({r["name"] for r in got.rows() if r["bus"]}, got.kind(), got.out_of(got.group("KEYS"))), ({"BASS"}, "returns", "5"))
+        self.assertEqual(self.edit(of={"BASS": ""})[1].kind(), "group")
+        _, got = self.edit(kind="audio", of={"BASS": "VOX", "KEYS": ""})     # which kind it is and where each one goes, at once
+        on = {r["name"]: r["bus"] for r in got.rows()}
+        self.assertEqual((got.kind(), on["BASS"], on["KEYS"]), ("audio", "VOX", ""))
+        for to in ("", "BAND"):                          # a new group goes where you say
+            _, got = self.edit(group="Horns " + to, add=True, to=to)
+            self.assertEqual({r["name"]: r["bus"] for r in got.rows()}[("Horns " + to).strip()], to)
+
     def test_how_loud_it_is(self):
         self.start("audio")
         _, got = self.edit(bus="VOX", level=-3.5)

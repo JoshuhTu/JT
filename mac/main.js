@@ -258,7 +258,7 @@ function menus() {
       does('Duplicate Section', 'copy', 'D'), does('Move Section Earlier', 'earlier'), does('Move Section Later', 'later'), does('Rename', 'rename', 'R'), does('Take Out', 'drop'), line, does('Search', 'find', 'F')] },
     { label: 'Create', submenu: [does('Add Empty Section', 'section', 'I'), does('Add Track', 'track', 'T'), does('Add Cue at Playhead', 'cue')] },
     { label: 'Playback', submenu: [does('Play or Stop', 'play'), does('Carry On from Where It Stopped', 'carry'), does('Play Selected Section', 'launch'), does('Go to Start', 'home'), line, does('Solo Track', 'solo'), does('Mute Track', 'mute')] },
-    { label: 'View', submenu: [does('Songs', 'songs', '1'), does('Setlist', 'setlist', '2'), does('Template', 'template', '3'), line, does('Arrangement', 'arr'), does('Session', 'ses'), does('Both', 'both'), does('Loops', 'loops'), line,
+    { label: 'View', submenu: [does('Songs', 'songs', '1'), does('Setlist', 'setlist', '2'), does('Template', 'template', '3'), line, does('Arrangement', 'arr'), does('Session', 'ses'), does('Both', 'both'), does('Loops', 'loops'), line, does('Busses and Routing…', 'routing'), line,
       does('Zoom In', 'zoomIn'), does('Zoom Out', 'zoomOut'), line, { role: 'zoomIn', label: 'Bigger Text' }, { role: 'zoomOut', label: 'Smaller Text' }, { role: 'resetZoom', label: 'Normal Text' }, line,
       { label: 'Reload', enabled: up, click: () => win && win.webContents.reload() }, { role: 'togglefullscreen' }] },
     { role: 'windowMenu' },

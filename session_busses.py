@@ -85,11 +85,14 @@ class Busses:
         return [t for t in self.tracks if t.tag != "ReturnTrack" and t is not self.home and self.job.parent(t) == "-1" and not any(t is g for g in groups)
                 and self.bus_of(t) is not None and not sb.is_timecode(self.job.name(t))]
 
+    def straight(self, track):
+        """Whether it plays to Main or to an output of its own, without a bus."""
+        return re.match(r"AudioOut/(Main$|Master$|External/)", value(track, f"{OUT}/Target")) is not None
+
     def kind(self):
-        """Which of the three it is now. '' when it's a mix of your own."""
-        found = {"group" if re.match(r"AudioOut/(Main$|Master$|External/)", value(g, f"{OUT}/Target")) else
-                 (lambda bus: "" if bus is None else "returns" if bus.tag == "ReturnTrack" else "audio")(self.bus_of(g)) for g in self.groups()}
-        return found.pop() if len(found) == 1 else ""
+        """Which of the three it is now, going by the groups that have a bus. '' when it's a mix of your own."""
+        found = {(lambda bus: "" if bus is None else "returns" if bus.tag == "ReturnTrack" else "audio")(self.bus_of(g)) for g in self.groups() if not self.straight(g)}
+        return found.pop() if len(found) == 1 else "" if found else "group"
 
     def now(self):
         """{group: its bus}, with the usual one for groups that have none."""
@@ -100,15 +103,15 @@ class Busses:
         return self.inside() + [t for t in self.returns() if not sb.is_timecode(self.called(t))]
 
     def shown(self):
-        """The busses as the window lists them: [{name, kind, feeds, tools, out, spare}]."""
+        """The busses as the window lists them: [{name, kind, feeds, tools, out, spare}]. A spare one can go once nothing plays into it."""
         at = [(self.job.name(t), self.bus_of(t), tool) for some, tool in ((self.groups(), False), (self.tools(), True)) for t in some]
         return [{"name": self.called(b), "kind": "returns" if b.tag == "ReturnTrack" else "audio", "out": self.out_of(b), "color": int(value(b, "Color") or 13), "level": self.level(b),
-                 "feeds": [n for n, to, tool in at if to is b and not tool], "tools": [n for n, to, tool in at if to is b and tool], "spare": self.spare(b)}
+                 "feeds": [n for n, to, tool in at if to is b and not tool], "tools": [n for n, to, tool in at if to is b and tool], "spare": self.spare(b, self.groups() + self.tools())}
                 for b in self.every()]
 
     def rows(self):
-        """The groups as the window lists them: [{name, out, level}]. `out` only says something when they play straight out."""
-        return [{"name": self.job.name(g), "out": self.out_of(g), "level": self.level(g)} for g in self.groups()]
+        """The groups as the window lists them: [{name, bus, out, level}]. `out` only says something when they have no bus."""
+        return [{"name": self.job.name(g), "bus": self.called(bus) if bus is not None else "", "out": self.out_of(g), "level": self.level(g)} for g in self.groups() for bus in [self.bus_of(g)]]
 
     def names(self):
         """The busses to pick from: the ones you have, and the usual ones."""
@@ -120,16 +123,22 @@ class Busses:
     # ---- changing them
 
     def change(self, kind, want=None):
-        """`want` is {group: bus} where you want another one than usual."""
-        groups, tools, want, same = self.groups(), self.tools(), want or {}, kind == self.kind()
+        """`want` is {group: bus} where you want another one than usual, or '' for straight out. A group that plays straight
+        out while others have a bus stays that way."""
+        groups, tools, want, was = self.groups(), self.tools(), want or {}, self.kind()
+        free = [g for g in groups if kind != "group" and not want.get(self.job.name(g), "" if was in KINDS[1:] and self.straight(g) else "bus")]
         had = [b for b in dict.fromkeys(self.bus_of(t) for t in groups + tools) if b is not None]
         old = {self.called(b).upper(): b for b in had}
         plan = [(t, self.called(self.bus_of(t))) for t in tools]
         if kind != "group":
             now = self.now()
-            plan += [(g, (want.get(self.job.name(g)) or now[self.job.name(g)]).strip()) for g in groups]
+            plan += [(g, (want.get(self.job.name(g)) or now[self.job.name(g)]).strip()) for g in groups if not any(g is f for f in free)]
         else:
             for g in groups:
+                self.leave(g)
+                self.output(g, "AudioOut/Main", "Master")
+        for g in free:
+            if not self.straight(g):
                 self.leave(g)
                 self.output(g, "AudioOut/Main", "Master")
         by, places = "audio" if kind == "audio" else "returns", {}
@@ -143,8 +152,20 @@ class Busses:
                 self.output(track, "AudioOut/None", "Sends Only")
                 at = next(k for k, t in enumerate(self.returns()) if t is places[name])
                 self.sends(track)[at].set("Value", "1")
-        if not same:                                 # else you only moved a group, and may want the empty one
+        if kind != was:                              # else you only moved a group, and may want the empty one
             self.clear([b for b in had if not any(b is p for p in places.values())])
+
+    def send(self, want):
+        """Some groups to another bus, or straight out with ''. The others stay where they are."""
+        kind = self.kind()
+        if kind == "group" and any(want.values()):
+            to = {self.called(b).upper(): b for b in self.every()}.get(next(v for v in want.values() if v).strip().upper())
+            kind = "audio" if to is not None and to.tag != "ReturnTrack" else "returns"
+            want = {**{self.job.name(g): "" for g in self.groups()}, **want}
+        if not kind:
+            raise sb.BuildError("Pick return tracks or audio tracks first, so there's a bus to send it to.")
+        if kind != "group":
+            self.change(kind, want)
 
     # ---- one bus at a time
 
@@ -182,12 +203,13 @@ class Busses:
         """Whether only the click, the guide or the like play into this one."""
         return any(self.bus_of(t) is bus for t in self.tools()) and not any(self.bus_of(g) is bus for g in self.groups())
 
-    def spare(self, bus):
-        """Whether it can go: nothing plays into it, not even a little, and there are no effects on it."""
-        if any(self.bus_of(t) is bus for t in self.tracks if t is not bus) or len(bus.findall("DeviceChain/DeviceChain/Devices/*")):
+    def spare(self, bus, but=()):
+        """Whether it can go: nothing plays into it, not even a little, and there are no effects on it. `but` are tracks that don't count when it's their bus."""
+        tracks = [t for t in self.tracks if t is not bus and not (any(t is x for x in but) and self.bus_of(t) is bus)]
+        if any(self.bus_of(t) is bus for t in tracks) or len(bus.findall("DeviceChain/DeviceChain/Devices/*")):
             return False
         at = next((k for k, t in enumerate(self.returns()) if t is bus), None)
-        return at is None or not any(float(self.sends(t)[at].get("Value")) > .0004 for t in self.tracks if at < len(self.sends(t)))
+        return at is None or not any(float(self.sends(t)[at].get("Value")) > .0004 for t in tracks if at < len(self.sends(t)))
 
     def remove(self, name):
         bus = self.find(name)

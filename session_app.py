@@ -907,10 +907,11 @@ class Desk:
 
     def step(self, ask):
         """One change to your routing, with only what I know in it."""
+        of = {plain(k, "group", 200): plain(v, "bus", 60) for k, v in ask["of"].items()} if isinstance(ask.get("of"), dict) else None
         if ask.get("kind") in busses.KINDS:
-            return {"kind": ask["kind"]}
-        if isinstance(ask.get("of"), dict):
-            return {"of": {plain(k, "group", 200): plain(v, "bus", 60) for k, v in ask["of"].items()}}
+            return {"kind": ask["kind"], **({"of": of} if of else {})}
+        if of:
+            return {"of": of}
         if "stem" in ask or "family" in ask:
             stem, family, group = self.stem_ask({**ask, "group": ask.get("to")})
             return {**({"stem": stem} if stem else {"family": family}), "to": group}
